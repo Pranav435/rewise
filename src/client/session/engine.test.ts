@@ -10,7 +10,7 @@ import type { MicPermission } from "@shared/session";
 import type { SpeechEvents, SpeechProvider } from "@shared/speech";
 import type { SessionRecord } from "@shared/storage";
 import { createIdbRepository } from "../storage/idb";
-import type { Capture, CaptureOptions } from "../capture/capture";
+import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import { createSessionController, type EngineDeps } from "./engine";
 
 const kp = { id: "k", statement: "s", importance: "core", verdict: "solid", evidence: "e", correction: null, source: "general" } as const;
@@ -29,20 +29,23 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; tokenFails?: boolean; configFails?: boolean; cached?: "mock" | "live" } = {}) {
-  const repo = createIdbRepository(new IDBFactory(), "t" + Math.random());
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
+  const repo = opts.repo ?? createIdbRepository(new IDBFactory(), "t" + Math.random());
+  const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
+  const stream = { getTracks: () => [] } as unknown as MediaStream;
+  const prepared = { context: {}, moduleLoaded: Promise.resolve(), stream: null, dispose: vi.fn() } as unknown as PreparedAudio;
   let nowMs = 1_000_000;
   const tickers: Array<() => void> = [];
   const onlineListeners: Array<() => void> = [];
   let online = opts.online ?? true;
-  const captures: Array<{ options: CaptureOptions; start: ReturnType<typeof vi.fn> }> = [];
+  const captures: Array<{ options: CaptureOptions; start: ReturnType<typeof vi.fn>; rebase: ReturnType<typeof vi.fn> }> = [];
   const speeches: FakeSpeech[] = [];
   const announce = vi.fn();
   const vibrate = vi.fn();
   const analyseCalls: unknown[] = [];
   let n = 0;
   const api: ApiClient = {
-    getConfig: async () => { if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
+    getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
     mintSpeechToken: async () => { throw new Error("no"); },
     uploadMaterial: async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 }),
     streamResource: async function* () { yield "from-api"; },
@@ -59,8 +62,9 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     repo, api,
     createCapture: (options) => {
       const start = vi.fn(async () => undefined);
-      captures.push({ options, start });
-      return { start, stop: vi.fn(async () => undefined), getLevel: () => 0.3 } satisfies Capture;
+      const rebase = vi.fn();
+      captures.push({ options, start, rebase });
+      return { start, stop: vi.fn(async () => undefined), getLevel: () => 0.3, rebase } satisfies Capture;
     },
     createSpeech: (kind) => {
       const s = new FakeSpeech(kind);
@@ -68,12 +72,13 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
       speeches.push(s);
       return s;
     },
-    clock: { now: () => nowMs, every: (fn) => { tickers.push(fn); return () => { tickers.splice(tickers.indexOf(fn), 1); }; } },
+    clock: { now: () => nowMs, after: (fn, ms) => { const t = { fn, ms, cancelled: false }; timers.push(t); return () => { t.cancelled = true; }; }, every: (fn) => { tickers.push(fn); return () => { tickers.splice(tickers.indexOf(fn), 1); }; } },
     announce, focusReportHeading: vi.fn(), vibrate,
     online: { isOnline: () => online, subscribe: (l) => { onlineListeners.push(l); return () => undefined; } },
     wakeLock: { acquire: vi.fn(async () => undefined), release: vi.fn(async () => undefined) },
     queryMicPermission: async () => opts.permission ?? "granted",
-    requestMic: vi.fn(async () => undefined),
+    requestMic: vi.fn(async () => stream),
+    prepareAudio: vi.fn(() => prepared),
     randomId: () => `id-${++n}`,
     loadSampleReport: async () => makeReport("sample"),
     loadSampleExamAnswer: async () => "x".repeat(60),
@@ -83,7 +88,8 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   };
   const controller = createSessionController(deps);
   return {
-    controller, repo, deps, captures, speeches, announce, vibrate, tickers, analyseCalls,
+    controller, repo, deps, timers, stream, prepared,
+    fire: (ms?: number) => { for (const t of timers.filter((x) => !x.cancelled && (ms === undefined || x.ms === ms))) { t.cancelled = true; t.fn(); } }, captures, speeches, announce, vibrate, tickers, analyseCalls,
     setNow: (v: number) => (nowMs = v),
     setOnline: (v: boolean) => { online = v; if (v) onlineListeners.forEach((l) => l()); },
     status: () => controller.getState().status,
@@ -309,5 +315,155 @@ describe("session engine", () => {
     await c.ready;
     expect(await repo.getReport("p")).not.toBeNull();
     expect(c.getState().status).toBe("idle");
+  });
+
+  it("in-place recovery records the gap and rebases the capture clock past it", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    h.captures[0]?.options.onInterrupted("audio-context-interrupted");
+    h.setNow(1_000_000 + 6000);
+    h.captures[0]?.options.onRecovered();
+    expect(h.status()).toBe("listening");
+    expect(h.controller.getState().gaps).toEqual([{ fromMs: 0, toMs: 6000 }]);
+    expect(h.captures[0]?.rebase).toHaveBeenCalledWith(6000);
+  });
+
+  it("stopping while interrupted, or before any frame, reports the unheard time as a gap", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    h.captures[0]?.options.onFrame(new Int16Array(1600), 0);
+    h.setNow(1_000_000 + 4000);
+    h.captures[0]?.options.onInterrupted("track-muted");
+    h.setNow(1_000_000 + 9000);
+    h.controller.stop();
+    await h.waitStatus("report");
+    expect((h.analyseCalls[0] as { gaps: unknown }).gaps).toEqual([{ fromMs: 4000, toMs: 9000 }]);
+
+    const h2 = setup();
+    await h2.controller.ready;
+    h2.controller.start();
+    await vi.waitFor(() => expect(h2.speeches[0]?.start).toHaveBeenCalled());
+    h2.setNow(1_000_000 + 5000);
+    h2.controller.stop();
+    await h2.waitStatus("report");
+    expect((h2.analyseCalls[0] as { gaps: unknown }).gaps).toEqual([{ fromMs: 0, toMs: 5000 }]);
+  });
+
+  it("uses on-screen segments when storage returns fewer, and logs write failures once", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "broken");
+    vi.spyOn(repo, "appendSegment").mockRejectedValue(new Error("idb down"));
+    vi.spyOn(repo, "getSegments").mockResolvedValue([]);
+    h = setup({ repo });
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    const ev = h.speeches[0]?.events as SpeechEvents;
+    ev.onSegment(seg(0, "one two three"));
+    ev.onSegment(seg(1, "four five six"));
+    h.controller.stop();
+    await h.waitStatus("report");
+    expect((h.analyseCalls[0] as { segments: unknown[] }).segments).toHaveLength(2);
+    expect((h.deps.log as ReturnType<typeof vi.fn>).mock.calls.filter((c) => c[0] === "storage write failed")).toHaveLength(1);
+  });
+
+  it("prompt path: the AudioContext is prepared inside PRIME_CONTINUE and the granted stream is reused", async () => {
+    h = setup({ permission: "prompt" });
+    await h.controller.ready;
+    h.controller.start();
+    expect(h.deps.prepareAudio).not.toHaveBeenCalled();
+    h.controller.dispatch({ type: "PRIME_CONTINUE" });
+    expect(h.deps.prepareAudio).toHaveBeenCalledTimes(1);
+    await h.waitStatus("listening");
+    expect(h.deps.requestMic).toHaveBeenCalledTimes(1);
+    expect(h.captures[0]?.options.prepared).toBe(h.prepared);
+    expect(h.prepared.stream).toBe(h.stream);
+  });
+
+  it("denied permission disposes the prepared audio", async () => {
+    h = setup({ permission: "prompt" });
+    (h.deps.requestMic as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("denied"));
+    await h.controller.ready;
+    h.controller.start();
+    h.controller.dispatch({ type: "PRIME_CONTINUE" });
+    await vi.waitFor(() => expect(h.controller.getState().permission).toBe("denied"));
+    expect(h.prepared.dispose).toHaveBeenCalled();
+  });
+
+  it("config fetch at Start times out to Deepgram; frames waiting for the provider keep the newest 30 s and report a gap", async () => {
+    h = setup({ configHangs: true });
+    h.fire(3000); // startup fetch times out
+    await h.controller.ready;
+    h.controller.start();
+    for (let i = 0; i < 400; i++) h.captures[0]?.options.onFrame(new Int16Array(1600), i * 100);
+    h.fire(3000); // Start's fetch times out
+    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
+    await vi.waitFor(() => expect(h.speeches[0]?.pushAudio).toHaveBeenCalledTimes(300));
+    expect(h.controller.getState().gaps).toEqual([{ fromMs: 0, toMs: 10000 }]);
+  });
+
+  it("fails retryably when no analysis event arrives for 120 s", async () => {
+    h = setup({
+      analyse: async function* () {
+        yield { type: "outline", topics: [], doubts: [] } satisfies ReportEvent;
+        await new Promise(() => undefined);
+      },
+    });
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    h.controller.stop();
+    await vi.waitFor(() => expect(h.controller.getState().partial?.outline).not.toBeUndefined());
+    await flush();
+    h.fire(120_000);
+    await h.waitStatus("failed");
+    expect(h.controller.getState().error?.retryable).toBe(true);
+  });
+
+  it("keeps a queue of orphans and surfaces the next after finish or discard", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "queue");
+    for (const [id, t] of [["a", 3], ["b", 2], ["c", 1]] as const) {
+      await repo.createSession({ id, startedAt: t, endedAt: null, durationMs: 0, level: "class-9", status: "recording", gaps: [], material: null, doubtCount: 0, title: null });
+      await repo.appendSegment(id, seg(0, "some saved words"));
+    }
+    h = setup({ repo });
+    await h.controller.ready;
+    expect(h.controller.getOrphan()?.id).toBe("a");
+    h.controller.discardOrphan();
+    await vi.waitFor(() => expect(h.controller.getOrphan()?.id).toBe("b"));
+    h.controller.finishOrphan();
+    await h.waitStatus("report");
+    await vi.waitFor(() => expect(h.controller.getOrphan()?.id).toBe("c"));
+  });
+
+  it("does not notify subscribers for an unchanged interim", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    const ev = h.speeches[0]?.events as SpeechEvents;
+    ev.onInterim("hello");
+    const listener = vi.fn();
+    h.controller.subscribe(listener);
+    ev.onInterim("hello");
+    ev.onInterim("hello");
+    expect(listener).not.toHaveBeenCalled();
+    ev.onInterim("hello there");
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("a straggler from an earlier session is saved to its own session only", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    const oldEvents = h.speeches[0]?.events as SpeechEvents;
+    const oldId = h.controller.getState().sessionId as string;
+    h.controller.stop();
+    await h.waitStatus("report");
+    h.controller.dispatch({ type: "CLOSE" });
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches).toHaveLength(2));
+    oldEvents.onSegment(seg(7, "late straggler words"));
+    expect(h.controller.getState().segments).toEqual([]);
+    await vi.waitFor(async () => expect((await h.repo.getSegments(oldId)).map((x) => x.seq)).toEqual([7]));
   });
 });

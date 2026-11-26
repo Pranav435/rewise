@@ -70,4 +70,25 @@ describe("idb repository", () => {
     await repo.saveSettings({ privacyNoteSeen: true });
     expect(await repo.getSettings()).toEqual({ level: "class-8", privacyNoteSeen: true, installOfferShown: false });
   });
+
+  it("does not cache a rejected open forever", async () => {
+    const real = new IDBFactory();
+    let calls = 0;
+    const flaky = {
+      open(name: string, version?: number) {
+        if (calls++ === 0) {
+          const req = {} as IDBOpenDBRequest;
+          queueMicrotask(() => {
+            Object.defineProperty(req, "error", { value: new Error("blocked by browser") });
+            req.onerror?.(new Event("error"));
+          });
+          return req;
+        }
+        return real.open(name, version);
+      },
+    } as unknown as IDBFactory;
+    const r = createIdbRepository(flaky, "flaky");
+    await expect(r.getSettings()).rejects.toThrow();
+    expect((await r.getSettings()).level).toBeNull();
+  });
 });
