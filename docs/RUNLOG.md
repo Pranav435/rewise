@@ -36,6 +36,8 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+0:45 LIVE (cli) material digest of fixtures/material/elodea-lab-notes.pdf: 10 facts incl. class-specific readings, 6.6 s. PDF via stream-json works.
 - T+0:46 LIVE (cli) exam-answer fixture 1: first token 2.0 s (budget 10 s), total 6.0 s, but 205 words (limit 200) and drifted beyond the key points → prompt revised (target 100–160, only listed key points); code guard requested from WP-B1.
 - T+0:47 LIVE (cli) exam-answer after prompt revision: 144 words, covers chlorophyll + stomata correction, first token 3.2 s. AC7 live: pass.
+- T+0:44 WP-C2 fix round 2 committed (486a01b); WP-B1 fix round 1 committed (ea3e2a8). 286 unit tests green.
+- T+0:45 LIVE bridge path (scripts/bridge.ts + src/server/llm/bridge.ts + pipeline, fixture g15): outline 4.2 s (first report content), doubt answer 9.6 s (Hinglish Roman), topic + done 13.8 s. Within Stop→first content ≤ 15 s.
 
 ## Packages
 | Package | Owner files | Status |
