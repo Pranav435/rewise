@@ -29,7 +29,7 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; tokenFails?: boolean } = {}) {
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; tokenFails?: boolean; configFails?: boolean; cached?: "mock" | "live" } = {}) {
   const repo = createIdbRepository(new IDBFactory(), "t" + Math.random());
   let nowMs = 1_000_000;
   const tickers: Array<() => void> = [];
@@ -42,7 +42,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const analyseCalls: unknown[] = [];
   let n = 0;
   const api: ApiClient = {
-    getConfig: async () => ({ speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }),
+    getConfig: async () => { if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
     mintSpeechToken: async () => { throw new Error("no"); },
     uploadMaterial: async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 }),
     streamResource: async function* () { yield "from-api"; },
@@ -77,6 +77,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     randomId: () => `id-${++n}`,
     loadSampleReport: async () => makeReport("sample"),
     loadSampleExamAnswer: async () => "x".repeat(60),
+    configCache: { load: () => (opts.cached ? { speech: opts.cached, analysis: "mock", maxSessionMs: MAX_SESSION_MS } : null), save: vi.fn() },
     sleep: async () => undefined,
     log: vi.fn(),
   };
@@ -228,12 +229,38 @@ describe("session engine", () => {
     expect(h.announce).toHaveBeenCalledTimes(2);
   });
 
-  it("falls back to the fake speech provider when token minting fails, logging once", async () => {
-    h = setup({ speechMode: "live", tokenFails: true });
+  it("config unreachable and no cache: Deepgram is used, never the fake", async () => {
+    h = setup({ configFails: true });
+    await h.controller.ready;
+    expect(h.controller.getConfig()).toBeNull();
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
+    await flush();
+    expect(h.controller.getState().segments).toEqual([]);
+  });
+
+  it("config unreachable but cached mock: uses the fake; explicit live uses Deepgram", async () => {
+    h = setup({ configFails: true, cached: "mock" });
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram", "fake"]));
-    expect(h.deps.log).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["fake"]));
+    const live = setup({ speechMode: "live" });
+    await live.controller.ready;
+    live.controller.start();
+    await vi.waitFor(() => expect(live.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
+  });
+
+  it("late finals during stopping are persisted once", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    const speech = h.speeches[0] as FakeSpeech;
+    speech.stop.mockImplementationOnce(async () => { speech.events.onSegment(seg(0, "last words here")); speech.events.onSegment(seg(0, "last words here")); });
+    const id = h.controller.getState().sessionId as string;
+    h.controller.stop();
+    await h.waitStatus("report");
+    expect(await h.repo.getSegments(id)).toHaveLength(1);
+    expect(h.controller.getState().segments).toHaveLength(1);
   });
 
   it("interruption then resume records a gap and returns to listening", async () => {

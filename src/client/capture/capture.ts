@@ -119,6 +119,7 @@ export function createCapture(options: CaptureOptions): Capture {
       node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
         if (stopped) return;
         lastFrameAt = performance.now();
+        if (frameIndex === 0) performance.mark("rewise:capture-started");
         tracker.clear("audio-context-interrupted"); // frames flowing again clears a stall
         const frame = new Int16Array(e.data.pcm);
         const atMs = offset + frameIndex * CAPTURE_FRAME_MS;

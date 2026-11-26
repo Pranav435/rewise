@@ -27,6 +27,8 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+0:28 claude -p must not use --bare (it forces ANTHROPIC_API_KEY auth, bypassing the subscription).
 - T+0:30 Goldens: 15 fixtures, 57 expected key points; noWrong gate applied to informal-correct AND transcription-error/devanagari fixtures (stricter than prompt's bar, because a false wrong is the costliest error).
 - T+0:33 Review WP-A/WP-C1: PASS both. Fixed by orchestrator: SEGMENT during `stopping` now kept (final flush; invariant 3) + contract row; exact evidence now stores the transcript's own span (expectation changed because 'verbatim substring' must hold literally, not only after normalisation); triggers + डाउट्स/डौट. Kept 'doubt tha' negation (needed for g15 negation fixture; counter-only). Logged, not fixed: 'doubt clear karna hai' false negative (counter only; report overrides); bag-of-words repair accepts reordered claims (repair only applies after exact fails, risk low).
+- T+0:35 EVAL (cli, g01+g03, ~8 calls): g03 4/4; g01 'wrong oxygen' expectation matched the model's correct 'oxygen is a by-product' (solid) key point while the model ALSO produced 'oxygen leaves through stomata' = wrong. Expectation was wrong (match too loose); changed to [[oxygen],[stomata]]. Model behaviour was correct.
+- T+0:35 WP-C1 dropped View Transitions to fix a stale-frame bug; to restore with flushSync inside startViewTransition in the polish round.
 
 ## Packages
 | Package | Owner files | Status |

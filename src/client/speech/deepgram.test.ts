@@ -234,9 +234,16 @@ describe("DeepgramProvider", () => {
     await expect(stopped).resolves.toBeUndefined();
   });
 
-  it("start() rejects when the first token cannot be minted", async () => {
+  it("start() resolves when the first token cannot be minted, buffers, and keeps retrying", async () => {
     const h = setup({ mint: () => Promise.reject(new Error("503")) });
-    await expect(h.provider.start({ sessionId: "x", events: h.events })).rejects.toThrow("503");
+    await expect(h.provider.start({ sessionId: "x", events: h.events })).resolves.toBeUndefined();
+    expect(h.errors).toEqual(["token_failed"]);
+    expect(h.states.at(-1)).toBe("reconnecting");
+    for (let i = 0; i < 400; i++) h.provider.pushAudio(h.frame(), i * 100);
+    h.provider.pushAudio(h.frame(), 40000);
+    await h.provider.stop();
+    expect(h.gaps.length).toBeGreaterThan(0);
+    expect(h.segments).toEqual([]);
   });
 
   it("reports token failure during reconnect and keeps retrying", async () => {

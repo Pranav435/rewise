@@ -3,7 +3,9 @@
   "description": "The pitch's reference session (golden fixture 1). Must match exactly.",
   "subject": "biology",
   "level": "class-10",
-  "traps": ["reference-session"],
+  "traps": [
+    "reference-session"
+  ],
   "lines": [
     "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai, and the oxygen goes out through the roots.",
     "Doubt: stomata kya karte hain?"
@@ -15,22 +17,47 @@
     "topics": [
       {
         "label": "Photosynthesis",
-        "titleAny": ["photosynthesis"],
+        "titleAny": [
+          "photosynthesis"
+        ],
         "keyPoints": [
           {
             "label": "Wrong: oxygen leaves through the stomata, not the roots",
-            "match": [["oxygen"], ["stomata", "leaves", "leaf", "released", "exits", "escape", "out"]],
+            "match": [
+              [
+                "oxygen"
+              ],
+              [
+                "stomata"
+              ]
+            ],
             "verdict": "wrong",
-            "correctionAny": ["stomata"]
+            "correctionAny": [
+              "stomata"
+            ]
           },
           {
             "label": "Solid: inputs and outputs (sunlight, CO2, water in; glucose out)",
-            "match": [["glucose", "carbon dioxide", "co2", "water", "raw material", "sunlight", "light energy"]],
+            "match": [
+              [
+                "glucose",
+                "carbon dioxide",
+                "co2",
+                "water",
+                "raw material",
+                "sunlight",
+                "light energy"
+              ]
+            ],
             "verdict": "solid"
           },
           {
             "label": "Missed: chlorophyll",
-            "match": [["chlorophyll"]],
+            "match": [
+              [
+                "chlorophyll"
+              ]
+            ],
             "verdict": "missed"
           }
         ]
@@ -39,8 +66,20 @@
     "doubts": [
       {
         "label": "What do stomata do?",
-        "match": [["stomata"]],
-        "answerAny": ["pore", "pores", "opening", "openings", "chhed", "chhid", "chote chhed"]
+        "match": [
+          [
+            "stomata"
+          ]
+        ],
+        "answerAny": [
+          "pore",
+          "pores",
+          "opening",
+          "openings",
+          "chhed",
+          "chhid",
+          "chote chhed"
+        ]
       }
     ]
   }

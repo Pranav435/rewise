@@ -1,4 +1,5 @@
 /** Real (browser) implementations of EngineDeps. Tests use fakes instead. */
+import { ConfigResponseSchema } from "@shared/api";
 import { ReportSchema } from "@shared/report";
 import type { MicPermission } from "@shared/session";
 import { createApiClient } from "../api";
@@ -17,6 +18,8 @@ const resourceFiles = import.meta.glob("../../../fixtures/resources/g01-exam-ans
   query: "?raw",
   import: "default",
 }) as Record<string, () => Promise<string>>;
+
+const CONFIG_KEY = "rewise:config";
 
 const first = <T>(o: Record<string, T>): T => {
   const v = Object.values(o)[0];
@@ -80,6 +83,23 @@ export function createBrowserDeps(): EngineDeps {
       return ReportSchema.parse(await first(reportFiles)());
     },
     loadSampleExamAnswer: () => first(resourceFiles)(),
+    configCache: {
+      load() {
+        try {
+          const parsed = ConfigResponseSchema.safeParse(JSON.parse(localStorage.getItem(CONFIG_KEY) ?? "null"));
+          return parsed.success ? parsed.data : null;
+        } catch {
+          return null;
+        }
+      },
+      save(config) {
+        try {
+          localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+        } catch {
+          /* storage unavailable */
+        }
+      },
+    },
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log: (message, error) => console.warn(`[rewise] ${message}`, error ?? ""),
   };

@@ -99,16 +99,24 @@ export class DeepgramProvider implements SpeechProvider {
     };
   }
 
-  /** Rejects only if the first token cannot be minted (the engine then falls back to the fake). */
+  /** Never rejects: if the first token cannot be minted it buffers, reports and retries with backoff. */
   async start(options: SpeechStartOptions): Promise<void> {
     this.events = options.events;
     this.seq = options.firstSeq ?? 0;
     this.stopping = false;
     this.setState("connecting");
-    const token = await this.d.mintToken();
-    this.openSocket(token);
     this.lastSendAt = this.d.now();
     this.keepAliveTimer = this.d.setInterval(() => this.keepAlive(), 1000);
+    try {
+      this.openSocket(await this.d.mintToken());
+    } catch (e) {
+      this.events.onError({
+        code: "token_failed",
+        message: e instanceof Error ? e.message : "Could not get a speech token.",
+        recovering: true,
+      });
+      this.scheduleReconnect();
+    }
   }
 
   pushAudio(frame: Int16Array, atMs: number): void {

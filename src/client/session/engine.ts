@@ -47,6 +47,8 @@ export interface EngineDeps {
   randomId(): string;
   loadSampleReport(): Promise<Report>;
   loadSampleExamAnswer(): Promise<string>;
+  /** Last successful /api/config, kept across launches so an offline Start knows the speech mode. */
+  configCache: { load(): ConfigResponse | null; save(config: ConfigResponse): void };
   sleep(ms: number): Promise<void>;
   log(message: string, error?: unknown): void;
 }
@@ -85,7 +87,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let lateGaps: Gap[] = [];
   let interruption: { reason: InterruptionReason; frames: number } | null = null;
   let sample: Report | null = null;
-  let loggedSpeechFallback = false;
+  let loggedSpeechFailure = false;
   const backgroundInFlight = new Set<string>();
   const unsubscribers: Array<() => void> = [];
 
@@ -282,18 +284,33 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   // ------------------------------------------------------------------ speech
 
+  async function fetchConfig(): Promise<ConfigResponse | null> {
+    try {
+      const c = await deps.api.getConfig();
+      config = c;
+      deps.configCache.save(c);
+      return c;
+    } catch {
+      return null;
+    }
+  }
+
   async function startSpeech(): Promise<void> {
     const sessionId = state.sessionId as string;
     speech = null;
     pendingFrames = [];
-    const cfg = config ?? (await deps.api.getConfig().catch(() => null));
+    // Fake speech ONLY when the server explicitly said "mock" (now, or last known). With no
+    // config at all we use Deepgram: it buffers, reports a gap and keeps retrying, so a session
+    // never contains fixture text.
+    const cfg = config ?? deps.configCache.load() ?? (await fetchConfig());
     if (cfg) config = cfg;
     const events = {
       onSegment: (segment: Segment) => {
-        const wasCapturing = isCapturing(state);
         dispatch({ type: "SEGMENT", segment });
-        // The reducer ignores late finals (after Stop); they must still be saved.
-        if (!wasCapturing) persistSegment(segment);
+        // The reducer keeps finals while listening/stopping (and emits persistSegment). A final
+        // arriving later (e.g. after the 5 s flush wait) is not in state: save it directly.
+        // appendSegment is idempotent on id, so overlap never double-counts.
+        if (!state.segments.some((x) => x.id === segment.id)) persistSegment(segment);
       },
       onInterim: (text: string) => dispatch({ type: "INTERIM", text }),
       onConnectionState: () => undefined,
@@ -303,17 +320,17 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
       onError: (e: { code: string; message: string }) => deps.log(`speech ${e.code}: ${e.message}`),
     };
-    let provider = deps.createSpeech(cfg?.speech === "live" ? "deepgram" : "fake");
+    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram");
     try {
       await provider.start({ sessionId, events });
     } catch (e) {
-      if (provider.kind !== "deepgram") throw e;
-      if (!loggedSpeechFallback) {
-        loggedSpeechFallback = true;
-        deps.log("speech token failed; using the fake speech provider", e);
+      // Deepgram's start() retries by itself; reaching here is unexpected. Log once, keep the
+      // session (frames are dropped, which the report will show as an insufficient session).
+      if (!loggedSpeechFailure) {
+        loggedSpeechFailure = true;
+        deps.log("speech provider failed to start", e);
       }
-      provider = deps.createSpeech("fake");
-      await provider.start({ sessionId, events });
+      return;
     }
     speech = provider;
     for (const f of pendingFrames) provider.pushAudio(f.frame, f.atMs);
@@ -397,7 +414,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   function onBackOnline(): void {
     if (state.status === "failed") dispatch({ type: "ONLINE" });
-    void deps.api.getConfig().then((c) => (config = c)).catch(() => undefined);
+    void fetchConfig();
     void processPending();
   }
 
@@ -414,11 +431,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const [s, p, c] = await Promise.all([
       deps.repo.getSettings().catch(() => DEFAULT_SETTINGS),
       deps.queryMicPermission().catch((): MicPermission => "unknown"),
-      deps.api.getConfig().catch(() => null),
+      fetchConfig(),
     ]);
     settings = s;
     if (permission === "unknown") permission = p;
-    config ??= c;
+    config ??= c ?? deps.configCache.load();
     try {
       const orphans = await deps.repo.findOrphans();
       orphan = orphans[0] ?? null;
@@ -473,6 +490,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     dispatch,
 
     start() {
+      performance.mark("rewise:start-tapped");
       // Must stay synchronous: with permission already granted the reducer's startCapture effect
       // runs getUserMedia inside this call stack (invariant 1).
       dispatch({
