@@ -11,6 +11,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 | Gate | Time | Elapsed | Result |
 |---|---|---|---|
 | Kickoff | 04:00 IST | T+0:13 | Owner confirmed; decisions in docs/SPEC.md; .env written (both keys blank) |
+| G0 | 04:07 IST | T+0:20 | GREEN: typecheck, lint, test (1), build, deploy:dry, e2e smoke (4) all pass; contracts committed (b32e0f9) |
 
 ## Autonomous decisions
 - T+0:13 Q1 answered free-text: treated as 'first prototype, quality-first, stable and visually polished'.
@@ -19,6 +20,23 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+0:13 No deploy this run (owner). G1  'served over HTTPS at the chosen host' becomes local HTTPS (vite preview + basic-ssl / cloudflared quick tunnel). `wrangler deploy --dry-run` kept green.
 - T+0:13 Decision 19 'Open': no access code, no rate limits; session cap and upload caps kept.
 - T+0:13 Audio recap uses device speechSynthesis (free).
+- T+0:20 Key points per topic: boundary schema accepts 1-8 (prompt targets 3-8) so a borderline model answer never loses a session (invariant 3).
+- T+0:20 Insufficient rule is word-based only (< 20 words): fixture 1 itself is ~11 s of speech, so a 15 s rule would wrongly reject the reference session.
+- T+0:25 WP-A added "doubt tha/thi/the/doubts the" negations; orchestrator removed "doubt the"/"doubts the" (collides with English "Doubt: the …") and added a regression test.
+- T+0:27 tsconfig includes extended to src/core (and node project to src/server/analysis, src/server/llm, src/node) — integration fix.
+- T+0:28 claude -p must not use --bare (it forces ANTHROPIC_API_KEY auth, bypassing the subscription).
+- T+0:30 Goldens: 15 fixtures, 57 expected key points; noWrong gate applied to informal-correct AND transcription-error/devanagari fixtures (stricter than prompt's bar, because a false wrong is the costliest error).
+- T+0:33 Review WP-A/WP-C1: PASS both. Fixed by orchestrator: SEGMENT during `stopping` now kept (final flush; invariant 3) + contract row; exact evidence now stores the transcript's own span (expectation changed because 'verbatim substring' must hold literally, not only after normalisation); triggers + डाउट्स/डौट. Kept 'doubt tha' negation (needed for g15 negation fixture; counter-only). Logged, not fixed: 'doubt clear karna hai' false negative (counter only; report overrides); bag-of-words repair accepts reordered claims (repair only applies after exact fails, risk low).
+
+## Packages
+| Package | Owner files | Status |
+|---|---|---|
+| WP0 scaffold | config, placeholders | done, gates green (T+0:19) |
+| WP-A core (meter, doubt, evidence, integrity, reducer) | src/core, reducer.ts | done T+0:26, 86 tests; review pending |
+| WP-C1 UI shell + screens | src/client/ui, styles, App, index.html | done T+0:29; entry 98.7 KB gz; review pending |
+| WP-C2 engine/capture/speech/storage/api | src/client/{session/engine,capture,speech,storage,api}, main.tsx | running |
+| WP-B1 Worker API + pipeline + LLM adapters | src/server (not prompts) | running |
+| WP-B2 CLI adapter, bridge, eval runner, smoke, fixture audio | src/node, scripts, evals/{load,score,run}.ts | running |
 
 ## Spend
 | When | What | Est. cost |

@@ -10,7 +10,7 @@
  */
 import type { Segment } from "./segment";
 
-export const DOUBT_TRIGGERS = ["doubt", "doubts", "dout", "daut", "डाउट"] as const;
+export const DOUBT_TRIGGERS = ["doubt", "doubts", "dout", "daut", "डाउट", "डाउट्स", "डौट"] as const;
 
 /**
  * Phrases that contain a trigger but park nothing. Matched case-insensitively after

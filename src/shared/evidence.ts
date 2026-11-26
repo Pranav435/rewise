@@ -6,7 +6,8 @@
  *   dashes with ASCII, strip punctuation except word-internal apostrophes and hyphens,
  *   collapse whitespace, trim.
  * Rule, for each key point with verdict solid | partial | wrong:
- *   1. exact:   normalise(transcript) contains normalise(evidence)  → keep evidence as given.
+ *   1. exact:   normalise(transcript) contains normalise(evidence)  → evidence becomes the matching
+ *               span of the ORIGINAL transcript (so stored evidence is always a literal substring).
  *   2. repair:  find the contiguous transcript window (in words, same length as the evidence
  *               ±30%) with the highest token-overlap F1 against the evidence; if F1 ≥ 0.85,
  *               replace evidence with that window's ORIGINAL transcript text → keep verdict.

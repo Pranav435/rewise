@@ -345,3 +345,20 @@ describe("invariant 2", () => {
     }
   });
 });
+
+describe("orchestrator regression: final flush while stopping", () => {
+  it("keeps a segment that arrives while stopping, without acknowledging", () => {
+    const listening = sessionReducer(INITIAL_SESSION_STATE, {
+      type: "START_TAPPED",
+      permission: "granted",
+      sessionId: "s",
+      nowMs: 0,
+    }).state;
+    const stopping = sessionReducer(listening, { type: "STOP_TAPPED", nowMs: 5000 }).state;
+    const seg = { id: "s9", seq: 0, startMs: 4000, endMs: 4900, text: "Doubt: stomata kya karte hain?" };
+    const out = sessionReducer(stopping, { type: "SEGMENT", segment: seg });
+    expect(out.state.segments).toHaveLength(1);
+    expect(out.state.doubtCount).toBe(1);
+    expect(out.effects).toEqual([{ type: "persistSegment", segment: seg }]);
+  });
+});

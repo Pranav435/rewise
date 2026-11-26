@@ -1,0 +1,166 @@
+/**
+ * Microphone capture: getUserMedia -> AudioContext -> AudioWorklet (resample to 16 kHz PCM16)
+ * -> frames stamped on the session clock from the sample count (never Date.now()).
+ *
+ * Platform notes (WebKit / Chrome sources):
+ * - iOS garbles audio if getUserMedia runs before audioWorklet.addModule (WebKit bug 275801), so
+ *   the AudioContext is created and addModule is *initiated* first, then getUserMedia, and we
+ *   connect when both resolve. Both are still started synchronously in the tap's call stack.
+ * - The worklet resamples from the context's real sampleRate (it is not always what we ask for).
+ * - Tracks can be muted by the OS after an interruption while still reporting live, so sustained
+ *   digital silence and a frame-stall watchdog also count as interruptions.
+ */
+import { CAPTURE_FRAME_MS } from "@shared/config";
+import type { InterruptionReason } from "@shared/session";
+import workletUrl from "./pcm-worklet.ts?worker&url";
+import { InterruptionTracker, SilenceDetector } from "./interruption";
+
+export interface CaptureOptions {
+  /** PCM16 mono 16 kHz frame; `atMs` = session-clock time of its first sample. */
+  onFrame(frame: Int16Array, atMs: number): void;
+  onInterrupted(reason: InterruptionReason): void;
+  /** Every active interruption cause has cleared and audio is flowing again. */
+  onRecovered(): void;
+  /** Session-clock time of the first frame (non-zero when resuming mid-session). */
+  clockOffsetMs?: number;
+}
+
+export interface Capture {
+  /** Resolves once audio is flowing into the worklet. Rejects if the mic is unavailable. */
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  /** Smoothed RMS level 0..1; 0 when not capturing. */
+  getLevel(): number;
+}
+
+const STALL_MS = 2000;
+
+type WebkitWindow = typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+
+export function createCapture(options: CaptureOptions): Capture {
+  let ctx: AudioContext | null = null;
+  let stream: MediaStream | null = null;
+  let node: AudioWorkletNode | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let sink: GainNode | null = null;
+  let stopped = false;
+  let level = 0;
+  let frameIndex = 0;
+  let lastFrameAt = 0;
+  let watchdog: ReturnType<typeof setInterval> | null = null;
+  const cleanups: Array<() => void> = [];
+
+  const tracker = new InterruptionTracker(
+    (reason) => options.onInterrupted(reason),
+    () => options.onRecovered(),
+  );
+  const silence = new SilenceDetector(3000);
+
+  const teardown = async (): Promise<void> => {
+    stopped = true;
+    level = 0;
+    if (watchdog) clearInterval(watchdog);
+    watchdog = null;
+    for (const c of cleanups.splice(0)) c();
+    if (node) node.port.onmessage = null;
+    try {
+      node?.disconnect();
+      source?.disconnect();
+      sink?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    stream?.getTracks().forEach((t) => t.stop());
+    if (ctx && ctx.state !== "closed") await ctx.close().catch(() => undefined);
+    ctx = null;
+    stream = null;
+    node = null;
+  };
+
+  return {
+    async start() {
+      const Ctor = globalThis.AudioContext ?? (globalThis as WebkitWindow).webkitAudioContext;
+      if (!Ctor || !navigator.mediaDevices?.getUserMedia) throw new Error("This browser cannot capture audio.");
+      // All three calls below happen synchronously inside the caller's (tap's) call stack.
+      const context = new Ctor({ latencyHint: "interactive" });
+      ctx = context;
+      const moduleLoaded = context.audioWorklet.addModule(workletUrl);
+      const gotStream = navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      void context.resume().catch(() => undefined);
+
+      const [mod, media] = await Promise.allSettled([moduleLoaded, gotStream]);
+      if (media.status === "fulfilled") stream = media.value;
+      if (mod.status === "rejected" || media.status === "rejected") {
+        await teardown();
+        throw (mod.status === "rejected" ? mod.reason : (media as PromiseRejectedResult).reason) as Error;
+      }
+      if (stopped) {
+        await teardown();
+        return;
+      }
+
+      const track = media.value.getAudioTracks()[0];
+      if (!track) {
+        await teardown();
+        throw new Error("No microphone track.");
+      }
+      source = context.createMediaStreamSource(media.value);
+      node = new AudioWorkletNode(context, "pcm-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+      sink = context.createGain();
+      sink.gain.value = 0; // keeps the graph pulled without playing anything
+      source.connect(node);
+      node.connect(sink);
+      sink.connect(context.destination);
+
+      const offset = options.clockOffsetMs ?? 0;
+      lastFrameAt = performance.now();
+      node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
+        if (stopped) return;
+        lastFrameAt = performance.now();
+        tracker.clear("audio-context-interrupted"); // frames flowing again clears a stall
+        const frame = new Int16Array(e.data.pcm);
+        const atMs = offset + frameIndex * CAPTURE_FRAME_MS;
+        frameIndex++;
+        level = level * 0.6 + Math.min(1, e.data.rms * 5) * 0.4;
+        const s = silence.feed(e.data.rms, CAPTURE_FRAME_MS);
+        if (s === "silent") tracker.raise("track-muted");
+        else if (s === "audible") tracker.clear("track-muted");
+        options.onFrame(frame, atMs);
+      };
+
+      const on = <T extends EventTarget>(target: T, type: string, fn: () => void) => {
+        target.addEventListener(type, fn);
+        cleanups.push(() => target.removeEventListener(type, fn));
+      };
+      on(track, "mute", () => tracker.raise("track-muted"));
+      on(track, "unmute", () => tracker.clear("track-muted"));
+      on(track, "ended", () => tracker.raise("track-ended"));
+      on(context, "statechange", () => {
+        // "interrupted" is a non-standard iOS state (phone call, Siri, alarm).
+        const state = context.state as string;
+        if (state === "running") tracker.clear("audio-context-interrupted");
+        else if (!stopped && (state === "interrupted" || state === "suspended")) tracker.raise("audio-context-interrupted");
+      });
+      on(document, "visibilitychange", () => {
+        if (document.visibilityState === "hidden") tracker.raise("page-hidden");
+        else {
+          tracker.clear("page-hidden");
+          void context.resume().catch(() => undefined);
+        }
+      });
+      watchdog = setInterval(() => {
+        if (!stopped && performance.now() - lastFrameAt > STALL_MS) tracker.raise("audio-context-interrupted");
+      }, 1000);
+    },
+
+    async stop() {
+      await teardown();
+    },
+
+    getLevel() {
+      return stopped || !ctx ? 0 : level;
+    },
+  };
+}

@@ -82,7 +82,8 @@ export const checkEvidence: CheckEvidence = (transcript, keyPoint): EvidenceChec
   if (!found) {
     return { keyPoint: { ...keyPoint, verdict: "missed", evidence: null, correction: null }, outcome: "rejected" };
   }
-  if (found.kind === "exact") return { keyPoint: { ...keyPoint }, outcome: "exact" };
+  // Store the transcript's own span so evidence is always a literal substring.
+  if (found.kind === "exact") return { keyPoint: { ...keyPoint, evidence: found.span }, outcome: "exact" };
   return { keyPoint: { ...keyPoint, evidence: found.span }, outcome: "repaired" };
 };
 

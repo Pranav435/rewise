@@ -107,11 +107,14 @@ export const sessionReducer: SessionReducer = (state, event) => {
       return state.status === "priming" ? result({ ...state, status: "idle" }) : result(state);
 
     case "SEGMENT": {
-      if (!isCapturing(state)) return result(state);
+      // The recogniser's final flush arrives while stopping: keep it (invariant 3), but never acknowledge.
+      const flushing = state.status === "stopping";
+      if (!isCapturing(state) && !flushing) return result(state);
+      if (state.segments.some((s) => s.id === event.segment.id)) return result(state);
       const segments = [...state.segments, event.segment];
       const doubtCount = countParkedDoubts(segments);
       const effects: SessionEffect[] = [{ type: "persistSegment", segment: event.segment }];
-      if (doubtCount > state.doubtCount) effects.push({ type: "acknowledgeDoubt" });
+      if (!flushing && doubtCount > state.doubtCount) effects.push({ type: "acknowledgeDoubt" });
       return result({ ...state, segments, doubtCount: Math.max(doubtCount, state.doubtCount) }, effects);
     }
 

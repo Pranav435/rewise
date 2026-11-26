@@ -29,11 +29,12 @@ describe("normaliseText", () => {
 });
 
 describe("checkEvidence", () => {
-  it("exact match ignores case, curly quotes, punctuation and extra spaces, evidence unchanged", () => {
+  it("exact match ignores case, curly quotes, punctuation and extra spaces, evidence becomes the transcript span", () => {
     const kp = point({ evidence: "Plant   USES, sunlight" });
     const r = checkEvidence("toh “plant uses sunlight” bola", kp);
     expect(r.outcome).toBe("exact");
-    expect(r.keyPoint).toEqual(kp);
+    // Orchestrator contract change: exact matches store the transcript's own span.
+    expect(r.keyPoint).toEqual({ ...kp, evidence: "plant uses sunlight" });
   });
 
   it("repairs a one-word ASR slip when F1 >= 0.85 with the original transcript substring", () => {

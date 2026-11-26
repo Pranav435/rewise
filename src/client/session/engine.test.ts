@@ -1,0 +1,286 @@
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient } from "../api";
+import type { ReportEvent } from "@shared/api";
+import { MAX_SESSION_MS } from "@shared/config";
+import type { Report } from "@shared/report";
+import type { Segment } from "@shared/segment";
+import type { MicPermission } from "@shared/session";
+import type { SpeechEvents, SpeechProvider } from "@shared/speech";
+import type { SessionRecord } from "@shared/storage";
+import { createIdbRepository } from "../storage/idb";
+import type { Capture, CaptureOptions } from "../capture/capture";
+import { createSessionController, type EngineDeps } from "./engine";
+
+const kp = { id: "k", statement: "s", importance: "core", verdict: "solid", evidence: "e", correction: null, source: "general" } as const;
+const makeReport = (sessionId: string, status: Report["status"] = "complete"): Report => ({
+  sessionId, status, durationMs: 1000, gaps: [], doubts: [],
+  topics: status === "complete" ? [{ id: "t1", title: "Photosynthesis", keyPoints: [kp], meter: 0.5, band: 1 }] : [],
+});
+
+class FakeSpeech implements SpeechProvider {
+  kind: "deepgram" | "fake";
+  events!: SpeechEvents;
+  stopped = false;
+  constructor(kind: "deepgram" | "fake") { this.kind = kind; }
+  start = vi.fn(async (o: { events: SpeechEvents }) => { this.events = o.events; });
+  pushAudio = vi.fn();
+  stop = vi.fn(async () => { this.stopped = true; });
+}
+
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; tokenFails?: boolean } = {}) {
+  const repo = createIdbRepository(new IDBFactory(), "t" + Math.random());
+  let nowMs = 1_000_000;
+  const tickers: Array<() => void> = [];
+  const onlineListeners: Array<() => void> = [];
+  let online = opts.online ?? true;
+  const captures: Array<{ options: CaptureOptions; start: ReturnType<typeof vi.fn> }> = [];
+  const speeches: FakeSpeech[] = [];
+  const announce = vi.fn();
+  const vibrate = vi.fn();
+  const analyseCalls: unknown[] = [];
+  let n = 0;
+  const api: ApiClient = {
+    getConfig: async () => ({ speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }),
+    mintSpeechToken: async () => { throw new Error("no"); },
+    uploadMaterial: async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 }),
+    streamResource: async function* () { yield "from-api"; },
+    analyse:
+      opts.analyse ??
+      (async function* (req) {
+        analyseCalls.push(req);
+        yield { type: "outline", topics: [{ id: "t1", title: "Photosynthesis" }], doubts: [] } satisfies ReportEvent;
+        const insufficient = req.segments.length === 0;
+        yield { type: "done", report: makeReport(req.sessionId, insufficient ? "insufficient" : "complete") } satisfies ReportEvent;
+      }),
+  };
+  const deps: EngineDeps = {
+    repo, api,
+    createCapture: (options) => {
+      const start = vi.fn(async () => undefined);
+      captures.push({ options, start });
+      return { start, stop: vi.fn(async () => undefined), getLevel: () => 0.3 } satisfies Capture;
+    },
+    createSpeech: (kind) => {
+      const s = new FakeSpeech(kind);
+      if (kind === "deepgram" && opts.tokenFails) s.start.mockRejectedValueOnce(new Error("503"));
+      speeches.push(s);
+      return s;
+    },
+    clock: { now: () => nowMs, every: (fn) => { tickers.push(fn); return () => { tickers.splice(tickers.indexOf(fn), 1); }; } },
+    announce, focusReportHeading: vi.fn(), vibrate,
+    online: { isOnline: () => online, subscribe: (l) => { onlineListeners.push(l); return () => undefined; } },
+    wakeLock: { acquire: vi.fn(async () => undefined), release: vi.fn(async () => undefined) },
+    queryMicPermission: async () => opts.permission ?? "granted",
+    requestMic: vi.fn(async () => undefined),
+    randomId: () => `id-${++n}`,
+    loadSampleReport: async () => makeReport("sample"),
+    loadSampleExamAnswer: async () => "x".repeat(60),
+    sleep: async () => undefined,
+    log: vi.fn(),
+  };
+  const controller = createSessionController(deps);
+  return {
+    controller, repo, deps, captures, speeches, announce, vibrate, tickers, analyseCalls,
+    setNow: (v: number) => (nowMs = v),
+    setOnline: (v: boolean) => { online = v; if (v) onlineListeners.forEach((l) => l()); },
+    status: () => controller.getState().status,
+    waitStatus: (s: string) => vi.waitFor(() => expect(controller.getState().status).toBe(s)),
+  };
+}
+
+const seg = (i: number, text: string): Segment => ({ id: `s${i}`, seq: i, text, startMs: i * 1000, endMs: i * 1000 + 900 });
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("session engine", () => {
+  let h: ReturnType<typeof setup>;
+  beforeEach(() => { h = setup(); });
+
+  it("granted start begins capture synchronously, persists segments, stops to a saved report; announces exactly twice; vibrates per doubt", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    expect(h.captures).toHaveLength(1); // created and started inside the same call stack
+    expect(h.captures[0]?.start).toHaveBeenCalledTimes(1);
+    expect(h.status()).toBe("listening");
+    await vi.waitFor(() => expect(h.speeches).toHaveLength(1));
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    const events = h.speeches[0]?.events as SpeechEvents;
+    events.onSegment(seg(0, "Photosynthesis mein plant sunlight use karta hai"));
+    events.onSegment(seg(1, "Doubt: stomata kya karte hain?"));
+    events.onSegment(seg(2, "and the roots absorb water"));
+    expect(h.vibrate).toHaveBeenCalledTimes(1);
+    expect(h.announce).toHaveBeenCalledTimes(1);
+    const id = h.controller.getState().sessionId as string;
+    await vi.waitFor(async () => expect((await h.repo.getSegments(id)).map((s) => s.seq)).toEqual([0, 1, 2]));
+    h.controller.stop();
+    await h.waitStatus("report");
+    expect(h.speeches[0]?.stopped).toBe(true);
+    expect(h.captures).toHaveLength(1);
+    expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Listening. Tap Stop when you're done.", "Stopped. Preparing your report."]);
+    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
+    expect(await h.repo.getReport(id)).not.toBeNull();
+  });
+
+  it("prompt permission goes through priming, then starts listening", async () => {
+    h = setup({ permission: "prompt" });
+    await h.controller.ready;
+    h.controller.start();
+    expect(h.status()).toBe("priming");
+    expect(h.captures).toHaveLength(0);
+    h.controller.dispatch({ type: "PRIME_CONTINUE" });
+    await h.waitStatus("listening");
+    expect(h.captures).toHaveLength(1);
+  });
+
+  it("denied mic in priming shows the denied state", async () => {
+    h = setup({ permission: "prompt" });
+    (h.deps.requestMic as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error("x"), { name: "NotAllowedError" }));
+    await h.controller.ready;
+    h.controller.start();
+    h.controller.dispatch({ type: "PRIME_CONTINUE" });
+    await vi.waitFor(() => expect(h.controller.getState().permission).toBe("denied"));
+    expect(h.status()).toBe("priming");
+  });
+
+  it("network off at Stop fails, saves as pending with all segments; coming online analyses and saves the report", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    const events = h.speeches[0]?.events as SpeechEvents;
+    events.onSegment(seg(0, "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"));
+    const id = h.controller.getState().sessionId as string;
+    h.setOnline(false);
+    h.controller.stop();
+    await h.waitStatus("failed");
+    expect(h.controller.getState().error?.retryable).toBe(true);
+    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("pending-analysis"));
+    expect(await h.repo.getSegments(id)).toHaveLength(1);
+    h.setOnline(true);
+    await h.waitStatus("report");
+    await vi.waitFor(async () => expect(await h.repo.getReport(id)).not.toBeNull());
+  });
+
+  it("an analysis error event fails, and retry works", async () => {
+    let attempt = 0;
+    h = setup({
+      analyse: async function* (req) {
+        attempt++;
+        if (attempt === 1) {
+          yield { type: "error", error: { error: "analysis_failed", message: "boom", retryable: true } } satisfies ReportEvent;
+          return;
+        }
+        yield { type: "done", report: makeReport(req.sessionId) } satisfies ReportEvent;
+      },
+    });
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    (h.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there"));
+    h.controller.stop();
+    await h.waitStatus("failed");
+    h.controller.retryAnalysis();
+    await h.waitStatus("report");
+  });
+
+  it("finds an orphan at startup and finishOrphan produces a report", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "orphans");
+    const rec: SessionRecord = { id: "old", startedAt: 5, endedAt: null, durationMs: 0, level: "class-9", status: "recording", gaps: [], material: null, doubtCount: 0, title: null };
+    await repo.createSession(rec);
+    await repo.appendSegment("old", seg(0, "some saved words"));
+    h = setup();
+    // swap in the pre-populated repo
+    const c = createSessionController({ ...h.deps, repo });
+    await c.ready;
+    expect(c.getOrphan()?.id).toBe("old");
+    c.finishOrphan();
+    await vi.waitFor(() => expect(c.getState().status).toBe("report"));
+    expect(c.getOrphan()).toBeNull();
+    expect((await repo.getReport("old"))?.sessionId).toBe("old");
+  });
+
+  it("discardOrphan removes it", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "orphans2");
+    await repo.createSession({ id: "o", startedAt: 5, endedAt: null, durationMs: 0, level: "class-9", status: "recording", gaps: [], material: null, doubtCount: 0, title: null });
+    const c = createSessionController({ ...setup().deps, repo });
+    await c.ready;
+    c.discardOrphan();
+    await vi.waitFor(async () => expect(await repo.getSession("o")).toBeNull());
+  });
+
+  it("a near-empty session still ends on a report screen", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    h.setNow(1_000_000 + 3000);
+    h.controller.stop();
+    await h.waitStatus("report");
+    expect(h.controller.getState().report?.status).toBe("insufficient");
+  });
+
+  it("a TICK reaching MAX_SESSION_MS auto-stops", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    expect(h.tickers).toHaveLength(1);
+    h.setNow(1_000_000 + MAX_SESSION_MS);
+    h.tickers[0]?.();
+    await h.waitStatus("report");
+    expect(h.announce).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to the fake speech provider when token minting fails, logging once", async () => {
+    h = setup({ speechMode: "live", tokenFails: true });
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram", "fake"]));
+    expect(h.deps.log).toHaveBeenCalledTimes(1);
+  });
+
+  it("interruption then resume records a gap and returns to listening", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    h.captures[0]?.options.onInterrupted("track-muted");
+    expect(h.status()).toBe("interrupted");
+    h.setNow(1_000_000 + 5000);
+    h.controller.resume();
+    expect(h.captures).toHaveLength(2);
+    await h.waitStatus("listening");
+    expect(h.controller.getState().gaps).toEqual([{ fromMs: 0, toMs: 5000 }]);
+    expect(h.captures[1]?.options.clockOffsetMs).toBe(5000);
+  });
+
+  it("opens the sample report and streams the canned exam answer offline", async () => {
+    await h.controller.ready;
+    h.controller.openSampleReport();
+    await h.waitStatus("report");
+    const topic = h.controller.getState().report?.topics[0];
+    const chunks: string[] = [];
+    for await (const c of h.controller.streamResource({ kind: "exam-answer", topic, level: "class-10", transcript: "", material: null } as never)) chunks.push(c);
+    expect(chunks.join("")).toBe("x".repeat(60));
+    expect(chunks.length).toBeGreaterThan(1);
+  });
+
+  it("attaches material and re-analyses from the report", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    (h.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there friend"));
+    h.controller.stop();
+    await h.waitStatus("report");
+    await h.controller.attachMaterial(new File(["x"], "notes.pdf", { type: "application/pdf" }));
+    expect(h.controller.getMaterial().status).toBe("ready");
+    await vi.waitFor(() => expect(h.analyseCalls).toHaveLength(2));
+    expect((h.analyseCalls[1] as { material: unknown }).material).not.toBeNull();
+    await flush();
+  });
+
+  it("silently analyses pending sessions at startup", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "pend");
+    await repo.createSession({ id: "p", startedAt: 5, endedAt: 9, durationMs: 4000, level: "class-9", status: "pending-analysis", gaps: [], material: null, doubtCount: 0, title: null });
+    await repo.appendSegment("p", seg(0, "words words"));
+    const c = createSessionController({ ...setup().deps, repo });
+    await c.ready;
+    expect(await repo.getReport("p")).not.toBeNull();
+    expect(c.getState().status).toBe("idle");
+  });
+});

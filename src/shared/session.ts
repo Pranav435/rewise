@@ -30,6 +30,8 @@
  * listening|interrupted STOP_TAPPED{nowMs} → stopping; confirmStop false; elapsedMs final;
  *               effects: stopCapture, stopSpeech, releaseWakeLock,
  *               announce("Stopped. Preparing your report.")
+ * stopping    SEGMENT{segment} → stopping; appended + persistSegment + doubtCount updated, never acknowledgeDoubt
+ *               (the recogniser's final flush; a duplicate segment id is ignored in every state)
  * stopping    SPEECH_FLUSHED → analysing; effects: persistSessionEnded, requestAnalysis
  * analysing   REPORT_EVENT{event} → analysing; partial updated (outline/topic/doubt);
  *               on event.type "done": → report; report set; effects: persistReport, focusReportHeading
