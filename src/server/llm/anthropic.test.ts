@@ -154,4 +154,32 @@ describe("anthropic adapter", () => {
     expect(requests[0]!.body).toMatchObject({ output_config: { effort: "medium" }, thinking: { type: "adaptive" } });
     expect(requests[0]!.body.output_config).not.toHaveProperty("format");
   });
+
+  it("does not stack SDK retries on top of the pipeline's: a 500 is one request", async () => {
+    const { fetchImpl, requests } = mockFetch(() => new Response("{}", { status: 500, headers: { "content-type": "application/json" } }));
+    const llm = createAnthropicLlm({ apiKey: "k", fetch: fetchImpl });
+    await llm.structured({ purpose: "p", system: "s", content: [], schema: Schema, jsonSchema: {}, effort: "low", maxTokens: 10 }).catch(() => undefined);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("reads only the text after the last fallback marker", async () => {
+    const { fetchImpl } = mockFetch(() =>
+      sse([
+        { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: ANALYSIS_MODEL, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: '{"answer":"part' } },
+        { type: "content_block_stop", index: 0 },
+        { type: "content_block_start", index: 1, content_block: { type: "fallback", from: { model: "a" }, to: { model: "b" }, trigger: { type: "refusal", category: null } } },
+        { type: "content_block_stop", index: 1 },
+        { type: "content_block_start", index: 2, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 2, delta: { type: "text_delta", text: '{"answer":"ok","n":3}' } },
+        { type: "content_block_stop", index: 2 },
+        { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } },
+        { type: "message_stop" },
+      ]),
+    );
+    const llm = createAnthropicLlm({ apiKey: "k", fetch: fetchImpl });
+    const out = await llm.structured({ purpose: "p", system: "s", content: [], schema: Schema, jsonSchema: {}, effort: "low", maxTokens: 10 });
+    expect(out).toEqual({ answer: "ok", n: 3 });
+  });
 });

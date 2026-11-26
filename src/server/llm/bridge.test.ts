@@ -69,4 +69,27 @@ describe("bridge client", () => {
     expect(await checkBridgeHealth("http://b", async () => json({ ok: false }))).toBe(false);
     expect(await checkBridgeHealth("http://b", async () => { throw new Error("x"); })).toBe(false);
   });
+
+  it("cancels the response body when the consumer stops early", async () => {
+    let cancelled = false;
+    const llm = createBridgeLlm({
+      baseUrl: "http://b",
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            pull(c) {
+              c.enqueue(new TextEncoder().encode("x"));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+        ),
+    });
+    for await (const c of llm.streamText(base)) {
+      expect(c).toBe("x");
+      break;
+    }
+    expect(cancelled).toBe(true);
+  });
 });

@@ -56,7 +56,7 @@ describe("fake LLM", () => {
     expect(other.pages).toBeNull();
   });
 
-  it("streams the fixture exam answer in 40-char chunks, other resources as demo text", async () => {
+  it("streams the fixture exam answer progressively, other resources as demo text", async () => {
     const fixture = await loadJson<{ segments: unknown[] }>("fixtures/segments/g01-photosynthesis.json");
     expect(fixture.segments).toHaveLength(2);
     const report = await loadJson<import("@shared/report").Report>("fixtures/reports/g01-photosynthesis.report.json");
@@ -67,8 +67,8 @@ describe("fake LLM", () => {
     )) {
       chunks.push(c);
     }
-    expect(chunks.every((c) => c.length <= 40)).toBe(true);
-    expect(chunks.length).toBeGreaterThan(10);
+    // the exam-answer word guard re-chunks at sentence boundaries, so only progressiveness is asserted
+    expect(chunks.length).toBeGreaterThan(3);
     expect(chunks.join("")).toBe(FIXTURE1_EXAM_ANSWER);
 
     const demo = await collect2(

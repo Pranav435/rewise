@@ -13,7 +13,9 @@ import {
   segmentsFromLines,
   type SegmentFixture,
 } from "./test-helpers";
-import { DOUBT_FALLBACK_ANSWER, analyseSession, countPdfPages } from "./pipeline";
+import { DOUBT_FALLBACK_ANSWER, analyseSession, countPdfPages, streamResourceText } from "./pipeline";
+import type { LlmClient } from "@shared/llm";
+import { EXAM_ANSWER_MAX_WORDS } from "@shared/config";
 
 const TEXT = "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai, and the oxygen goes out through the roots.";
 
@@ -213,6 +215,141 @@ describe("pipeline rules", () => {
     });
     const events = await collect(analyseSession(requestFrom(segments), { llm }));
     expect(events.map((e) => e.type)).toEqual(["outline", "error"]);
+  });
+});
+
+describe("pipeline fix round", () => {
+  const segs = segmentsFromLines([TEXT, "Aur ye sab leaves mein hota hai bas itna yaad hai mujhe."]);
+  const kp = (over: Record<string, unknown>) => ({
+    statement: "A fact.",
+    importance: "core",
+    source: "general",
+    rationale: "r",
+    verdict: "solid",
+    evidence: "plant sunlight use karke CO2",
+    correction: null,
+    ...over,
+  });
+
+  it("keeps the first output when the 'at least 3 key points' retry throws", async () => {
+    let topicCalls = 0;
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return { topics: [{ id: "t1", title: "P", segmentIds: ["s0"] }], doubts: [] };
+      topicCalls++;
+      if (topicCalls === 1) return { keyPoints: [kp({})] };
+      throw new LlmError("down", false);
+    });
+    const report = doneReport(await collect(analyseSession(requestFrom(segs), { llm })));
+    expect(topicCalls).toBe(2);
+    expect(report.topics[0]!.keyPoints).toHaveLength(1);
+  });
+
+  it("repairs fuzzily only inside the topic's own segments; elsewhere only exact matches survive", async () => {
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return { topics: [{ id: "t1", title: "P", segmentIds: ["s0"] }], doubts: [] };
+      return {
+        keyPoints: [
+          kp({ evidence: "leaves mein hota hai bas itna yaad hai" }), // exact, in another segment
+          kp({ evidence: "leaves mein hota hai bas itna yaad nahi hai" }), // fuzzy, other segment: rejected
+          kp({ evidence: "plant sunlight use karke CO2 aur paani se glucose banata hai" }),
+        ],
+      };
+    });
+    const kps = doneReport(await collect(analyseSession(requestFrom(segs), { llm }))).topics[0]!.keyPoints;
+    expect(kps.map((k) => k.verdict)).toEqual(["solid", "missed", "solid"]);
+    expect(kps[0]!.evidence).toBe("leaves mein hota hai bas itna yaad hai");
+  });
+
+  it("propagates an outside abort to the LLM signal", async () => {
+    let seen: AbortSignal | undefined;
+    const llm: LlmClient = {
+      kind: "fake",
+      structured(request, signal) {
+        seen = signal;
+        return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new LlmError("aborted", false))));
+      },
+      async *streamText() {},
+    };
+    const outside = new AbortController();
+    const run = collect(analyseSession(requestFrom(segs), { llm }, outside.signal));
+    await Promise.resolve();
+    outside.abort();
+    expect(await run).toEqual([]);
+    expect(seen?.aborted).toBe(true);
+  });
+});
+
+describe("exam-answer word limit", () => {
+  const words = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `w${from + i}`);
+  /** 260 words in 26 sentences of 10 words, streamed in 7-word-ish chunks. */
+  const sentences = Array.from({ length: 26 }, (_, i) => `${words(9, i * 10).join(" ")} end${i}.`);
+  const stream = (text: string, state: { signal?: AbortSignal; pulled: number }): LlmClient => ({
+    kind: "fake",
+    async structured() {
+      throw new Error("unused");
+    },
+    async *streamText(_r, signal) {
+      state.signal = signal;
+      for (let i = 0; i < text.length; i += 37) {
+        state.pulled++;
+        yield text.slice(i, i + 37);
+      }
+    },
+  });
+  const request = (kind: "exam-answer" | "recap") =>
+    ({
+      kind,
+      level: "class-10",
+      transcript: "",
+      material: null,
+      ...(kind === "exam-answer"
+        ? { topic: { id: "t1", title: "T", keyPoints: [], meter: 0, band: 0 } }
+        : { report: { sessionId: "s", status: "complete", durationMs: 1, topics: [], doubts: [], gaps: [] } }),
+    }) as never;
+
+  it("stops at the last complete sentence within the limit and aborts the LLM stream", async () => {
+    const text = sentences.join(" ");
+    const state = { pulled: 0, signal: undefined as AbortSignal | undefined };
+    let out = "";
+    for await (const c of streamResourceText(request("exam-answer"), { llm: stream(text, state) })) out += c;
+    expect(out.trim().split(/\s+/).length).toBeLessThanOrEqual(EXAM_ANSWER_MAX_WORDS);
+    expect(out.trim().split(/\s+/).length).toBeGreaterThan(EXAM_ANSWER_MAX_WORDS - 10);
+    expect(out.trimEnd().endsWith(".")).toBe(true);
+    expect(text.startsWith(out)).toBe(true);
+    expect(state.pulled).toBeLessThan(Math.ceil(text.length / 37));
+    expect(state.signal?.aborted).toBe(true);
+  });
+
+  it("cuts at the word limit when there is no sentence boundary", async () => {
+    const text = words(260).join(" ");
+    let out = "";
+    for await (const c of streamResourceText(request("exam-answer"), { llm: stream(text, { pulled: 0 }) })) out += c;
+    expect(out.split(/\s+/)).toHaveLength(EXAM_ANSWER_MAX_WORDS);
+  });
+
+  it("passes short answers and other kinds through untouched", async () => {
+    const short = sentences.slice(0, 5).join(" ");
+    let out = "";
+    for await (const c of streamResourceText(request("exam-answer"), { llm: stream(short, { pulled: 0 }) })) out += c;
+    expect(out).toBe(short);
+    let long = "";
+    const text = sentences.join(" ");
+    for await (const c of streamResourceText(request("recap"), { llm: stream(text, { pulled: 0 }) })) long += c;
+    expect(long).toBe(text);
+  });
+});
+
+describe("countPdfPages extras", () => {
+  it("uses the larger of leaf objects and /Count", () => {
+    const pdf = "<< /Type /Pages /Kids [1 0 R] /Count 7 >> << /Type /Page >>";
+    expect(countPdfPages(new TextEncoder().encode(pdf))).toBe(7);
+    expect(countPdfPages(new TextEncoder().encode("%PDF-1.7 nothing here"))).toBeNull();
+  });
+
+  it("counts the elodea fixture as 1 page", async () => {
+    const { loadText } = await import("./test-helpers");
+    const raw = await loadText("fixtures/material/elodea-lab-notes.pdf");
+    expect(countPdfPages(new TextEncoder().encode(raw))).toBe(1);
   });
 });
 

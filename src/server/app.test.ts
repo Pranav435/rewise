@@ -101,6 +101,21 @@ describe("POST /api/speech/token", () => {
     expect(seen!.body).toEqual({ ttl_seconds: 120 });
   });
 
+  it("gives the grant a 5 s timeout signal and maps a timeout to 502", async () => {
+    let signal: AbortSignal | null | undefined;
+    const app = createApp({
+      log: () => undefined,
+      fetch: async (_url, init) => {
+        signal = init?.signal;
+        throw new DOMException("timed out", "TimeoutError");
+      },
+    });
+    const res = await post(app, "/api/speech/token", {}, { DEEPGRAM_API_KEY: "dg" });
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ error: "upstream_unavailable", retryable: true });
+  });
+
   it("maps a Deepgram failure to 502 upstream_unavailable", async () => {
     const app = createApp({ fetch: async () => json({ err: 1 }, 403), log: () => undefined });
     const res = await post(app, "/api/speech/token", {}, { DEEPGRAM_API_KEY: "dg" });
@@ -183,8 +198,22 @@ describe("POST /api/material", () => {
   }, 15_000);
 
   it("digests an image", async () => {
-    const res = await upload(new File([new Uint8Array([1, 2, 3])], "notes.png", { type: "image/png" }));
+    const res = await upload(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1])], "notes.png", { type: "image/png" }));
     expect(MaterialResponseSchema.parse(await res.json()).digest.pages).toBeNull();
+  }, 15_000);
+
+  it("415 when image bytes do not match the declared type", async () => {
+    expect((await upload(new File([new Uint8Array([1, 2, 3, 4])], "a.png", { type: "image/png" }))).status).toBe(415);
+    expect((await upload(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "a.jpg", { type: "image/jpeg" }))).status).toBe(415);
+    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+    expect((await upload(new File([webp], "a.webp", { type: "image/webp" }))).status).toBe(200);
+  }, 15_000);
+
+  it("reads the real elodea PDF fixture as one page", async () => {
+    const raw = await loadText("fixtures/material/elodea-lab-notes.pdf");
+    const res = await upload(new File([new TextEncoder().encode(raw)], "elodea-lab-notes.pdf", { type: "application/pdf" }));
+    expect(res.status).toBe(200);
+    expect(MaterialResponseSchema.parse(await res.json()).digest.pages).toBe(1);
   }, 15_000);
 
   it("415 for other types, 413 for size and pages, 400 for missing or empty", async () => {

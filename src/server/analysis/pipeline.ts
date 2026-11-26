@@ -8,7 +8,7 @@ import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
 import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
 import type { AnalyseRequest, OutlineDoubt, OutlineTopic, ReportEvent, ResourceRequest } from "@shared/api";
-import { MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
+import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
 import type { Level } from "@shared/level";
 import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
 import type { MaterialDigest } from "@shared/material";
@@ -302,7 +302,7 @@ export async function* analyseSession(
         );
       } catch {
         log("analysis.failed", { pass: "outline", ms: now() - t });
-        yield analysisFailed();
+        if (!signal?.aborted) yield analysisFailed();
         return;
       }
       const known = new Set(request.segments.map((s) => s.id));
@@ -519,6 +519,63 @@ export async function digestMaterial(file: MaterialFile, level: Level, deps: Ana
 
 // ------------------------------------------------------------------ resources
 
+const countWords = (text: string): number => (text.match(/\S+/g) ?? []).length;
+/** End offsets of sentences (terminal punctuation, optionally followed by a closing quote or bracket) and line breaks. */
+const SENTENCE_END = /[.!?]["')\]]?(?=\s|$)|\n/g;
+
+/**
+ * Holds streamed text back until a sentence boundary so an over-long exam answer can be cut cleanly.
+ * Everything it releases ends at a boundary; `push` reports when the word limit has been reached.
+ */
+class WordLimiter {
+  private held = "";
+  private releasedWords = 0;
+  private releasedAny = false;
+  constructor(private readonly maxWords: number) {}
+
+  reset(): void {
+    this.held = "";
+    this.releasedWords = 0;
+    this.releasedAny = false;
+  }
+
+  push(chunk: string): { out: string; stop: boolean } {
+    this.held += chunk;
+    const boundaries = [...this.held.matchAll(SENTENCE_END)].map((m) => m.index + m[0].length);
+    if (this.releasedWords + countWords(this.held) <= this.maxWords) {
+      const upTo = boundaries.at(-1) ?? 0;
+      return { out: this.release(upTo), stop: false };
+    }
+    // Over the limit: release the last sentence that still fits, or cut at the limit if no boundary exists.
+    let cut = 0;
+    for (const b of boundaries) {
+      if (this.releasedWords + countWords(this.held.slice(0, b)) <= this.maxWords) cut = b;
+    }
+    if (cut === 0 && !this.releasedAny) {
+      const words = [...this.held.matchAll(/\S+/g)];
+      const last = words[this.maxWords - 1];
+      cut = last ? last.index + last[0].length : 0;
+    }
+    const out = this.release(cut);
+    this.held = "";
+    return { out, stop: true };
+  }
+
+  flush(): string {
+    return this.release(this.held.length);
+  }
+
+  private release(upTo: number): string {
+    const out = this.held.slice(0, upTo);
+    this.held = this.held.slice(upTo);
+    if (out) {
+      this.releasedWords += countWords(out);
+      this.releasedAny = true;
+    }
+    return out;
+  }
+}
+
 export async function* streamResourceText(
   request: ResourceRequest,
   deps: AnalysisDeps,
@@ -527,19 +584,59 @@ export async function* streamResourceText(
   const prompt = resourcePrompt(request);
   const t = now();
   let chars = 0;
-  const stream = deps.llm.streamText(
-    {
-      purpose: `resource:${request.kind}`,
-      system: prompt.system,
-      content: prompt.content,
-      effort: request.kind === "exam-answer" ? "medium" : "low",
-      maxTokens: MAX_TOKENS.resource,
-    },
-    signal,
-  );
-  for await (const chunk of stream) {
-    chars += chunk.length;
-    yield chunk;
+  const limiter = request.kind === "exam-answer" ? new WordLimiter(EXAM_ANSWER_MAX_WORDS) : null;
+  const llmRequest = {
+    purpose: `resource:${request.kind}`,
+    system: prompt.system,
+    content: prompt.content,
+    effort: request.kind === "exam-answer" ? ("medium" as const) : ("low" as const),
+    maxTokens: MAX_TOKENS.resource,
+  };
+  const internal = new AbortController();
+  const onAbort = () => internal.abort();
+  if (signal?.aborted) return;
+  signal?.addEventListener("abort", onAbort, { once: true });
+  let truncated = false;
+  try {
+    // One retry on a retryable failure, only while nothing has been sent to the reader yet.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        for await (const chunk of deps.llm.streamText(llmRequest, internal.signal)) {
+          if (!limiter) {
+            chars += chunk.length;
+            yield chunk;
+            continue;
+          }
+          const { out, stop } = limiter.push(chunk);
+          if (out) {
+            chars += out.length;
+            yield out;
+          }
+          if (stop) {
+            truncated = true;
+            internal.abort(); // stop consuming the LLM stream
+            break;
+          }
+        }
+        if (limiter && !truncated) {
+          const rest = limiter.flush();
+          if (rest) {
+            chars += rest.length;
+            yield rest;
+          }
+        }
+        break;
+      } catch (error) {
+        if (attempt === 0 && chars === 0 && error instanceof LlmError && error.retryable && !signal?.aborted) {
+          limiter?.reset();
+          continue;
+        }
+        throw error;
+      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    internal.abort();
   }
-  deps.log?.("resource.done", { kind: request.kind, chars, ms: now() - t });
+  deps.log?.("resource.done", { kind: request.kind, chars, truncated, ms: now() - t });
 }
