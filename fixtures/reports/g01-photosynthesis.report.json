@@ -1,0 +1,52 @@
+{
+  "sessionId": "sample-photosynthesis",
+  "status": "complete",
+  "durationMs": 12200,
+  "topics": [
+    {
+      "id": "t1",
+      "title": "Photosynthesis",
+      "keyPoints": [
+        {
+          "id": "t1-k1",
+          "statement": "Plants make glucose from carbon dioxide and water using energy from sunlight.",
+          "importance": "core",
+          "verdict": "solid",
+          "evidence": "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai",
+          "correction": null,
+          "source": "general"
+        },
+        {
+          "id": "t1-k2",
+          "statement": "Chlorophyll in the chloroplasts of leaves absorbs the light energy.",
+          "importance": "core",
+          "verdict": "missed",
+          "evidence": null,
+          "correction": null,
+          "source": "general"
+        },
+        {
+          "id": "t1-k3",
+          "statement": "Oxygen is released as a by-product and leaves the plant through the stomata.",
+          "importance": "supporting",
+          "verdict": "wrong",
+          "evidence": "the oxygen goes out through the roots",
+          "correction": "Oxygen roots se nahi nikalti, wo leaves ke stomata se bahar jaati hai.",
+          "source": "general"
+        }
+      ],
+      "meter": 0.4,
+      "band": 1
+    }
+  ],
+  "doubts": [
+    {
+      "id": "d1",
+      "question": "What do stomata do?",
+      "quote": "Doubt: stomata kya karte hain?",
+      "answer": "Stomata leaf pe tiny pores hote hain jo gases ko andar aur bahar jaane dete hain: CO2 andar aati hai aur oxygen bahar jaati hai. Inhi se paani vapour bankar bhi nikalta hai, jise transpiration kehte hain.",
+      "topicId": "t1"
+    }
+  ],
+  "gaps": []
+}

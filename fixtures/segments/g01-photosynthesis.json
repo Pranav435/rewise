@@ -1,0 +1,8 @@
+{
+  "fixtureId": "g01-photosynthesis",
+  "durationMs": 12200,
+  "segments": [
+    { "id": "s0", "seq": 0, "startMs": 500, "endMs": 8900, "text": "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai, and the oxygen goes out through the roots." },
+    { "id": "s1", "seq": 1, "startMs": 9200, "endMs": 11200, "text": "Doubt: stomata kya karte hain?" }
+  ]
+}

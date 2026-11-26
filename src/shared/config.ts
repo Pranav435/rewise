@@ -1,0 +1,39 @@
+/** Run-wide constants. Owned by the orchestrator. Change values here only. */
+
+/** Decision 15. The one place the analysis model ID is set. */
+export const ANALYSIS_MODEL = "claude-opus-5-5";
+
+/** Decision 12: 30-minute cap, enforced by the server and auto-stopped by the client. */
+export const MAX_SESSION_MS = 30 * 60 * 1000;
+
+/**
+ * Invariant 3 / insufficient rule: a transcript with fewer words than this gets an honest
+ * "insufficient" report without calling the model. Word-based, not time-based: the pitch's
+ * reference session (fixture 1) is 26 words, about 11 s of speech, and must get a full report.
+ */
+export const MIN_WORDS_FOR_ANALYSIS = 20;
+
+/** Upper bound on transcript size accepted by /api/analyse. */
+export const MAX_TRANSCRIPT_WORDS = 12_000;
+
+/** Capture rules: audio buffered locally through drops up to this long; longer becomes a gap. */
+export const RECONNECT_BUFFER_MS = 30_000;
+
+/** Capture format pushed to the speech provider. */
+export const CAPTURE_SAMPLE_RATE = 16_000;
+export const CAPTURE_FRAME_MS = 100;
+
+/** Upload caps (prompt.md §6). */
+export const MAX_PDF_BYTES = 10 * 1024 * 1024;
+export const MAX_PDF_PAGES = 20;
+export const MAX_IMAGE_LONG_EDGE_PX = 2000;
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+/** Invariant 1. */
+export const START_TO_CAPTURE_BUDGET_MS = 1000;
+
+/** Doubt acknowledgement (decision 17). */
+export const DOUBT_VIBRATE_MS = 30;
+
+/** Exam-ready answer limit (AC7). */
+export const EXAM_ANSWER_MAX_WORDS = 200;

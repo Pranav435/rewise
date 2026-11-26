@@ -1,0 +1,16 @@
+{
+  "id": "g06-near-silent",
+  "description": "A session that says almost nothing. Must be an honest 'not enough to assess' report.",
+  "subject": "none",
+  "level": "class-10",
+  "traps": ["near-silent"],
+  "lines": ["Haan okay.", "Ek minute, hmm.", "Chalo."],
+  "durationMs": 40000,
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "insufficient",
+    "topics": [],
+    "doubts": []
+  }
+}

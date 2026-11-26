@@ -1,0 +1,149 @@
+/**
+ * HTTP API contract between the client and the Worker. Owned by the orchestrator.
+ * Every request body and every response is validated with these schemas on both sides.
+ * The server logs no transcript text and stores nothing.
+ */
+import { z } from "zod";
+import { GapSchema, DoubtSchema, ReportSchema, TopicSchema } from "./report";
+import { SegmentSchema } from "./segment";
+import { LevelSchema } from "./level";
+import { MaterialDigestSchema } from "./material";
+
+// ---------------------------------------------------------------- errors
+
+export const API_ERROR_CODES = [
+  "bad_request",
+  "too_large",
+  "session_too_long",
+  "unsupported_media",
+  "speech_unavailable",
+  "analysis_failed",
+  "upstream_unavailable",
+  "internal",
+] as const;
+export const ApiErrorSchema = z.object({
+  error: z.enum(API_ERROR_CODES),
+  message: z.string(),
+  retryable: z.boolean(),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+// ---------------------------------------------------------------- GET /api/health → { ok: true }
+
+export const HealthResponseSchema = z.object({ ok: z.literal(true) });
+
+// ---------------------------------------------------------------- GET /api/config
+
+/** Which mode each provider is in. Never contains key values or key variable names. */
+export const ConfigResponseSchema = z.object({
+  speech: z.enum(["live", "mock"]),
+  /** live = Anthropic API; bridge = local Claude Code bridge; mock = fixture reports. */
+  analysis: z.enum(["live", "bridge", "mock"]),
+  maxSessionMs: z.number().int().positive(),
+});
+export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;
+
+// ---------------------------------------------------------------- POST /api/speech/token
+
+/**
+ * Mints a short-lived provider token so the browser can stream directly to the provider.
+ * 503 { error: "speech_unavailable" } in mock mode; the client then uses the fake provider.
+ */
+export const SpeechTokenResponseSchema = z.object({
+  provider: z.literal("deepgram"),
+  /** Short-lived access token (Deepgram /v1/auth/grant JWT). */
+  token: z.string().min(1),
+  /** Epoch ms after which the token can no longer open a stream. */
+  expiresAt: z.number().int(),
+  /** Full wss:// URL including query parameters (model, language, encoding, sample_rate…). */
+  url: z.url({ protocol: /^wss?$/ }),
+});
+export type SpeechTokenResponse = z.infer<typeof SpeechTokenResponseSchema>;
+
+// ---------------------------------------------------------------- POST /api/material
+
+/**
+ * multipart/form-data: `file` (PDF ≤ 10 MB ≤ 20 pages, or an image already downscaled
+ * client-side to ≤ 2000 px long edge), `sessionId`, `level`.
+ * Errors: 413 too_large, 415 unsupported_media, 400 bad_request.
+ */
+export const MaterialResponseSchema = z.object({ digest: MaterialDigestSchema });
+export type MaterialResponse = z.infer<typeof MaterialResponseSchema>;
+
+// ---------------------------------------------------------------- POST /api/analyse
+
+export const AnalyseRequestSchema = z.object({
+  sessionId: z.string().min(1),
+  level: LevelSchema,
+  durationMs: z.number().int().min(0),
+  segments: z.array(SegmentSchema),
+  gaps: z.array(GapSchema),
+  material: MaterialDigestSchema.nullable(),
+});
+export type AnalyseRequest = z.infer<typeof AnalyseRequestSchema>;
+
+/**
+ * Response: 200 `application/x-ndjson`, one ReportEvent per line, in this order:
+ *   outline → (topic | doubt)* in any order → done
+ * or an `error` event at any point (then the stream ends).
+ * An insufficient session goes straight to `done` with status "insufficient".
+ * Request-level validation failures return a plain JSON ApiError with 4xx instead.
+ */
+export const OutlineTopicSchema = z.object({ id: z.string().min(1), title: z.string().min(1) });
+export type OutlineTopic = z.infer<typeof OutlineTopicSchema>;
+
+export const OutlineDoubtSchema = DoubtSchema.omit({ answer: true });
+export type OutlineDoubt = z.infer<typeof OutlineDoubtSchema>;
+
+export const ReportEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("outline"),
+    topics: z.array(OutlineTopicSchema),
+    doubts: z.array(OutlineDoubtSchema),
+  }),
+  z.object({ type: z.literal("topic"), topic: TopicSchema }),
+  z.object({ type: z.literal("doubt"), doubt: DoubtSchema }),
+  z.object({ type: z.literal("done"), report: ReportSchema }),
+  z.object({ type: z.literal("error"), error: ApiErrorSchema }),
+]);
+export type ReportEvent = z.infer<typeof ReportEventSchema>;
+
+// ---------------------------------------------------------------- POST /api/resource
+
+/**
+ * Resources are generated on tap and streamed as `text/plain; charset=utf-8` (chunked).
+ * - exam-answer: the student's own explanation of one topic rewritten as an exam-ready
+ *   answer in English, gaps filled, wrong parts corrected, ≤ 200 words (AC7).
+ * - gap-fix (P1): a short fix for one missed/partial/wrong key point, in the student's mix.
+ * - practice (P1): 3 to 5 practice questions on only that topic's gaps.
+ * - recap (P1): a ~2 minute spoken recap script of the whole report, read on device by speechSynthesis.
+ */
+export const RESOURCE_KINDS = ["exam-answer", "gap-fix", "practice", "recap"] as const;
+export const ResourceKindSchema = z.enum(RESOURCE_KINDS);
+export type ResourceKind = z.infer<typeof ResourceKindSchema>;
+
+const ResourceBase = {
+  level: LevelSchema,
+  /** The student's own words relevant to the request (topic segments joined), ≤ 6000 words. */
+  transcript: z.string(),
+  material: MaterialDigestSchema.nullable(),
+};
+
+export const ResourceRequestSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("exam-answer"), topic: TopicSchema, ...ResourceBase }),
+  z.object({ kind: z.literal("gap-fix"), topic: TopicSchema, keyPointId: z.string().min(1), ...ResourceBase }),
+  z.object({ kind: z.literal("practice"), topic: TopicSchema, ...ResourceBase }),
+  z.object({ kind: z.literal("recap"), report: ReportSchema, ...ResourceBase }),
+]);
+export type ResourceRequest = z.infer<typeof ResourceRequestSchema>;
+
+// ---------------------------------------------------------------- route table
+
+export const API_ROUTES = {
+  health: "/api/health",
+  config: "/api/config",
+  speechToken: "/api/speech/token",
+  material: "/api/material",
+  analyse: "/api/analyse",
+  resource: "/api/resource",
+} as const;

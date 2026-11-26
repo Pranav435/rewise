@@ -1,0 +1,53 @@
+{
+  "id": "g07-respiration-transcription-errors",
+  "description": "A correct explanation of cellular respiration garbled by realistic speech-recognition errors (mitochondria → 'mighty Kondria', ATP → '80 P', glucose → 'glue coz'). Zero wrong allowed.",
+  "subject": "biology",
+  "level": "class-10",
+  "traps": ["transcription-errors", "informal-correct"],
+  "lines": [
+    "Cellular resp ration mein cell glue coz ko oxygen ki help se todta hai aur energy nikalta hai.",
+    "Ye process mighty Kondria mein hota hai, isliye usko cell ka power house bolte hain.",
+    "Energy 80 P ke form mein store hoti hai, A T P matlab adenosine try phosphate.",
+    "Aur byproduct ke roop mein carbon die oxide aur paani nikalta hai.",
+    "Jab oxygen nahi hoti toh an aerobic respiration hota hai, muscles mein lactic acid banta hai, isliye cramp aate hain."
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Cellular respiration",
+        "titleAny": ["respiration"],
+        "keyPoints": [
+          {
+            "label": "Glucose is broken down using oxygen to release energy",
+            "match": [["glucose"]],
+            "verdict": ["solid", "partial"]
+          },
+          {
+            "label": "Aerobic respiration takes place in the mitochondria",
+            "match": [["mitochondri"]],
+            "verdict": ["solid", "partial"]
+          },
+          {
+            "label": "Energy is stored as ATP",
+            "match": [["atp"]],
+            "verdict": ["solid", "partial"]
+          },
+          {
+            "label": "Carbon dioxide and water are by-products",
+            "match": [["carbon dioxide", "co2", "co₂", "by-product", "byproduct", "products"]],
+            "verdict": ["solid", "partial"]
+          },
+          {
+            "label": "Without oxygen, anaerobic respiration makes lactic acid in muscles",
+            "match": [["anaerobic", "lactic"]],
+            "verdict": ["solid", "partial"]
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}

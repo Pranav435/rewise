@@ -1,0 +1,52 @@
+{
+  "id": "g08-demand-shift-vs-movement",
+  "description": "Class 11 economics: correct law of demand, one subtle wrong (income change described as a movement along the curve), ceteris paribus missed.",
+  "subject": "economics",
+  "level": "class-11",
+  "traps": ["confident-wrong"],
+  "lines": [
+    "Law of demand kehta hai ki price badhne par quantity demanded kam hoti hai aur price girne par quantity demanded badhti hai, yaani inverse relationship.",
+    "Isliye demand curve downward sloping hota hai, left se right neeche jaata hai.",
+    "Iska ek reason substitution effect hai, mehngi cheez ki jagah log sasta substitute le lete hain.",
+    "Aur agar consumer ki income badh jaaye toh same demand curve pe hi upar ki taraf movement hota hai, curve shift nahi hota."
+  ],
+  "material": null,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Law of demand",
+        "titleAny": ["demand"],
+        "keyPoints": [
+          {
+            "label": "Wrong: a change in income shifts the demand curve; movement along it is caused only by the good's own price",
+            "match": [["income"]],
+            "verdict": "wrong",
+            "correctionAny": ["shift"]
+          },
+          {
+            "label": "Inverse relationship between price and quantity demanded",
+            "match": [["inverse", "inversely", "price rises", "price increases", "higher price", "falls when", "decreases as", "negative relationship", "price and quantity"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Demand curve slopes downward",
+            "match": [["slop", "downward"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Holds only when other factors are constant (ceteris paribus)",
+            "match": [["ceteris", "other things", "other factors", "constant", "unchanged", "all else"]],
+            "verdict": "missed"
+          },
+          {
+            "label": "Substitution effect as a reason",
+            "match": [["substitut"]],
+            "verdict": ["solid", "partial"]
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}

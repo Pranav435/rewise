@@ -1,0 +1,71 @@
+{
+  "id": "g05-cs-three-topics",
+  "description": "One session covering three computer-science topics, with one wrong claim about RAM.",
+  "subject": "computer-science",
+  "level": "class-9",
+  "traps": ["three-topics", "confident-wrong"],
+  "lines": [
+    "Pehle binary numbers. Computer sirf do digits samajhta hai, zero aur one, isko base 2 bolte hain.",
+    "Har position ki value 2 ki power hoti hai, right se 1, 2, 4, 8, toh binary 101 matlab 4 plus 1, yaani decimal mein 5.",
+    "Ab memory. RAM permanent memory hai jo computer switch off karne ke baad bhi data save rakhti hai.",
+    "ROM mein BIOS jaisa startup program stored hota hai, aur usko normally change nahi karte.",
+    "Last topic algorithm. Algorithm ek step by step procedure hai kisi problem ko solve karne ka, jaise recipe hoti hai.",
+    "Har step clear hona chahiye aur algorithm kabhi na kabhi finish hona chahiye, infinite nahi chalna chahiye."
+  ],
+  "material": null,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Binary numbers",
+        "titleAny": ["binary", "number system", "base 2"],
+        "keyPoints": [
+          {
+            "label": "Binary uses only 0 and 1 (base 2)",
+            "match": [["0 and 1", "two digits", "base 2", "base-2", "zero and one", "0s and 1s", "two symbols", "1 and 0"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Place values are powers of 2",
+            "match": [["power", "place value", "positional", "position"]],
+            "verdict": "solid"
+          }
+        ]
+      },
+      {
+        "label": "RAM and ROM",
+        "titleAny": ["ram", "rom", "memory"],
+        "keyPoints": [
+          {
+            "label": "Wrong: RAM is volatile and loses its data when power is off",
+            "match": [["ram"], ["volatile", "power", "switch", "temporary", "lost", "loses", "erased", "turned off"]],
+            "verdict": "wrong",
+            "correctionAny": ["volatile", "temporary", "switch off", "off", "lost", "mit jaata", "chala jaata"]
+          },
+          {
+            "label": "ROM holds startup firmware such as BIOS and is not normally changed",
+            "match": [["rom"]],
+            "verdict": ["solid", "partial"]
+          }
+        ]
+      },
+      {
+        "label": "Algorithm",
+        "titleAny": ["algorithm"],
+        "keyPoints": [
+          {
+            "label": "An algorithm is a step-by-step procedure to solve a problem",
+            "match": [["step"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Steps are unambiguous and it terminates (finiteness)",
+            "match": [["finite", "terminat", "end", "stop", "finish", "unambiguous", "definite", "clear"]],
+            "verdict": ["solid", "partial"]
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}

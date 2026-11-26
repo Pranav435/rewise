@@ -1,0 +1,92 @@
+# Rewise spec
+
+Source brief: `Bolke_Yaad_Round1_Pitch.docx` ("Bolke Yaad" is the old name). Build prompt: `prompt.md` (sections referenced as §N).
+
+## 1. Kickoff decisions (owner, 2026-11-27, T+0:00 to T+0:12)
+
+| # | Decision | Answer |
+|---|---|---|
+| 1 | Purpose | First prototype, but it must be good, stable and visually polished (owner's words). Quality over breadth; no live judging. |
+| 2 | Phones | Both iPhone and Android. WebKit + Chromium e2e at iPhone and Pixel viewports. |
+| 3 | P0 languages | Hindi-English only. |
+| 4 | P1 extras, in build order (cut from the bottom) | 1 gap fixes, 2 practice questions on gaps, 3 session history, 4 two-minute audio recap, 5 YouTube and link grounding |
+| 5 | Stack | React + Vite + TypeScript client, Hono API on Cloudflare Workers, one deploy |
+| 6 | Hosting | Cloudflare Workers is the target, **but no deploy this run** (owner: "just build and test for now"). Wrangler not logged in. Handoff gives the local HTTPS serve command. `wrangler deploy --dry-run` must stay green. |
+| 7 | Retention | Audio discarded after transcription; transcripts and reports on the phone only (IndexedDB). Server stores nothing. |
+| 8 | Student level | One-time class picker: Class 6 to 12, or College. Changeable later. |
+| 9 | Meter | Four named bands with a fill bar, no number. |
+| 10 | Report language | English labels; explanations mirror the student's mix in Roman script; exam-ready answer in English. |
+| 11 | Theme | Follow system light/dark; session screen always true black. |
+| 12 | Max session length | 30 minutes. Server enforces; client auto-stops into a report. |
+| 13 | Authorisations | Local git commits, package installs, deploy (moot: owner said no deploy), paid API calls (moot: see 18). |
+| 14 | Speech provider | Owner picked Soniox, then switched to **Deepgram Nova-3 multilingual** (`model=nova-3&language=multi`) because Soniox ended free credits (Oct 2025) and Deepgram gives a free $200 signup credit. |
+| 15 | Report model | `claude-opus-5-5` |
+| 16 | Live transcript | Hidden, with a Peek toggle. Never announced. |
+| 17 | Doubt acknowledgement | On-screen counter tick plus a short vibration (`navigator.vibrate(30)` where supported; iOS has none). No sound, no announcement. |
+| 18 | Spend cap | **$0.** Owner: "don't buy anything, but you can use my Claude sub". Free signup credit (Deepgram) is fine. No paid calls. |
+| 19 | URL protection | Open: no access code, no per-IP rate limits. Session length cap and upload caps still apply. |
+| 22 | Cloudflare login | Skipped: no deploy this run. |
+| 24 | Claude subscription | Use it for evals **and** local live reports through Claude Code on this computer (`claude -p`), via a local bridge. Cap: about 8 full eval runs, because it shares the usage limit powering this run. Owner may buy API keys later. |
+
+Derived decisions (orchestrator):
+- Audio recap TTS: device `speechSynthesis` (free; Deepgram has no proven Hindi voice). Prefer an `en-IN`/`hi-IN` voice.
+- Fixture audio: macOS `say` with voice Rishi or Aman (en_IN) for Hinglish Roman text.
+- Public HTTPS for phone testing without a deploy: `npx cloudflared tunnel --url https://localhost:8787` (free quick tunnel, no account) or `wrangler dev --ip 0.0.0.0 --local-protocol https` on the LAN.
+
+## 2. Modes
+
+Each provider is resolved independently at request time on the server:
+
+| Provider | Live when | Otherwise |
+|---|---|---|
+| Speech | `DEEPGRAM_API_KEY` set | Fake: client replays fixture segments on a timer |
+| Analysis LLM | `ANTHROPIC_API_KEY` set → Anthropic SDK; else `CLAUDE_BRIDGE_URL` set and reachable → local bridge to `claude -p` | Fake: fixture reports (matched by fixture id, else a generic fixture-1-shaped report) |
+
+`GET /api/config` tells the client which mode each provider is in (never key values). The client never sees a key.
+
+## 3. Vocabulary
+See `GLOSSARY.md`. Code, tests and UI use those words identically.
+
+## 4. Contracts (code is the source of truth: `src/shared/`)
+
+- `src/shared/report.ts`: Report contract from §6 plus zod schemas, validated at the API boundary on both sides.
+- `src/shared/meter.ts`: meter rule (pure).
+- `src/shared/session.ts`: session state machine types (reducer lives in `src/client/session/`).
+- `src/shared/speech.ts`: `SpeechProvider` interface + `Segment`.
+- `src/shared/doubt.ts`: doubt detection contract (pure function signature + trigger/negation lists).
+- `src/shared/api.ts`: HTTP endpoints, request/response schemas, NDJSON report-stream events.
+- `src/shared/storage.ts`: repository interface.
+- `src/shared/llm.ts`: server-side `LlmClient` interface.
+
+### Meter rule
+Weight 2 core, 1 supporting. Credit solid 1, partial 0.5, missed 0, wrong 0. `meter = Σ(w·c)/Σw` (0 when no key points). Band: ≥0.9 → 3, ≥0.7 → 2, ≥0.4 → 1, else 0. Any `wrong` on a core key point caps band at 2.
+Band names (text, always shown): 0 **Starting out**, 1 **Getting there**, 2 **Strong**, 3 **Exam ready**.
+
+### Evidence rule
+Every solid/partial/wrong verdict carries `evidence` that must be a verbatim substring of the transcript after normalisation (lowercase, collapse whitespace, strip surrounding punctuation and quotes). If the exact check fails, the server tries to repair: find the transcript window with the highest token overlap; if overlap ≥ 0.85 replace `evidence` with that exact window. Otherwise the verdict is rejected: the key point becomes `missed`, `evidence: null`, `correction: null`. `correction` is non-null only for `wrong`. `evidence` is null only for `missed`.
+
+### Insufficient rule
+A transcript with fewer than 25 words or under 15 s of speech produces `status: "insufficient"` without calling the LLM: no topics, doubts only if parked. The report screen says plainly there was not enough to assess.
+
+### Analysis pipeline (server, `src/server/analysis/`)
+1. **Outline pass** (effort low): transcript + level → topics (id, title, which segment ids belong to it) + doubts (question, quote, topicId). Streamed to client as soon as it lands (titles render behind skeletons).
+2. **Topic passes**, one per topic in parallel (effort medium): topic transcript + material digest + level → key points with verdicts, evidence, corrections, source. Validated, evidence-checked, meter computed, then streamed as `topic` events.
+3. **Doubt answers**, one call for all doubts in parallel with step 2 (effort low): answers in the student's mix, Roman script, at their level.
+4. `done` event with the full validated Report.
+
+Report stream: `POST /api/analyse` → `application/x-ndjson` lines of `ReportEvent` (see `src/shared/api.ts`).
+
+### Doubt detection (live counter only)
+Trigger tokens: `doubt`, `doubts`, `dout`, `daut`, `डाउट`. A segment parks a doubt when a trigger appears and is followed within the same segment or the next by at least 2 words of question content, and the trigger is not in a negation context: `no doubt`, `koi doubt nahi`, `doubt nahi`, `without a doubt`, `don't have any doubt`, `no doubts`, `koi doubt nahin`, `doubt clear`, `doubt clear ho gaya`, `have no doubt`. The analysis pass overrides the counter in the report.
+
+### Capture
+AudioContext → `addModule` → `getUserMedia({echoCancellation, noiseSuppression, autoGainControl: true})` in that order (WebKit bug 275801). AudioWorklet downsamples to 16 kHz PCM16 mono, 100 ms frames. Wake lock from the Start tap, re-acquired on `visibilitychange`. Interruptions (track mute/ended, AudioContext `interrupted`/`suspended`, page hidden, socket drop) → `interrupted` state; audio buffered locally up to 30 s and flushed on resume; longer gaps recorded in `gaps`. Segments persisted to IndexedDB as they finalise.
+
+### Limits (server)
+Max session 30 min (`MAX_SESSION_MS = 1_800_000`), transcript max 12 000 words. Material: one per session; PDF ≤ 10 MB and ≤ 20 pages; images downscaled client-side to ≤ 2000 px long edge, JPEG, ≤ 4 MB. No rate limits (decision 19). No transcript text in logs.
+
+## 5. Golden evals
+`evals/golden/*.json` (authored by the orchestrator only). Runner: `npm run eval` (uses `ANTHROPIC_API_KEY`, else Claude Code CLI on the subscription, else fails loudly). Scoring in `evals/score.ts`. Thresholds: verdict agreement ≥ 85%, zero false `wrong` on informal-correct traps, every parked doubt found, no false doubts, fixture 1 exact.
+
+## 6. Work packages
+See `docs/RUNLOG.md` for dispatch and status.

@@ -1,0 +1,174 @@
+/**
+ * Session state machine contract (prompt.md §6 `session`). Owned by the orchestrator.
+ * Implementation: `sessionReducer` in src/client/session/reducer.ts, a PURE reducer:
+ *   (state, event) => { state, effects }
+ * No I/O, no timers, no Date.now() inside: time arrives in events. Effects are executed by the
+ * session engine (src/client/session/engine.ts), which feeds results back as events.
+ *
+ * Transition table (anything not listed leaves state unchanged and emits no effects):
+ *
+ * idle        START_TAPPED{permission:"granted", sessionId, nowMs}
+ *               → listening; effects: startCapture, acquireWakeLock, startSpeech, persistSession,
+ *                 announce("Listening. Tap Stop when you're done.")
+ * idle        START_TAPPED{permission:"prompt"|"unknown"|"denied"} → priming (permission copied)
+ * priming     PRIME_CONTINUE → priming; effects: requestMic
+ * priming     MIC_GRANTED{sessionId, nowMs} → listening; same effects as the granted START_TAPPED
+ * priming     MIC_DENIED → priming with permission "denied" (UI shows the recovery screen)
+ * priming     PRIME_CANCEL → idle
+ * listening   SEGMENT{segment} → listening; segments appended; effects: persistSegment;
+ *               if the parked-doubt count (src/core/doubt.ts over all segments) went up:
+ *               doubtCount updated + effect acknowledgeDoubt (vibrate only; never announce)
+ * listening   INTERIM{text} → listening; interim updated (Peek only, never announced)
+ * listening   TICK{nowMs} → elapsedMs = nowMs - startedAtMs; if elapsedMs >= MAX_SESSION_MS
+ *               behave exactly as STOP_TAPPED
+ * listening   INTERRUPTED{atMs, reason} → interrupted; interruptedAtMs = atMs
+ * interrupted RESUMED{atMs} → listening; effects: acquireWakeLock
+ * interrupted SEGMENT / INTERIM / TICK → same as in listening
+ * listening|interrupted GAP{gap} → gaps appended (sorted, merged if overlapping)
+ * listening|interrupted BACK_PRESSED → confirmStop = true (the "stop session?" sheet; session keeps going)
+ * listening|interrupted CONFIRM_DISMISSED → confirmStop = false
+ * listening|interrupted STOP_TAPPED{nowMs} → stopping; confirmStop false; elapsedMs final;
+ *               effects: stopCapture, stopSpeech, releaseWakeLock,
+ *               announce("Stopped. Preparing your report.")
+ * stopping    SPEECH_FLUSHED → analysing; effects: persistSessionEnded, requestAnalysis
+ * analysing   REPORT_EVENT{event} → analysing; partial updated (outline/topic/doubt);
+ *               on event.type "done": → report; report set; effects: persistReport, focusReportHeading
+ *               on event.type "error": → failed; error set; effects: persistAnalysisPending
+ * analysing   ANALYSIS_FAILED{error} → failed; effects: persistAnalysisPending
+ *               (network off at Stop, timeout, 5xx; the session and its segments are already saved)
+ * failed      RETRY → analysing; partial cleared; effects: requestAnalysis
+ * failed      ONLINE → same as RETRY when error.retryable
+ * report      REANALYSE → analysing; report cleared, partial cleared; effects: requestAnalysis
+ *               (used after material is attached from the report screen)
+ * report|failed CLOSE → idle (fresh context)
+ * idle        RECOVER_ORPHAN{session, segments, gaps, nowMs} → analysing with that session's data;
+ *               effects: persistSessionEnded, requestAnalysis
+ * idle        OPEN_REPORT{report} → report (reading a saved report; no effects)
+ *
+ * Invariant 2: between `listening` and `stopping` the only effects allowed are
+ * persistSegment, acknowledgeDoubt, acquireWakeLock and the transitions above. Never announce.
+ */
+import type { Gap, Report } from "./report";
+import type { Segment } from "./segment";
+import type { ApiError, OutlineDoubt, OutlineTopic, ReportEvent } from "./api";
+import type { Doubt, Topic } from "./report";
+
+export const SESSION_STATUSES = [
+  "idle",
+  "priming",
+  "listening",
+  "interrupted",
+  "stopping",
+  "analysing",
+  "report",
+  "failed",
+] as const;
+export type SessionStatus = (typeof SESSION_STATUSES)[number];
+
+export type MicPermission = "unknown" | "prompt" | "granted" | "denied";
+
+export type InterruptionReason =
+  | "track-muted"
+  | "track-ended"
+  | "audio-context-interrupted"
+  | "page-hidden"
+  | "socket-down";
+
+/** Report as it streams in, before `done`. */
+export interface PartialReport {
+  outline: { topics: OutlineTopic[]; doubts: OutlineDoubt[] } | null;
+  topics: Topic[];
+  doubts: Doubt[];
+}
+
+export interface SessionState {
+  status: SessionStatus;
+  sessionId: string | null;
+  /** Epoch ms of the Start tap that began capture. */
+  startedAtMs: number | null;
+  elapsedMs: number;
+  permission: MicPermission;
+  segments: Segment[];
+  interim: string;
+  doubtCount: number;
+  gaps: Gap[];
+  interruptedAtMs: number | null;
+  confirmStop: boolean;
+  partial: PartialReport | null;
+  report: Report | null;
+  error: ApiError | null;
+}
+
+export const INITIAL_SESSION_STATE: SessionState = {
+  status: "idle",
+  sessionId: null,
+  startedAtMs: null,
+  elapsedMs: 0,
+  permission: "unknown",
+  segments: [],
+  interim: "",
+  doubtCount: 0,
+  gaps: [],
+  interruptedAtMs: null,
+  confirmStop: false,
+  partial: null,
+  report: null,
+  error: null,
+};
+
+export type SessionEvent =
+  | { type: "START_TAPPED"; permission: MicPermission; sessionId: string; nowMs: number }
+  | { type: "PRIME_CONTINUE" }
+  | { type: "PRIME_CANCEL" }
+  | { type: "MIC_GRANTED"; sessionId: string; nowMs: number }
+  | { type: "MIC_DENIED" }
+  | { type: "SEGMENT"; segment: Segment }
+  | { type: "INTERIM"; text: string }
+  | { type: "TICK"; nowMs: number }
+  | { type: "INTERRUPTED"; atMs: number; reason: InterruptionReason }
+  | { type: "RESUMED"; atMs: number }
+  | { type: "GAP"; gap: Gap }
+  | { type: "BACK_PRESSED" }
+  | { type: "CONFIRM_DISMISSED" }
+  | { type: "STOP_TAPPED"; nowMs: number }
+  | { type: "SPEECH_FLUSHED" }
+  | { type: "REPORT_EVENT"; event: ReportEvent }
+  | { type: "ANALYSIS_FAILED"; error: ApiError }
+  | { type: "RETRY" }
+  | { type: "REANALYSE" }
+  | { type: "ONLINE" }
+  | { type: "CLOSE" }
+  | {
+      type: "RECOVER_ORPHAN";
+      sessionId: string;
+      startedAtMs: number;
+      durationMs: number;
+      segments: Segment[];
+      gaps: Gap[];
+    }
+  | { type: "OPEN_REPORT"; report: Report };
+
+export type SessionEffect =
+  | { type: "requestMic" }
+  | { type: "startCapture" }
+  | { type: "stopCapture" }
+  | { type: "acquireWakeLock" }
+  | { type: "releaseWakeLock" }
+  | { type: "startSpeech" }
+  | { type: "stopSpeech" }
+  | { type: "persistSession" }
+  | { type: "persistSegment"; segment: Segment }
+  | { type: "persistSessionEnded" }
+  | { type: "persistReport"; report: Report }
+  | { type: "persistAnalysisPending" }
+  | { type: "requestAnalysis" }
+  | { type: "acknowledgeDoubt" }
+  | { type: "announce"; message: string }
+  | { type: "focusReportHeading" };
+
+export interface ReducerResult {
+  state: SessionState;
+  effects: SessionEffect[];
+}
+
+export type SessionReducer = (state: SessionState, event: SessionEvent) => ReducerResult;

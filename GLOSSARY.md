@@ -1,0 +1,106 @@
+# Rewise
+
+A student studies out loud in whatever mix of languages they think in; Rewise listens silently and, when they stop, tells them what they explained well, what they skipped and what they got wrong.
+
+## Studying
+
+**Session**:
+One continuous stretch of studying out loud, from the Start tap to the Stop tap (or the 30-minute cap).
+_Avoid_: Recording, lesson, attempt
+
+**Segment**:
+A finalised piece of a session's transcript with start and end times.
+_Avoid_: Chunk, utterance, line
+
+**Transcript**:
+All of a session's segments in order, as text.
+_Avoid_: Recording, notes
+
+**Gap**:
+A stretch of a session where listening was interrupted for longer than Rewise could cover, so nothing was heard.
+_Avoid_: Dropout, silence
+
+**Doubt**:
+A question the student parks mid-session by saying "doubt", answered in the report.
+_Avoid_: Query, question (on its own), flag
+
+**Level**:
+The student's class (Class 6 to 12) or College, which sets how deep a complete explanation must go.
+_Avoid_: Grade, standard, difficulty
+
+## The report
+
+**Report**:
+What the student gets after a session: per-topic meters, verdicts on key points, and answers to doubts.
+_Avoid_: Result, score, feedback, analysis
+
+**Topic**:
+One subject the student explained in a session, such as photosynthesis.
+_Avoid_: Chapter, concept, subject
+
+**Key point**:
+One thing a complete explanation of a topic at the student's level includes.
+_Avoid_: Fact, criterion, rubric item
+
+**Verdict**:
+How the student's explanation handled one key point: solid, partial, missed or wrong.
+_Avoid_: Grade, mark, score
+
+**Solid**:
+The verdict for a key point the student explained correctly and completely, in any wording or language mix.
+
+**Partial**:
+The verdict for a key point the student touched on but left incomplete or ambiguous.
+
+**Missed**:
+The verdict for a key point the student never mentioned.
+_Avoid_: Skipped, absent
+
+**Wrong**:
+The verdict for a key point where the student asserted something that contradicts the reference.
+_Avoid_: Incorrect, error, mistake
+
+**Evidence**:
+The student's own words, quoted exactly from the transcript, that a verdict rests on.
+_Avoid_: Proof, citation
+
+**Correction**:
+The right version of a key point the student got wrong.
+
+**Meter**:
+A topic's measure of understanding, worked out from its verdicts and shown as a fill bar, never as a number.
+_Avoid_: Score, percentage, marks
+
+**Band**:
+One of four named levels of the meter: Starting out, Getting there, Strong, Exam ready.
+_Avoid_: Grade, level, tier
+
+**Not enough to assess**:
+An honest report for a session too short or too quiet to judge.
+_Avoid_: Error, empty report
+
+## Resources and material
+
+**Resource**:
+Something extra the student opens from the report on tap: an exam-ready answer, a gap fix, practice questions or an audio recap.
+_Avoid_: Extra, tool, add-on
+
+**Exam-ready answer**:
+The student's own explanation of a topic rewritten as a written exam answer in English, with gaps filled and wrong parts corrected.
+_Avoid_: Model answer, summary
+
+**Gap fix**:
+A short explanation of one missed, partial or wrong key point, in the student's own language mix.
+_Avoid_: Correction (that is the one-line right version), tip
+
+**Practice questions**:
+A few questions on only the key points the student missed or got wrong.
+_Avoid_: Quiz, test
+
+**Audio recap**:
+A spoken two-minute run-through of the report.
+_Avoid_: Summary, podcast
+
+**Material**:
+What the student uploads to check their explanation against: one photo or one PDF of their notes or textbook.
+_Avoid_: Document, file, source, notes (on its own)

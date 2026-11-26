@@ -1,0 +1,49 @@
+{
+  "id": "g03-gravity-confident-wrong",
+  "description": "A confident, fluent explanation of free fall with two clear factual errors.",
+  "subject": "physics",
+  "level": "class-9",
+  "traps": ["confident-wrong"],
+  "lines": [
+    "Dekho, gravity ka funda bilkul simple hai.",
+    "Heavy cheezein hamesha light cheezon se fast girti hain, isliye agar ek iron ball aur ek feather ko vacuum mein bhi giraoge toh iron ball pehle neeche pahunchegi, hundred percent.",
+    "Earth pe gravity ka acceleration 9.8 meter per second square hota hai, jisko g bolte hain.",
+    "Aur moon pe gravity bilkul zero hoti hai, isiliye astronauts wahan float karte rehte hain.",
+    "Gravity ek force hai jo har mass wali cheez ko earth ki taraf kheenchti hai."
+  ],
+  "material": null,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Gravity and free fall",
+        "titleAny": ["gravit", "free fall", "falling"],
+        "keyPoints": [
+          {
+            "label": "Wrong: in a vacuum all objects fall with the same acceleration regardless of mass",
+            "match": [["same", "equal", "regardless", "independent", "irrespective", "all objects", "at the same rate"], ["fall", "accelerat", "vacuum"]],
+            "verdict": "wrong",
+            "correctionAny": ["same", "saath", "barabar", "equal", "ek saath", "regardless", "independent"]
+          },
+          {
+            "label": "Solid: g on Earth is about 9.8 m/s²",
+            "match": [["9.8", "9.81"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Wrong: the Moon has gravity, about one sixth of Earth's",
+            "match": [["moon"]],
+            "verdict": "wrong",
+            "correctionAny": ["1/6", "one sixth", "one-sixth", "sixth", "1.6", "kam", "less", "weaker"]
+          },
+          {
+            "label": "Solid or partial: gravity attracts objects with mass towards Earth",
+            "match": [["attract", "pull", "towards", "toward"]],
+            "verdict": ["solid", "partial"]
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}

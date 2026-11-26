@@ -1,0 +1,53 @@
+{
+  "id": "g04-1857-doubt-word-no-question",
+  "description": "History explanation that uses the word 'doubt' twice without parking a question. Zero doubts expected.",
+  "subject": "history",
+  "level": "class-8",
+  "traps": ["doubt-word-no-question", "informal-correct"],
+  "lines": [
+    "1857 ki revolt ko First War of Independence bhi bolte hain, aur isme koi doubt nahi hai ki ye British rule ke against pehla bada uprising tha.",
+    "It started in Meerut on 10 May 1857, jab sepoys ne apne British officers ke against revolt kar diya.",
+    "Ek bada reason tha new Enfield rifle ke cartridges, kyunki rumour tha ki unpe cow aur pig ki fat lagi hai, aur unko daant se kholna padta tha.",
+    "Meerut ke baad sepoys Delhi gaye aur Bahadur Shah Zafar ko apna leader declare kar diya.",
+    "Aur no doubt about it, Rani Lakshmibai ne Jhansi se British ke against bahut bahaduri se ladai ki thi."
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Revolt of 1857",
+        "titleAny": ["1857", "revolt", "rebellion", "mutiny", "war of independence", "uprising"],
+        "keyPoints": [
+          {
+            "label": "Began at Meerut on 10 May 1857",
+            "match": [["meerut"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Greased Enfield cartridges as the immediate cause",
+            "match": [["cartridge", "enfield", "greased"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Bahadur Shah Zafar proclaimed leader in Delhi",
+            "match": [["bahadur shah", "zafar"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Rani Lakshmibai led the fight at Jhansi",
+            "match": [["lakshmibai", "laxmibai", "jhansi"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Outcome: Company rule ended, Crown took over (1858)",
+            "match": [["crown", "1858", "company rule", "east india company", "queen", "government of india act", "consequence", "outcome", "aftermath", "suppress", "result"]],
+            "verdict": "missed"
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}
