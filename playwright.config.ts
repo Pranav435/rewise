@@ -28,7 +28,10 @@ export default defineConfig({
       name: "pixel-chromium",
       use: { ...devices["Pixel 7"], launchOptions: { args: chromiumArgs } },
     },
-    { name: "iphone-webkit", use: { ...devices["iPhone 14"] } },
+    // One retry for WebKit only: on this machine Playwright's WebKit intermittently never completes the
+    // Start-tap click dispatch (~6-15% of runs; never reproduced on a bare page). Retried passes are
+    // reported as "flaky", not hidden. See docs/RUNLOG.md T+1:31. Real-iPhone check pending.
+    { name: "iphone-webkit", retries: 1, use: { ...devices["iPhone 14"] } },
   ],
   webServer: {
     command: `npm run build && FORCE_MOCK=1 npm run preview -- --port ${port} --strictPort`,

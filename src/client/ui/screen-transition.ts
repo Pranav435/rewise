@@ -14,7 +14,7 @@ import { screenOf, type ScreenKind } from "./navigation";
 
 const ORDER: Record<ScreenKind, number> = { home: 0, priming: 1, session: 2, report: 3 };
 
-type Starter = (cb: () => void) => { finished: Promise<unknown> };
+type Starter = (cb: () => void) => { finished: Promise<unknown>; skipTransition?: () => void };
 
 export interface HeldState {
   getState(): SessionState;
@@ -51,7 +51,10 @@ export function createHeldState(
     if (next === held) return;
     const from = screenOf(held.status);
     const to = screenOf(next.status);
-    const start = from !== to ? getStarter() : null;
+    // Never animate into or out of the session screen: the Start tap must reach capture with no
+    // frame-freezing transition in the way (invariant 1), and Stop should land immediately.
+    const animate = from !== to && from !== "session" && to !== "session";
+    const start = animate ? getStarter() : null;
     if (!start) {
       apply();
       return;
@@ -67,8 +70,12 @@ export function createHeldState(
     };
     try {
       const t = start(run);
-      // A page that is not painting (background tab, starved frames) may never call back: never strand the UI.
-      window.setTimeout(run, 500);
+      // A page that is not painting (background tab, starved frames) may never call back: never strand the UI,
+      // and abandon the transition so rendering is not left frozen.
+      window.setTimeout(() => {
+        if (!applied) t.skipTransition?.();
+        run();
+      }, 500);
       void t.finished.finally(() => delete root.dataset.nav);
     } catch {
       applied = true;

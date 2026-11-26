@@ -235,16 +235,27 @@ describe("screen transitions", () => {
       return { finished: Promise.resolve() };
     };
     const { c } = setup();
-    act(() => c.setState({ status: "listening", elapsedMs: 5000 }));
+    act(() => c.setState({ status: "report", report: fixture }));
     // Old screen and old state are still on screen until the browser has taken its snapshot.
-    expect(screen.queryByRole("button", { name: "Stop session" })).toBeNull();
     expect(screen.getByRole("button", { name: /Start session/ })).toBeInTheDocument();
     expect(document.documentElement.dataset.nav).toBe("forward");
     expect(queued).not.toBeNull();
     act(() => queued!());
+    expect(await screen.findByRole("heading", { level: 1, name: "Your report" })).toBeInTheDocument();
+    await vi.waitFor(() => expect(document.documentElement.dataset.nav).toBeUndefined());
+  });
+
+  test("entering the session screen never waits on a View Transition (invariant 1)", () => {
+    let called = false;
+    (document as unknown as { startViewTransition: unknown }).startViewTransition = () => {
+      called = true;
+      return { finished: Promise.resolve() };
+    };
+    const { c } = setup();
+    act(() => c.setState({ status: "listening", elapsedMs: 5000 }));
+    expect(called).toBe(false);
     expect(screen.getByRole("button", { name: "Stop session" })).toBeInTheDocument();
     expect(screen.getByText("00:05")).toBeInTheDocument();
-    await vi.waitFor(() => expect(document.documentElement.dataset.nav).toBeUndefined());
   });
 
   test("going back from a report sets the back direction", () => {
