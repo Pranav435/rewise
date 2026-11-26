@@ -142,6 +142,7 @@ export function createBridgeLlm(options: BridgeOptions): LlmClient {
           const rest = decoder.decode();
           if (rest) yield rest;
         } finally {
+          await reader.cancel().catch(() => undefined);
           reader.releaseLock();
         }
       } finally {

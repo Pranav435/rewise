@@ -33,6 +33,9 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+0:41 Expectation fixes after diagnosis (model output was correct in both): g05 ROM match ["rom"] hit the model's 'ROM is non-volatile' point (correctly missed) instead of its 'ROM stores BIOS/startup' point → match now bios/startup/boot/firmware. g08 income match ["income"] hit the ceteris-paribus point ('…income, tastes…') while the model had also produced 'income shifts the curve' = wrong → match now [[income],[shift]]. Re-scored saved run without new calls: 56/57 = 0.982. Remaining miss g09 'background' is a real granularity difference (model merged it into 'launched 1920 after Jallianwala/Khilafat'); expectation kept.
 - T+0:42 Review WP-C2: FAIL (1 high: session clock drift after in-place audio recovery) → fix round 2 sent with 11 mediums/lows.
 - T+0:42 Review WP-B1: PASS; fix round 1 sent (retry-path, abort propagation, PDF page count, SDK maxRetries 0, evidence repair CPU cap, fallback text, bridge cancel, fetch timeout, image magic bytes). Insufficient-with-parked-doubts still answers the doubts with one LLM call (better for the student); SPEC wording aligned.
+- T+0:45 LIVE (cli) material digest of fixtures/material/elodea-lab-notes.pdf: 10 facts incl. class-specific readings, 6.6 s. PDF via stream-json works.
+- T+0:46 LIVE (cli) exam-answer fixture 1: first token 2.0 s (budget 10 s), total 6.0 s, but 205 words (limit 200) and drifted beyond the key points → prompt revised (target 100–160, only listed key points); code guard requested from WP-B1.
+- T+0:47 LIVE (cli) exam-answer after prompt revision: 144 words, covers chlorophyll + stomata correction, first token 3.2 s. AC7 live: pass.
 
 ## Packages
 | Package | Owner files | Status |

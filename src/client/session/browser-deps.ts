@@ -3,7 +3,7 @@ import { ConfigResponseSchema } from "@shared/api";
 import { ReportSchema } from "@shared/report";
 import type { MicPermission } from "@shared/session";
 import { createApiClient } from "../api";
-import { createCapture } from "../capture/capture";
+import { createCapture, prepareAudio } from "../capture/capture";
 import { createWakeLock } from "../capture/wake-lock";
 import { DeepgramProvider } from "../speech/deepgram";
 import { FakeSpeechProvider, fakeOptionsFromSearch } from "../speech/fake";
@@ -33,6 +33,7 @@ export function createBrowserDeps(): EngineDeps {
     repo: createIdbRepository(),
     api,
     createCapture,
+    prepareAudio,
     createSpeech: (kind) =>
       kind === "deepgram"
         ? new DeepgramProvider({ mintToken: () => api.mintSpeechToken() })
@@ -42,6 +43,10 @@ export function createBrowserDeps(): EngineDeps {
       every(fn, ms) {
         const id = setInterval(fn, ms);
         return () => clearInterval(id);
+      },
+      after(fn, ms) {
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
       },
     },
     announce(message) {
@@ -75,8 +80,10 @@ export function createBrowserDeps(): EngineDeps {
       }
     },
     async requestMic() {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((t) => t.stop());
+      // Kept open: capture reuses this stream instead of calling getUserMedia again.
+      return navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
     },
     randomId: () => crypto.randomUUID(),
     async loadSampleReport() {

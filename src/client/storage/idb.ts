@@ -38,24 +38,49 @@ const done = (tx: IDBTransaction): Promise<void> =>
     tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
   });
 
-function open(factory: IDBFactory, name: string): Promise<IDBDatabase> {
+function open(factory: IDBFactory, name: string, onClose: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = factory.open(name, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (ev) => {
       const db = req.result;
-      db.createObjectStore("sessions", { keyPath: "id" });
-      db.createObjectStore("segments", { keyPath: ["sessionId", "id"] }).createIndex("sessionId", "sessionId");
-      db.createObjectStore("reports", { keyPath: "sessionId" }).createIndex("savedAt", "savedAt");
-      db.createObjectStore("settings");
+      if (ev.oldVersion < 1) {
+        db.createObjectStore("sessions", { keyPath: "id" });
+        db.createObjectStore("segments", { keyPath: ["sessionId", "id"] }).createIndex("sessionId", "sessionId");
+        db.createObjectStore("reports", { keyPath: "sessionId" }).createIndex("savedAt", "savedAt");
+        db.createObjectStore("settings");
+      }
+      // Future versions: add `if (ev.oldVersion < 2) { ... }` blocks here.
     };
-    req.onsuccess = () => resolve(req.result);
+    // Another tab is holding an older connection open; it closes on versionchange (below), so
+    // the open simply stays pending until then.
+    req.onblocked = () => undefined;
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        onClose();
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error ?? new Error("Could not open IndexedDB"));
   });
 }
 
 export function createIdbRepository(factory: IDBFactory = indexedDB, name: string = DB_NAME): StudyRepository {
   let dbPromise: Promise<IDBDatabase> | null = null;
-  const db = () => (dbPromise ??= open(factory, name));
+  const db = (): Promise<IDBDatabase> => {
+    if (!dbPromise) {
+      const attempt = open(factory, name, () => {
+        if (dbPromise === attempt) dbPromise = null;
+      });
+      dbPromise = attempt;
+      // Never cache a rejected open: the next call tries again.
+      attempt.catch(() => {
+        if (dbPromise === attempt) dbPromise = null;
+      });
+    }
+    return dbPromise;
+  };
   let lastSavedAt = 0;
 
   const getAllSessions = async (): Promise<SessionRecord[]> => {

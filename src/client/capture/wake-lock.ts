@@ -15,8 +15,17 @@ export function createWakeLock(): WakeLockController {
   let wanted = false;
   let sentinel: WakeLockSentinelLike | null = null;
   let listening = false;
+  let inFlight: Promise<void> | null = null;
 
-  const request = async (): Promise<void> => {
+  const request = (): Promise<void> => {
+    // One request at a time, so two sentinels can never coexist.
+    inFlight ??= doRequest().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  };
+
+  const doRequest = async (): Promise<void> => {
     const wl = typeof navigator === "undefined" ? undefined : (navigator as Navigator).wakeLock;
     if (!wl || !wanted || sentinel) return;
     try {

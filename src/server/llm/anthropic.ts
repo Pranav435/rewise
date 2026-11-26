@@ -54,8 +54,13 @@ export function mapAnthropicError(error: unknown): LlmError {
   return new LlmError("unexpected LLM failure", false, error);
 }
 
+/** After a mid-stream fallback only the text following the last fallback marker is the answer. */
 function textOf(message: BetaMessage): string {
-  return message.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+  const lastFallback = message.content.map((b) => b.type).lastIndexOf("fallback");
+  return message.content
+    .slice(lastFallback + 1)
+    .map((b) => (b.type === "text" ? b.text : ""))
+    .join("");
 }
 
 function checkStop(message: BetaMessage, truncationIsError: boolean): void {
@@ -66,7 +71,8 @@ function checkStop(message: BetaMessage, truncationIsError: boolean): void {
 export function createAnthropicLlm(options: AnthropicLlmOptions): LlmClient {
   const client = new Anthropic({
     apiKey: options.apiKey,
-    maxRetries: options.maxRetries ?? 1,
+    // The pipeline does the one retry; the SDK must not stack a second.
+    maxRetries: options.maxRetries ?? 0,
     timeout: 240_000,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });

@@ -52,6 +52,20 @@ const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 const defaultLog: NonNullable<AppOptions["log"]> = (event, data) => console.log(JSON.stringify({ event, ...data }));
 
+function hasImageMagic(bytes: Uint8Array, mediaType: string): boolean {
+  const at = (i: number, ...want: number[]) => want.every((b, j) => bytes[i + j] === b);
+  switch (mediaType) {
+    case "image/jpeg":
+      return at(0, 0xff, 0xd8, 0xff);
+    case "image/png":
+      return at(0, 0x89, 0x50, 0x4e, 0x47);
+    case "image/webp":
+      return at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50);
+    default:
+      return false;
+  }
+}
+
 function errorBody(error: ApiError["error"], message: string, retryable: boolean): ApiError {
   return { error, message, retryable };
 }
@@ -102,6 +116,7 @@ export function createApp(options: AppOptions = {}) {
         method: "POST",
         headers: { Authorization: `Token ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ttl_seconds: SPEECH_TOKEN_TTL_SECONDS }),
+        signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) {
         log("speech.token_failed", { status: response.status });
@@ -142,7 +157,8 @@ export function createApp(options: AppOptions = {}) {
     const { deps, mode } = await analysisDeps(c.env);
     log("analyse.start", { mode, segments: request.segments.length, words, durationMs: request.durationMs });
     const encoder = new TextEncoder();
-    const events = analyseSession(request, deps, c.req.raw.signal);
+    const abort = new AbortController();
+    const events = analyseSession(request, deps, AbortSignal.any([c.req.raw.signal, abort.signal]));
     const line = (event: ReportEvent) => encoder.encode(`${JSON.stringify(event)}\n`);
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -156,6 +172,7 @@ export function createApp(options: AppOptions = {}) {
         }
       },
       async cancel() {
+        abort.abort();
         await events.return(undefined);
       },
     });
@@ -195,9 +212,12 @@ export function createApp(options: AppOptions = {}) {
     if (isPdf) {
       const header = String.fromCharCode(...bytes.subarray(0, 5));
       if (header !== "%PDF-") return fail(c, 415, "unsupported_media", "That file is not a valid PDF.");
-      if (countPdfPages(bytes) > MAX_PDF_PAGES) {
+      if ((countPdfPages(bytes) ?? 1) > MAX_PDF_PAGES) {
         return fail(c, 413, "too_large", `PDFs can have up to ${MAX_PDF_PAGES} pages.`);
       }
+    }
+    if (!isPdf && !hasImageMagic(bytes, mediaType)) {
+      return fail(c, 415, "unsupported_media", "That file does not look like the image type it claims to be.");
     }
     const { deps, mode } = await analysisDeps(c.env);
     try {
@@ -231,13 +251,22 @@ export function createApp(options: AppOptions = {}) {
     }
     const { deps, mode } = await analysisDeps(c.env);
     log("resource.start", { mode, kind: parsed.data.kind });
-    const iterator = streamResourceText(parsed.data, deps, c.req.raw.signal)[Symbol.asyncIterator]();
+    const abort = new AbortController();
+    const iterator = streamResourceText(parsed.data, deps, AbortSignal.any([c.req.raw.signal, abort.signal]))[
+      Symbol.asyncIterator
+    ]();
     let first: IteratorResult<string>;
     try {
-      first = await iterator.next();
+      do first = await iterator.next();
+      while (!first.done && first.value === "");
     } catch (error) {
       const retryable = error instanceof LlmError ? error.retryable : false;
+      abort.abort();
       return fail(c, 502, "analysis_failed", "Could not write that. Try again.", retryable);
+    }
+    if (first.done) {
+      abort.abort();
+      return fail(c, 502, "analysis_failed", "Could not write that. Try again.", true);
     }
     const encoder = new TextEncoder();
     let pending: IteratorResult<string> | null = first;
@@ -253,6 +282,7 @@ export function createApp(options: AppOptions = {}) {
         }
       },
       async cancel() {
+        abort.abort();
         await iterator.return?.(undefined);
       },
     });

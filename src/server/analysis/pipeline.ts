@@ -3,7 +3,8 @@
  * Order of events: outline, then topic and doubt events as each finishes, then done (or error).
  * Logging: counts and timings only. Never transcript text, quotes, evidence, answers or file contents.
  */
-import { applyEvidenceChecks, locateQuote } from "../../core/evidence";
+import { applyEvidenceChecks, locateQuote, normaliseText } from "../../core/evidence";
+import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
 import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
 import type { AnalyseRequest, OutlineDoubt, OutlineTopic, ReportEvent, ResourceRequest } from "@shared/api";
@@ -147,6 +148,35 @@ function toKeyPoints(output: TopicOutput, topicId: string): KeyPoint[] {
   });
 }
 
+/**
+ * Evidence check kept cheap: fuzzy repair runs only over the topic's own segments; anything rejected there is
+ * accepted only if it is an exact (normalised, word-bounded) match anywhere in the full transcript.
+ */
+function checkTopicEvidence(
+  segments: AnalyseRequest["segments"],
+  segmentIds: readonly string[],
+  fullTranscript: string,
+  keyPoints: KeyPoint[],
+): { keyPoints: KeyPoint[]; outcomes: EvidenceOutcome[] } {
+  const own = new Set(segmentIds);
+  const topicText = joinTranscript(segments.filter((s) => own.has(s.id)));
+  const first = applyEvidenceChecks(topicText, keyPoints);
+  let fullNorm: string | null = null;
+  const outcomes = [...first.outcomes];
+  const checked = first.keyPoints.map((kp, i) => {
+    const original = keyPoints[i]!;
+    if (outcomes[i] !== "rejected" || original.evidence === null) return kp;
+    fullNorm ??= ` ${normaliseText(fullTranscript)} `;
+    const wanted = normaliseText(original.evidence);
+    if (wanted && fullNorm.includes(` ${wanted} `)) {
+      outcomes[i] = "exact";
+      return original;
+    }
+    return kp;
+  });
+  return { keyPoints: checked, outcomes };
+}
+
 interface TopicResult {
   topic: Topic;
   outcomes: { exact: number; repaired: number; rejected: number };
@@ -176,13 +206,18 @@ async function runTopic(
   let retried = false;
   if (output.keyPoints.length < KEY_POINTS_TARGET_MIN) {
     retried = true;
-    const again = await call([{ type: "text", text: MORE_KEY_POINTS }]);
-    if (again.keyPoints.length > output.keyPoints.length) output = again;
+    try {
+      const again = await call([{ type: "text", text: MORE_KEY_POINTS }]);
+      if (again.keyPoints.length > output.keyPoints.length) output = again;
+    } catch (error) {
+      // The first output is usable; only an abort should stop the topic here.
+      if (signal.aborted) throw error;
+    }
   }
   const keyPoints = toKeyPoints(output, outlineTopic.id);
   if (keyPoints.length === 0) throw new LlmError("topic pass returned no key points", false);
 
-  const checked = applyEvidenceChecks(joined, keyPoints);
+  const checked = checkTopicEvidence(request.segments, outlineTopic.segmentIds, joined, keyPoints);
   const outcomes = { exact: 0, repaired: 0, rejected: 0 };
   for (const o of checked.outcomes) if (o !== "not-applicable") outcomes[o]++;
   return {
@@ -417,11 +452,26 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** Cheap PDF page count: occurrences of "/Type /Page" not followed by "s". */
-export function countPdfPages(bytes: Uint8Array): number {
+function latin1(bytes: Uint8Array): string {
   let text = "";
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return Math.max(1, (text.match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length);
+  return text;
+}
+
+/**
+ * Cheap PDF page count: the larger of (a) "/Type /Page" objects not followed by "s" and (b) the biggest "/Count N"
+ * next to a "/Type /Pages" entry. Returns null when neither finds anything (compressed object streams).
+ */
+export function countPdfPages(bytes: Uint8Array): number | null {
+  const text = latin1(bytes);
+  const leaves = (text.match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+  let declared = 0;
+  for (const m of text.matchAll(/\/Type\s*\/Pages(?![a-zA-Z])/g)) {
+    const window = text.slice(Math.max(0, m.index - 400), m.index + 400);
+    for (const c of window.matchAll(/\/Count\s+(\d+)/g)) declared = Math.max(declared, Number(c[1]));
+  }
+  const pages = Math.max(leaves, declared);
+  return pages > 0 ? pages : null;
 }
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
@@ -449,6 +499,8 @@ export async function digestMaterial(file: MaterialFile, level: Level, deps: Ana
     "low",
     MAX_TOKENS.material,
   );
+  const counted = isPdf ? countPdfPages(file.bytes) : null;
+  if (isPdf && counted === null) deps.log?.("page_count_unknown", { bytes: file.bytes.length });
   const facts = out.facts
     .filter((f) => f.text.trim())
     .slice(0, 80)
@@ -461,7 +513,7 @@ export async function digestMaterial(file: MaterialFile, level: Level, deps: Ana
     title: out.title.trim() || "Untitled material",
     topics: out.topics.map((x) => x.trim()).filter(Boolean),
     facts,
-    pages: isPdf ? countPdfPages(file.bytes) : null,
+    pages: isPdf ? (counted ?? 1) : null,
   };
 }
 

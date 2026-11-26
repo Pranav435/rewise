@@ -258,4 +258,39 @@ describe("DeepgramProvider", () => {
     expect(h.errors).toContain("token_failed");
     expect(FakeSocket.all.length).toBe(2);
   });
+
+  it("stop() while reconnecting tries one reconnect and flushes the buffer before declaring a gap", async () => {
+    const h = setup();
+    await h.provider.start({ sessionId: "x", events: h.events });
+    const first = FakeSocket.all[0] as FakeSocket;
+    first.open();
+    first.serverClose();
+    h.provider.pushAudio(h.frame(), 0);
+    h.provider.pushAudio(h.frame(), 100);
+    const stopped = h.provider.stop();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    const second = FakeSocket.all[1] as FakeSocket;
+    expect(second).toBeDefined();
+    second.open();
+    await Promise.resolve();
+    expect(second.frames).toHaveLength(2);
+    expect(second.json).toContainEqual({ type: "CloseStream" });
+    second.serverClose();
+    await stopped;
+    expect(h.gaps).toEqual([]);
+  });
+
+  it("stop() while reconnecting reports a gap when the reconnect fails", async () => {
+    const h = setup();
+    await h.provider.start({ sessionId: "x", events: h.events });
+    const first = FakeSocket.all[0] as FakeSocket;
+    first.open();
+    h.mint.mockRejectedValue(new Error("down"));
+    first.serverClose();
+    h.provider.pushAudio(h.frame(), 500);
+    await h.provider.stop();
+    expect(h.gaps).toEqual([{ fromMs: 500, toMs: 600 }]);
+  });
 });

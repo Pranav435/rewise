@@ -141,6 +141,11 @@ export class DeepgramProvider implements SpeechProvider {
     if (this.stopping) return;
     this.stopping = true;
     this.clearTimers();
+    if (this.connState !== "open" || this.socket?.readyState !== OPEN) {
+      // Disconnected at Stop: one reconnect attempt inside the stop window, so buffered audio
+      // is flushed and transcribed before we declare it lost.
+      await this.reconnectForStop();
+    }
     const socket = this.socket;
     this.flushDropped();
     if (this.connState !== "open" || !socket || socket.readyState !== OPEN) {
@@ -180,6 +185,24 @@ export class DeepgramProvider implements SpeechProvider {
 
   // ------------------------------------------------------------------ connection
 
+  private openWaiter: ((opened: boolean) => void) | null = null;
+
+  private reconnectForStop(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let finished = false;
+      const finish = (): void => {
+        if (finished) return;
+        finished = true;
+        this.d.clearTimeout(timer);
+        this.openWaiter = null;
+        resolve();
+      };
+      const timer = this.d.setTimeout(finish, STOP_WAIT_MS);
+      this.openWaiter = finish;
+      if (!this.connecting) void this.reconnect(true);
+    });
+  }
+
   private openSocket(token: SpeechTokenResponse): void {
     const make = this.d.createSocket ?? ((url, protocols) => new WebSocket(url, protocols) as unknown as WebSocketLike);
     const socket = make(token.url, ["bearer", token.token.trim()]);
@@ -194,6 +217,7 @@ export class DeepgramProvider implements SpeechProvider {
       this.sentMs = 0;
       this.setState("open");
       this.flushBuffer();
+      this.openWaiter?.(true);
     };
     socket.onmessage = (ev) => {
       if (this.socket === socket) this.onMessage(ev.data);
@@ -207,6 +231,7 @@ export class DeepgramProvider implements SpeechProvider {
       this.connecting = false;
       if (this.stopping) {
         this.stopResolve?.();
+        this.openWaiter?.(false);
         return;
       }
       this.flushUtterance();
@@ -225,13 +250,17 @@ export class DeepgramProvider implements SpeechProvider {
     }, delay);
   }
 
-  private async reconnect(): Promise<void> {
-    if (this.stopping || this.connecting) return;
+  private async reconnect(force = false): Promise<void> {
+    if ((this.stopping && !force) || this.connecting) return;
     try {
       const token = await this.d.mintToken();
-      if (this.stopping) return;
+      if (this.stopping && !force) return;
       this.openSocket(token);
     } catch (e) {
+      if (this.stopping) {
+        this.openWaiter?.(false);
+        return;
+      }
       this.events?.onError({
         code: "token_failed",
         message: e instanceof Error ? e.message : "Could not get a speech token.",

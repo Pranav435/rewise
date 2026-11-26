@@ -24,7 +24,7 @@ import { DEFAULT_SETTINGS, type SessionRecord, type Settings, type StudyReposito
 import type { SpeechProvider } from "@shared/speech";
 import type { ApiClient } from "../api";
 import { toApiError } from "../api/errors";
-import type { Capture, CaptureOptions } from "../capture/capture";
+import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import type { WakeLockController } from "../capture/wake-lock";
 import { sessionReducer } from "./reducer";
 
@@ -33,7 +33,12 @@ export interface EngineDeps {
   api: ApiClient;
   createCapture(options: CaptureOptions): Capture;
   createSpeech(kind: "deepgram" | "fake"): SpeechProvider;
-  clock: { now(): number; every(fn: () => void, ms: number): () => void };
+  clock: {
+    now(): number;
+    every(fn: () => void, ms: number): () => void;
+    /** One-shot timer; returns a canceller. */
+    after(fn: () => void, ms: number): () => void;
+  };
   /** Writes into #rewise-announcer. The only live-region write in the app. */
   announce(message: string): void;
   focusReportHeading(): void;
@@ -42,8 +47,10 @@ export interface EngineDeps {
   wakeLock: WakeLockController;
   /** Current microphone permission without prompting; "unknown" when unsupported. */
   queryMicPermission(): Promise<MicPermission>;
-  /** Triggers the browser prompt (getUserMedia, tracks stopped at once). Rejects when refused. */
-  requestMic(): Promise<void>;
+  /** Triggers the browser prompt (getUserMedia). Resolves with the granted stream (kept for capture) or null. Rejects when refused. */
+  requestMic(): Promise<MediaStream | null>;
+  /** Called inside the PRIME_CONTINUE tap: creates the AudioContext and starts loading the worklet (iOS gesture rule). */
+  prepareAudio(): PreparedAudio | null;
   randomId(): string;
   loadSampleReport(): Promise<Report>;
   loadSampleExamAnswer(): Promise<string>;
@@ -63,6 +70,49 @@ const SAMPLE_CHUNK_CHARS = 24;
 const SAMPLE_CHUNK_DELAY_MS = 30;
 const MIN_GAP_MS = 1000;
 const MAX_PENDING_FRAMES = 300;
+const CONFIG_TIMEOUT_MS = 3000;
+const ANALYSIS_IDLE_MS = 120_000;
+const FRAME_MS = 100;
+
+const mergeGaps = (gaps: readonly Gap[]): Gap[] => {
+  const sorted = [...gaps].sort((a, b) => a.fromMs - b.fromMs || a.toMs - b.toMs);
+  const out: Gap[] = [];
+  for (const g of sorted) {
+    const last = out[out.length - 1];
+    if (last && g.fromMs <= last.toMs) out[out.length - 1] = { fromMs: last.fromMs, toMs: Math.max(last.toMs, g.toMs) };
+    else out.push({ ...g });
+  }
+  return out;
+};
+
+/** Yields items; throws `IdleTimeout` if the source is silent for `ms`. */
+class IdleTimeout extends Error {}
+async function* withIdleTimeout<T>(
+  source: AsyncIterable<T>,
+  ms: number,
+  after: (fn: () => void, ms: number) => () => void,
+): AsyncGenerator<T> {
+  const it = source[Symbol.asyncIterator]();
+  try {
+    for (;;) {
+      let cancel = (): void => undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        cancel = after(() => reject(new IdleTimeout("idle")), ms);
+      });
+      timeout.catch(() => undefined);
+      let result: IteratorResult<T>;
+      try {
+        result = await Promise.race([it.next(), timeout]);
+      } finally {
+        cancel();
+      }
+      if (result.done) return;
+      yield result.value;
+    }
+  } finally {
+    void Promise.resolve(it.return?.()).catch(() => undefined);
+  }
+}
 
 export function createSessionController(deps: EngineDeps): EngineController {
   let state: SessionState = INITIAL_SESSION_STATE;
@@ -74,6 +124,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let settings: Settings = DEFAULT_SETTINGS;
   let permission: MicPermission = "unknown";
   let orphan: SessionRecord | null = null;
+  let orphanQueue: SessionRecord[] = [];
   let material: MaterialAttachState = { status: "none" };
   const uploadSessionId = deps.randomId();
 
@@ -81,6 +132,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let speech: SpeechProvider | null = null;
   let speechStart: Promise<void> = Promise.resolve();
   let pendingFrames: Array<{ frame: Int16Array; atMs: number }> = [];
+  let pendingDropped: Gap | null = null;
+  let prepared: PreparedAudio | null = null;
+  let sessionLive = false;
+  let firstFrameSeen = false;
+  let writeFailureLogged = false;
   let stopTick: (() => void) | null = null;
   let analysisAbort: AbortController | null = null;
   let writeChain: Promise<unknown> = Promise.resolve();
@@ -97,7 +153,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   /** All repo writes go through one chain: ordered, and awaitable before analysis. */
   const write = (fn: () => Promise<unknown>): void => {
-    writeChain = writeChain.then(fn).catch((e: unknown) => deps.log("storage write failed", e));
+    writeChain = writeChain.then(fn).catch((e: unknown) => {
+      if (writeFailureLogged) return;
+      writeFailureLogged = true;
+      deps.log("storage write failed", e);
+    });
   };
 
   const isCapturing = (s: SessionState) => s.status === "listening" || s.status === "interrupted";
@@ -105,6 +165,12 @@ export function createSessionController(deps: EngineDeps): EngineController {
   // ------------------------------------------------------------------ dispatch
 
   function dispatch(event: SessionEvent): void {
+    if (event.type === "INTERIM" && event.text === state.interim) return;
+    if (event.type === "PRIME_CONTINUE" && state.status === "priming" && !prepared) {
+      // Inside the tap: create the AudioContext now (iOS), before the permission prompt.
+      prepared = deps.prepareAudio();
+    }
+    if (event.type === "PRIME_CANCEL") discardPrepared();
     const prev = state;
     const result = sessionReducer(state, event);
     state = result.state;
@@ -112,12 +178,19 @@ export function createSessionController(deps: EngineDeps): EngineController {
       analysisAbort?.abort();
       if (material.status !== "none") setMaterial({ status: "none" });
       lateGaps = [];
+      sessionLive = false;
+      void processPending();
     }
     if (state !== prev) {
       syncTicker();
       notify(listeners);
     }
     for (const effect of result.effects) run(effect);
+  }
+
+  function discardPrepared(): void {
+    prepared?.dispose();
+    prepared = null;
   }
 
   function syncTicker(): void {
@@ -136,12 +209,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
       case "requestMic":
         deps
           .requestMic()
-          .then(() => {
-            if (state.status !== "priming") return;
+          .then((stream) => {
+            if (state.status !== "priming") {
+              stream?.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            if (prepared) prepared.stream = stream;
+            else if (stream) stream.getTracks().forEach((t) => t.stop());
             permission = "granted";
             dispatch({ type: "MIC_GRANTED", sessionId: deps.randomId(), nowMs: deps.clock.now() });
           })
           .catch(() => {
+            discardPrepared();
             permission = "denied";
             dispatch({ type: "MIC_DENIED" });
           });
@@ -149,7 +228,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
       case "startCapture":
         lateGaps = [];
         interruption = null;
-        startCapture(0);
+        sessionLive = true;
+        firstFrameSeen = false;
+        pendingDropped = null;
+        startCapture(0, prepared);
+        prepared = null;
         return;
       case "stopCapture": {
         const c = capture;
@@ -186,7 +269,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
         return;
       }
       case "persistSegment":
-        persistSegment(effect.segment);
+        persistSegment(effect.segment, state.sessionId);
         return;
       case "persistSessionEnded": {
         const id = state.sessionId;
@@ -225,23 +308,46 @@ export function createSessionController(deps: EngineDeps): EngineController {
     }
   }
 
-  const persistSegment = (segment: Segment): void => {
-    const id = state.sessionId;
+  const persistSegment = (segment: Segment, id: string | null): void => {
     if (id) write(() => deps.repo.appendSegment(id, segment));
   };
 
-  const allGaps = (): Gap[] => [...state.gaps, ...lateGaps].sort((a, b) => a.fromMs - b.fromMs);
+  /** Recorded gaps plus unheard time that never got a gap event (stopped while interrupted, or no frame ever arrived). */
+  const allGaps = (): Gap[] => {
+    const extra: Gap[] = [...lateGaps];
+    const stopped = state.status === "stopping" || state.status === "analysing";
+    if (stopped && state.startedAtMs !== null) {
+      if (state.interruptedAtMs !== null) {
+        extra.push({ fromMs: Math.max(0, state.interruptedAtMs - state.startedAtMs), toMs: Math.max(0, state.elapsedMs) });
+      } else if (sessionLive && !firstFrameSeen && state.elapsedMs >= MIN_GAP_MS) {
+        extra.push({ fromMs: 0, toMs: state.elapsedMs });
+      }
+    }
+    return mergeGaps([...state.gaps, ...extra.filter((g) => g.toMs > g.fromMs)]);
+  };
 
   // ------------------------------------------------------------------ capture
 
-  function startCapture(clockOffsetMs: number): void {
+  function startCapture(clockOffsetMs: number, preparedAudio: PreparedAudio | null = null): void {
     const mine: Capture = deps.createCapture({
       clockOffsetMs,
+      prepared: preparedAudio,
       onFrame: (frame, atMs) => {
         if (capture !== mine) return;
+        firstFrameSeen = true;
         if (interruption) interruption.frames++;
         if (speech) speech.pushAudio(frame, atMs);
-        else if (pendingFrames.length < MAX_PENDING_FRAMES) pendingFrames.push({ frame, atMs });
+        else {
+          pendingFrames.push({ frame, atMs });
+          while (pendingFrames.length > MAX_PENDING_FRAMES) {
+            // Keep the newest 30 s; the dropped stretch is reported as a gap when speech is ready.
+            const old = pendingFrames.shift() as { frame: Int16Array; atMs: number };
+            const to = Math.round(old.atMs + FRAME_MS);
+            pendingDropped = pendingDropped
+              ? { fromMs: pendingDropped.fromMs, toMs: to }
+              : { fromMs: Math.round(old.atMs), toMs: to };
+          }
+        }
       },
       onInterrupted: (reason) => {
         if (capture !== mine || state.status !== "listening") return;
@@ -255,7 +361,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     capture = mine;
     mine.start().then(
       () => {
-        if (clockOffsetMs > 0 && capture === mine) completeRecovery();
+        if (clockOffsetMs > 0 && capture === mine) completeRecovery(clockOffsetMs);
       },
       (e: unknown) => {
         deps.log("capture failed", e);
@@ -268,53 +374,73 @@ export function createSessionController(deps: EngineDeps): EngineController {
     );
   }
 
-  function completeRecovery(): void {
+  /**
+   * Back to listening. `resumeAtMs` is the session-clock offset a fresh capture started at
+   * (tap-driven resume); for an in-place recovery it is omitted and the capture is rebased so
+   * later frames never land inside the recorded gap.
+   */
+  function completeRecovery(resumeAtMs?: number): void {
     if (state.status !== "interrupted" || state.startedAtMs === null || state.interruptedAtMs === null) return;
     const now = deps.clock.now();
     const fromMs = Math.max(0, state.interruptedAtMs - state.startedAtMs);
-    const toMs = Math.max(0, now - state.startedAtMs);
+    const toMs = resumeAtMs ?? Math.max(0, now - state.startedAtMs);
     const lostMs = toMs - fromMs;
     // Hidden pages on some platforms keep capturing: only call it a gap if frames really stopped.
-    const framesMs = (interruption?.frames ?? 0) * 100;
-    const audioContinued = interruption?.reason === "page-hidden" && framesMs >= lostMs * 0.5;
-    if (lostMs >= MIN_GAP_MS && !audioContinued) dispatch({ type: "GAP", gap: { fromMs, toMs } });
+    const framesMs = (interruption?.frames ?? 0) * FRAME_MS;
+    const audioContinued = resumeAtMs === undefined && interruption?.reason === "page-hidden" && framesMs >= lostMs * 0.5;
+    if (!audioContinued) {
+      if (lostMs >= MIN_GAP_MS) dispatch({ type: "GAP", gap: { fromMs, toMs } });
+      if (resumeAtMs === undefined) capture?.rebase(toMs);
+    }
     interruption = null;
     dispatch({ type: "RESUMED", atMs: now });
   }
 
   // ------------------------------------------------------------------ speech
 
-  async function fetchConfig(): Promise<ConfigResponse | null> {
+  async function fetchConfig(timeoutMs: number = CONFIG_TIMEOUT_MS): Promise<ConfigResponse | null> {
+    const abort = new AbortController();
+    const cancel = deps.clock.after(() => abort.abort(), timeoutMs);
     try {
-      const c = await deps.api.getConfig();
+      const c = await Promise.race([
+        deps.api.getConfig(abort.signal),
+        new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("config timeout")))),
+      ]);
       config = c;
       deps.configCache.save(c);
       return c;
     } catch {
       return null;
+    } finally {
+      cancel();
     }
   }
 
   async function startSpeech(): Promise<void> {
     const sessionId = state.sessionId as string;
     speech = null;
-    pendingFrames = [];
     // Fake speech ONLY when the server explicitly said "mock" (now, or last known). With no
     // config at all we use Deepgram: it buffers, reports a gap and keeps retrying, so a session
     // never contains fixture text.
     const cfg = config ?? deps.configCache.load() ?? (await fetchConfig());
     if (cfg) config = cfg;
+    const current = () => state.sessionId === sessionId;
     const events = {
       onSegment: (segment: Segment) => {
+        // A straggler from a session that is no longer on screen: save it to ITS session only.
+        if (!current()) return persistSegment(segment, sessionId);
         dispatch({ type: "SEGMENT", segment });
         // The reducer keeps finals while listening/stopping (and emits persistSegment). A final
         // arriving later (e.g. after the 5 s flush wait) is not in state: save it directly.
         // appendSegment is idempotent on id, so overlap never double-counts.
-        if (!state.segments.some((x) => x.id === segment.id)) persistSegment(segment);
+        if (!state.segments.some((x) => x.id === segment.id)) persistSegment(segment, sessionId);
       },
-      onInterim: (text: string) => dispatch({ type: "INTERIM", text }),
+      onInterim: (text: string) => {
+        if (current()) dispatch({ type: "INTERIM", text });
+      },
       onConnectionState: () => undefined,
       onGap: (gap: Gap) => {
+        if (!current()) return;
         if (isCapturing(state)) dispatch({ type: "GAP", gap });
         else lateGaps.push(gap);
       },
@@ -333,6 +459,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
       return;
     }
     speech = provider;
+    if (pendingDropped) {
+      events.onGap(pendingDropped);
+      pendingDropped = null;
+    }
     for (const f of pendingFrames) provider.pushAudio(f.frame, f.atMs);
     pendingFrames = [];
   }
@@ -351,8 +481,16 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   // ------------------------------------------------------------------ analysis
 
-  async function buildRequest(sessionId: string, fallback: { durationMs: number; gaps: Gap[] }): Promise<AnalyseRequest> {
-    const [segments, record] = await Promise.all([deps.repo.getSegments(sessionId), deps.repo.getSession(sessionId)]);
+  async function buildRequest(
+    sessionId: string,
+    fallback: { durationMs: number; gaps: Gap[]; segments?: Segment[] },
+  ): Promise<AnalyseRequest> {
+    const [stored, record] = await Promise.all([
+      deps.repo.getSegments(sessionId).catch((): Segment[] => []),
+      deps.repo.getSession(sessionId).catch(() => null),
+    ]);
+    // IndexedDB can be unavailable (private mode): the on-screen session still has its segments.
+    const segments = fallback.segments && fallback.segments.length > stored.length ? fallback.segments : stored;
     return {
       sessionId,
       level: record?.level ?? settings.level ?? DEFAULT_LEVEL,
@@ -374,12 +512,22 @@ export function createSessionController(deps: EngineDeps): EngineController {
       if (!deps.online.isOnline()) {
         throw { error: "upstream_unavailable", message: "You seem to be offline. Your session is saved and will be analysed when you are back online.", retryable: true };
       }
-      const request = await buildRequest(sessionId, { durationMs: state.elapsedMs, gaps: allGaps() });
-      for await (const event of deps.api.analyse(request, abort.signal)) {
+      const request = await buildRequest(sessionId, { durationMs: state.elapsedMs, gaps: allGaps(), segments: state.segments });
+      for await (const event of withIdleTimeout(deps.api.analyse(request, abort.signal), ANALYSIS_IDLE_MS, deps.clock.after)) {
         if (abort.signal.aborted || state.sessionId !== sessionId) return;
         dispatch({ type: "REPORT_EVENT", event });
       }
     } catch (e) {
+      if (e instanceof IdleTimeout) {
+        abort.abort();
+        if (state.sessionId === sessionId && state.status === "analysing") {
+          dispatch({
+            type: "ANALYSIS_FAILED",
+            error: { error: "upstream_unavailable", message: "The report is taking too long. Try again.", retryable: true },
+          });
+        }
+        return;
+      }
       if (abort.signal.aborted || state.sessionId !== sessionId || state.status !== "analysing") return;
       dispatch({ type: "ANALYSIS_FAILED", error: toApiError(e) });
     }
@@ -392,7 +540,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     try {
       const request = await buildRequest(record.id, { durationMs: record.durationMs, gaps: record.gaps });
       request.material = record.material;
-      for await (const event of deps.api.analyse(request)) {
+      for await (const event of withIdleTimeout(deps.api.analyse(request), ANALYSIS_IDLE_MS, deps.clock.after)) {
         if (event.type === "done") await deps.repo.saveReport(event.report);
       }
     } catch (e) {
@@ -436,14 +584,26 @@ export function createSessionController(deps: EngineDeps): EngineController {
     settings = s;
     if (permission === "unknown") permission = p;
     config ??= c ?? deps.configCache.load();
+    await rescanOrphans();
+    await processPending();
+  }
+
+  /** Re-reads the "recording" sessions (a queue: several may exist) once pending writes settle. */
+  async function rescanOrphans(): Promise<void> {
+    await writeChain;
     try {
-      const orphans = await deps.repo.findOrphans();
-      orphan = orphans[0] ?? null;
-      if (orphan) notify(orphanListeners);
+      const found = await deps.repo.findOrphans();
+      // The session being recorded right now is not an orphan.
+      orphanQueue = found.filter((r) => !(state.status !== "idle" && r.id === state.sessionId));
     } catch (e) {
       deps.log("orphan scan failed", e);
+      orphanQueue = [];
     }
-    await processPending();
+    const next = orphanQueue[0] ?? null;
+    if (next?.id !== orphan?.id) {
+      orphan = next;
+      notify(orphanListeners);
+    }
   }
 
   unsubscribers.push(deps.online.subscribe(onBackOnline));
@@ -569,17 +729,25 @@ export function createSessionController(deps: EngineDeps): EngineController {
       if (!record || state.status !== "idle") return;
       orphan = null;
       notify(orphanListeners);
-      void deps.repo.getSegments(record.id).then((segments) => {
-        const last = segments[segments.length - 1];
-        dispatch({
-          type: "RECOVER_ORPHAN",
-          sessionId: record.id,
-          startedAtMs: record.startedAt,
-          durationMs: Math.max(record.durationMs, last ? last.endMs + 1000 : 0),
-          segments,
-          gaps: record.gaps,
+      deps.repo
+        .getSegments(record.id)
+        .then((segments) => {
+          const last = segments[segments.length - 1];
+          dispatch({
+            type: "RECOVER_ORPHAN",
+            sessionId: record.id,
+            startedAtMs: record.startedAt,
+            durationMs: Math.max(record.durationMs, last ? last.endMs + 1000 : 0),
+            segments,
+            gaps: record.gaps,
+          });
+          void rescanOrphans();
+        })
+        .catch((e: unknown) => {
+          deps.log("could not read the saved session", e);
+          orphan = record;
+          notify(orphanListeners);
         });
-      });
     },
     discardOrphan() {
       const record = orphan;
@@ -587,6 +755,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       orphan = null;
       notify(orphanListeners);
       write(() => deps.repo.deleteSession(record.id));
+      void rescanOrphans();
     },
 
     openSampleReport() {

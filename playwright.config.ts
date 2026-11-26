@@ -1,22 +1,27 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
+// E2E_PORT lets a run avoid a port held by another process; default stays 4173.
+const port = process.env.E2E_PORT ?? "4173";
 const fakeAudio = resolve("fixtures/audio/fixture1.wav");
 const chromiumArgs = [
   "--use-fake-ui-for-media-stream",
   "--use-fake-device-for-media-stream",
-  ...(existsSync(fakeAudio) ? [`--use-file-for-fake-audio-capture=${fakeAudio}`] : []),
+  `--use-file-for-fake-audio-capture=${fakeAudio}`,
 ];
 
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
+  workers: 2,
+  retries: 0,
+  timeout: 60_000,
   reporter: process.env.CI ? "github" : "list",
   use: {
-    baseURL: "http://localhost:4173",
+    baseURL: `http://localhost:${port}`,
     permissions: ["microphone"],
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [
     {
@@ -26,9 +31,9 @@ export default defineConfig({
     { name: "iphone-webkit", use: { ...devices["iPhone 14"] } },
   ],
   webServer: {
-    command: "npm run build && npm run preview -- --port 4173 --strictPort",
-    url: "http://localhost:4173",
-    reuseExistingServer: !process.env.CI,
+    command: `npm run build && FORCE_MOCK=1 npm run preview -- --port ${port} --strictPort`,
+    url: `http://localhost:${port}`,
+    reuseExistingServer: false,
     timeout: 180_000,
   },
 });

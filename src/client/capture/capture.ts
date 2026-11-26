@@ -15,7 +15,44 @@ import type { InterruptionReason } from "@shared/session";
 import workletUrl from "./pcm-worklet.ts?worker&url";
 import { InterruptionTracker, SilenceDetector } from "./interruption";
 
+/**
+ * Audio objects created inside the PRIME_CONTINUE tap (iOS requires the AudioContext to be
+ * created/resumed in a gesture) and handed to capture after the permission prompt resolves.
+ */
+export interface PreparedAudio {
+  context: AudioContext;
+  moduleLoaded: Promise<void>;
+  /** The granted stream from the permission prompt; capture reuses it instead of a second getUserMedia. */
+  stream: MediaStream | null;
+  dispose(): void;
+}
+
+type WebkitWindow = typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+
+/** Call inside a user gesture. Returns null where Web Audio is unavailable. */
+export function prepareAudio(): PreparedAudio | null {
+  const Ctor = globalThis.AudioContext ?? (globalThis as WebkitWindow).webkitAudioContext;
+  if (!Ctor) return null;
+  const context = new Ctor({ latencyHint: "interactive" });
+  const moduleLoaded = context.audioWorklet.addModule(workletUrl);
+  moduleLoaded.catch(() => undefined);
+  void context.resume().catch(() => undefined);
+  const prepared: PreparedAudio = {
+    context,
+    moduleLoaded,
+    stream: null,
+    dispose() {
+      prepared.stream?.getTracks().forEach((t) => t.stop());
+      prepared.stream = null;
+      if (context.state !== "closed") void context.close().catch(() => undefined);
+    },
+  };
+  return prepared;
+}
+
 export interface CaptureOptions {
+  /** Context + stream created during the priming tap; used instead of creating new ones. */
+  prepared?: PreparedAudio | null;
   /** PCM16 mono 16 kHz frame; `atMs` = session-clock time of its first sample. */
   onFrame(frame: Int16Array, atMs: number): void;
   onInterrupted(reason: InterruptionReason): void;
@@ -31,11 +68,11 @@ export interface Capture {
   stop(): Promise<void>;
   /** Smoothed RMS level 0..1; 0 when not capturing. */
   getLevel(): number;
+  /** Restart the session-clock stamping at `sessionMs` (after an in-place recovery recorded a gap). */
+  rebase(sessionMs: number): void;
 }
 
 const STALL_MS = 2000;
-
-type WebkitWindow = typeof globalThis & { webkitAudioContext?: typeof AudioContext };
 
 export function createCapture(options: CaptureOptions): Capture {
   let ctx: AudioContext | null = null;
@@ -46,6 +83,7 @@ export function createCapture(options: CaptureOptions): Capture {
   let stopped = false;
   let level = 0;
   let frameIndex = 0;
+  let offset = options.clockOffsetMs ?? 0;
   let lastFrameAt = 0;
   let watchdog: ReturnType<typeof setInterval> | null = null;
   const cleanups: Array<() => void> = [];
@@ -79,15 +117,19 @@ export function createCapture(options: CaptureOptions): Capture {
 
   return {
     async start() {
-      const Ctor = globalThis.AudioContext ?? (globalThis as WebkitWindow).webkitAudioContext;
-      if (!Ctor || !navigator.mediaDevices?.getUserMedia) throw new Error("This browser cannot capture audio.");
-      // All three calls below happen synchronously inside the caller's (tap's) call stack.
-      const context = new Ctor({ latencyHint: "interactive" });
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser cannot capture audio.");
+      // Everything below is initiated synchronously inside the caller's (tap's) call stack.
+      const prepared = options.prepared ?? null;
+      const made = prepared ?? prepareAudio();
+      if (!made) throw new Error("This browser cannot capture audio.");
+      const context = made.context;
       ctx = context;
-      const moduleLoaded = context.audioWorklet.addModule(workletUrl);
-      const gotStream = navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-      });
+      const moduleLoaded = made.moduleLoaded;
+      const gotStream: Promise<MediaStream> = made.stream
+        ? Promise.resolve(made.stream)
+        : navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+          });
       void context.resume().catch(() => undefined);
 
       const [mod, media] = await Promise.allSettled([moduleLoaded, gotStream]);
@@ -114,7 +156,6 @@ export function createCapture(options: CaptureOptions): Capture {
       node.connect(sink);
       sink.connect(context.destination);
 
-      const offset = options.clockOffsetMs ?? 0;
       lastFrameAt = performance.now();
       node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
         if (stopped) return;
@@ -144,6 +185,10 @@ export function createCapture(options: CaptureOptions): Capture {
         if (state === "running") tracker.clear("audio-context-interrupted");
         else if (!stopped && (state === "interrupted" || state === "suspended")) tracker.raise("audio-context-interrupted");
       });
+      // iOS may leave the context suspended after the gesture: nudge it on the next tap.
+      on(document, "pointerdown", () => {
+        if (!stopped && context.state !== "running") void context.resume().catch(() => undefined);
+      });
       on(document, "visibilitychange", () => {
         if (document.visibilityState === "hidden") tracker.raise("page-hidden");
         else {
@@ -158,6 +203,11 @@ export function createCapture(options: CaptureOptions): Capture {
 
     async stop() {
       await teardown();
+    },
+
+    rebase(sessionMs) {
+      offset = sessionMs;
+      frameIndex = 0;
     },
 
     getLevel() {
