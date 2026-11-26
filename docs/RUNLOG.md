@@ -38,6 +38,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+0:47 LIVE (cli) exam-answer after prompt revision: 144 words, covers chlorophyll + stomata correction, first token 3.2 s. AC7 live: pass.
 - T+0:44 WP-C2 fix round 2 committed (486a01b); WP-B1 fix round 1 committed (ea3e2a8). 286 unit tests green.
 - T+0:45 LIVE bridge path (scripts/bridge.ts + src/server/llm/bridge.ts + pipeline, fixture g15): outline 4.2 s (first report content), doubt answer 9.6 s (Hinglish Roman), topic + done 13.8 s. Within Stop→first content ≤ 15 s.
+- T+0:47 WP-F committed (092cffe) + SW wired in main.tsx by orchestrator. Review WP-F: PASS. Fixed: iOS status-bar style → default. Accepted (platform limit): manifest has one theme/background colour (light) so dark-mode Android splash is cream. Queued for polish: install-host .catch, aria-disabled on Install, iOS hint only in Safari, precache only g01 fixture, SW update check on visibilitychange, restore View Transitions.
 
 ## Packages
 | Package | Owner files | Status |
