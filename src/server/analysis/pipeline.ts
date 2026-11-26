@@ -1,0 +1,493 @@
+/**
+ * Analysis pipeline. Platform neutral: no Workers-only globals, no Node APIs (the Node eval runner imports it).
+ * Order of events: outline, then topic and doubt events as each finishes, then done (or error).
+ * Logging: counts and timings only. Never transcript text, quotes, evidence, answers or file contents.
+ */
+import { applyEvidenceChecks, locateQuote } from "../../core/evidence";
+import { detectParkedDoubts } from "../../core/doubt";
+import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
+import type { AnalyseRequest, OutlineDoubt, OutlineTopic, ReportEvent, ResourceRequest } from "@shared/api";
+import { MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
+import type { Level } from "@shared/level";
+import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
+import type { MaterialDigest } from "@shared/material";
+import {
+  KEY_POINTS_MAX,
+  KEY_POINTS_TARGET_MIN,
+  ReportSchema,
+  type Doubt,
+  type KeyPoint,
+  type Report,
+  type Topic,
+} from "@shared/report";
+import { joinTranscript } from "@shared/segment";
+import { z } from "zod";
+import { toJsonSchema } from "../llm/json-schema";
+import {
+  DoubtsOutputSchema,
+  MaterialOutputSchema,
+  OutlineOutputSchema,
+  TopicOutputSchema,
+  doubtsPrompt,
+  materialPrompt,
+  outlinePrompt,
+  resourcePrompt,
+  topicPrompt,
+  type PromptParts,
+  type TopicOutput,
+} from "./prompts";
+
+export interface AnalysisDeps {
+  llm: LlmClient;
+  log?: (event: string, data: Record<string, number | string | boolean>) => void;
+  concurrency?: number;
+}
+
+export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try asking it again in your next session.";
+const MORE_KEY_POINTS = "Return at least 3 key points.";
+const MAX_TOPICS = 6;
+
+const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000 } as const;
+
+const now = (): number => Date.now();
+const wordCount = (text: string): number => text.trim().split(/\s+/).filter(Boolean).length;
+
+const analysisFailed = (): ReportEvent => ({
+  type: "error",
+  error: { error: "analysis_failed", message: "The analysis did not finish. Try again.", retryable: true },
+});
+
+// ------------------------------------------------------------------ LLM calls
+
+/** One retry on a retryable LlmError. */
+async function withRetry<T>(call: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof LlmError && error.retryable && !signal?.aborted) return call();
+    throw error;
+  }
+}
+
+function structured<T>(
+  deps: AnalysisDeps,
+  purpose: string,
+  prompt: PromptParts,
+  schema: z.ZodType<T>,
+  effort: "low" | "medium",
+  maxTokens: number,
+  signal?: AbortSignal,
+  extra: LlmContent[] = [],
+): Promise<T> {
+  return withRetry(
+    () =>
+      deps.llm.structured(
+        {
+          purpose,
+          system: prompt.system,
+          content: [...prompt.content, ...extra],
+          schema,
+          jsonSchema: toJsonSchema(schema),
+          effort,
+          maxTokens,
+        },
+        signal,
+      ),
+    signal,
+  );
+}
+
+// ------------------------------------------------------------------ small async pool
+
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/** Runs jobs with bounded concurrency and yields each result as it settles. */
+async function* pool<T>(jobs: ReadonlyArray<() => Promise<T>>, concurrency: number): AsyncGenerator<Settled<T>> {
+  const running = new Map<number, Promise<{ id: number; result: Settled<T> }>>();
+  let next = 0;
+  while (next < jobs.length || running.size > 0) {
+    while (next < jobs.length && running.size < Math.max(1, concurrency)) {
+      const id = next++;
+      running.set(
+        id,
+        jobs[id]!().then(
+          (value) => ({ id, result: { ok: true as const, value } }),
+          (error: unknown) => ({ id, result: { ok: false as const, error } }),
+        ),
+      );
+    }
+    const done = await Promise.race(running.values());
+    running.delete(done.id);
+    yield done.result;
+  }
+}
+
+// ------------------------------------------------------------------ topic pass
+
+function toKeyPoints(output: TopicOutput, topicId: string): KeyPoint[] {
+  const drafts = output.keyPoints.filter((k) => k.statement.trim().length > 0);
+  const ordered =
+    drafts.length > KEY_POINTS_MAX
+      ? [...drafts.filter((k) => k.importance === "core"), ...drafts.filter((k) => k.importance !== "core")]
+      : drafts;
+  return ordered.slice(0, KEY_POINTS_MAX).map((k, i): KeyPoint => {
+    const evidence = k.evidence && k.evidence.trim() ? k.evidence.trim() : null;
+    const correction = k.correction && k.correction.trim() ? k.correction.trim() : null;
+    // A "wrong" verdict without a correction cannot be shown honestly; the prompt prefers partial when unsure.
+    const verdict = k.verdict === "wrong" && !correction ? "partial" : k.verdict;
+    return {
+      id: `${topicId}-k${i + 1}`,
+      statement: k.statement.trim(),
+      importance: k.importance,
+      verdict,
+      evidence: verdict === "missed" ? null : evidence,
+      correction: verdict === "wrong" ? correction : null,
+      source: k.source,
+    };
+  });
+}
+
+interface TopicResult {
+  topic: Topic;
+  outcomes: { exact: number; repaired: number; rejected: number };
+  rationaleChars: number;
+  retried: boolean;
+}
+
+async function runTopic(
+  request: AnalyseRequest,
+  outlineTopic: OutlineTopic & { segmentIds: string[] },
+  otherTitles: string[],
+  joined: string,
+  deps: AnalysisDeps,
+  signal: AbortSignal,
+): Promise<TopicResult> {
+  const prompt = topicPrompt({
+    level: request.level,
+    topic: outlineTopic,
+    otherTopicTitles: otherTitles,
+    segments: request.segments,
+    material: request.material,
+  });
+  const call = (extra: LlmContent[] = []) =>
+    structured(deps, "topic", prompt, TopicOutputSchema, "medium", MAX_TOKENS.topic, signal, extra);
+
+  let output = await call();
+  let retried = false;
+  if (output.keyPoints.length < KEY_POINTS_TARGET_MIN) {
+    retried = true;
+    const again = await call([{ type: "text", text: MORE_KEY_POINTS }]);
+    if (again.keyPoints.length > output.keyPoints.length) output = again;
+  }
+  const keyPoints = toKeyPoints(output, outlineTopic.id);
+  if (keyPoints.length === 0) throw new LlmError("topic pass returned no key points", false);
+
+  const checked = applyEvidenceChecks(joined, keyPoints);
+  const outcomes = { exact: 0, repaired: 0, rejected: 0 };
+  for (const o of checked.outcomes) if (o !== "not-applicable") outcomes[o]++;
+  return {
+    topic: finaliseTopic({ id: outlineTopic.id, title: outlineTopic.title, keyPoints: checked.keyPoints }),
+    outcomes,
+    rationaleChars: output.keyPoints.reduce((sum, k) => sum + k.rationale.length, 0),
+    retried,
+  };
+}
+
+// ------------------------------------------------------------------ doubts pass
+
+async function runDoubts(
+  request: AnalyseRequest,
+  doubts: OutlineDoubt[],
+  deps: AnalysisDeps,
+  signal: AbortSignal,
+): Promise<Doubt[]> {
+  const answers = new Map<string, string>();
+  let pending = doubts;
+  for (let attempt = 0; attempt < 2 && pending.length > 0; attempt++) {
+    const out = await structured(
+      deps,
+      "doubts",
+      doubtsPrompt({ level: request.level, doubts: pending, segments: request.segments, material: request.material }),
+      DoubtsOutputSchema,
+      "low",
+      MAX_TOKENS.doubts,
+      signal,
+    );
+    for (const a of out.answers) {
+      if (a.answer.trim() && pending.some((d) => d.id === a.doubtId)) answers.set(a.doubtId, a.answer.trim());
+    }
+    pending = doubts.filter((d) => !answers.has(d.id));
+  }
+  return doubts.map((d) => ({ ...d, answer: answers.get(d.id) ?? DOUBT_FALLBACK_ANSWER }));
+}
+
+// ------------------------------------------------------------------ analyseSession
+
+export async function* analyseSession(
+  request: AnalyseRequest,
+  deps: AnalysisDeps,
+  signal?: AbortSignal,
+): AsyncGenerator<ReportEvent> {
+  const log = deps.log ?? (() => undefined);
+  const started = now();
+  const joined = joinTranscript(request.segments);
+  const words = wordCount(joined);
+  const internal = new AbortController();
+  const onAbort = () => internal.abort();
+  if (signal?.aborted) return;
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    // ---- 1. outline (or the insufficient shortcut)
+    const outlineTopics: Array<OutlineTopic & { segmentIds: string[] }> = [];
+    let outlineDoubts: OutlineDoubt[] = [];
+    let emitOutline = true;
+
+    if (words < MIN_WORDS_FOR_ANALYSIS) {
+      outlineDoubts = detectParkedDoubts(request.segments).map((d, i) => ({
+        id: `d${i + 1}`,
+        question: d.quote,
+        quote: d.quote,
+        topicId: null,
+      }));
+      emitOutline = outlineDoubts.length > 0;
+      log("analysis.insufficient", { words, doubts: outlineDoubts.length });
+    } else {
+      const t = now();
+      let outline;
+      try {
+        outline = await structured(
+          deps,
+          "outline",
+          outlinePrompt({ level: request.level, segments: request.segments }),
+          OutlineOutputSchema,
+          "low",
+          MAX_TOKENS.outline,
+          internal.signal,
+        );
+      } catch {
+        log("analysis.failed", { pass: "outline", ms: now() - t });
+        yield analysisFailed();
+        return;
+      }
+      const known = new Set(request.segments.map((s) => s.id));
+      const usedIds = new Set<string>();
+      for (const topic of outline.topics) {
+        const segmentIds = topic.segmentIds.filter((id) => known.has(id));
+        if (segmentIds.length === 0 || !topic.title.trim()) continue;
+        if (outlineTopics.length >= MAX_TOPICS) break;
+        let id = topic.id.trim() || `t${outlineTopics.length + 1}`;
+        if (usedIds.has(id)) id = `t${outlineTopics.length + 1}`;
+        usedIds.add(id);
+        outlineTopics.push({ id, title: topic.title.trim(), segmentIds });
+      }
+      const topicIds = new Set(outlineTopics.map((t) => t.id));
+      const doubtIds = new Set<string>();
+      let dropped = 0;
+      for (const doubt of outline.doubts) {
+        // A byte-exact quote is kept as written; otherwise the located original span replaces it.
+        const asked = doubt.quote.trim();
+        const quote = asked && joined.includes(asked) ? asked : locateQuote(joined, doubt.quote);
+        if (!quote) {
+          dropped++;
+          continue;
+        }
+        let id = doubt.id.trim() || `d${outlineDoubts.length + 1}`;
+        if (doubtIds.has(id)) id = `d${outlineDoubts.length + 1}`;
+        doubtIds.add(id);
+        outlineDoubts.push({
+          id,
+          question: doubt.question.trim() || quote,
+          quote,
+          topicId: doubt.topicId && topicIds.has(doubt.topicId) ? doubt.topicId : null,
+        });
+      }
+      log("analysis.outline", {
+        ms: now() - t,
+        topics: outlineTopics.length,
+        doubts: outlineDoubts.length,
+        doubtsDropped: dropped,
+      });
+    }
+
+    if (emitOutline) {
+      yield {
+        type: "outline",
+        topics: outlineTopics.map(({ id, title }) => ({ id, title })),
+        doubts: outlineDoubts,
+      };
+    }
+
+    // ---- 2. topics and doubts in parallel
+    const topicsById = new Map<string, Topic>();
+    const doubtsById = new Map<string, Doubt>();
+    const stats = { solid: 0, partial: 0, missed: 0, wrong: 0, exact: 0, repaired: 0, rejected: 0, retried: 0 };
+
+    type Job = () => Promise<{ topic: TopicResult } | { doubts: Doubt[]; ms: number }>;
+    const jobs: Job[] = [];
+    if (outlineDoubts.length > 0) {
+      jobs.push(async () => {
+        const t = now();
+        return { doubts: await runDoubts(request, outlineDoubts, deps, internal.signal), ms: now() - t };
+      });
+    }
+    const titles = outlineTopics.map((t) => t.title);
+    for (const topic of outlineTopics) {
+      jobs.push(async () => ({
+        topic: await runTopic(request, topic, titles.filter((t) => t !== topic.title), joined, deps, internal.signal),
+      }));
+    }
+
+    const t2 = now();
+    for await (const settled of pool(jobs, (deps.concurrency ?? 4) + (outlineDoubts.length > 0 ? 1 : 0))) {
+      if (!settled.ok) {
+        internal.abort();
+        log("analysis.failed", { pass: "topics", ms: now() - t2 });
+        if (!signal?.aborted) yield analysisFailed();
+        return;
+      }
+      const value = settled.value;
+      if ("topic" in value) {
+        const { topic, outcomes, rationaleChars, retried } = value.topic;
+        topicsById.set(topic.id, topic);
+        for (const kp of topic.keyPoints) stats[kp.verdict]++;
+        stats.exact += outcomes.exact;
+        stats.repaired += outcomes.repaired;
+        stats.rejected += outcomes.rejected;
+        if (retried) stats.retried++;
+        log("analysis.topic", {
+          keyPoints: topic.keyPoints.length,
+          band: topic.band,
+          rationaleChars,
+          ms: now() - t2,
+        });
+        yield { type: "topic", topic };
+      } else {
+        for (const doubt of value.doubts) {
+          doubtsById.set(doubt.id, doubt);
+          yield { type: "doubt", doubt };
+        }
+        log("analysis.doubts", { answered: value.doubts.length, ms: value.ms });
+      }
+    }
+    if (signal?.aborted) return;
+
+    // ---- 3. assemble
+    const topics = outlineTopics.map((t) => topicsById.get(t.id)).filter((t): t is Topic => t !== undefined);
+    const doubts = outlineDoubts.map((d) => doubtsById.get(d.id)).filter((d): d is Doubt => d !== undefined);
+    const report: Report = {
+      sessionId: request.sessionId,
+      status: topics.length > 0 ? "complete" : "insufficient",
+      durationMs: request.durationMs,
+      topics,
+      doubts,
+      gaps: request.gaps,
+    };
+    const valid = ReportSchema.safeParse(report);
+    const problems = valid.success ? checkReportIntegrity(report) : ["schema"];
+    if (problems.length > 0) {
+      log("analysis.integrity", { problems: problems.length });
+      yield {
+        type: "error",
+        error: { error: "internal", message: "The report failed its own checks.", retryable: false },
+      };
+      return;
+    }
+    log("analysis.done", { status: report.status, topics: topics.length, doubts: doubts.length, ...stats, ms: now() - started });
+    yield { type: "done", report };
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    internal.abort();
+  }
+}
+
+// ------------------------------------------------------------------ material digest
+
+export interface MaterialFile {
+  bytes: Uint8Array;
+  mediaType: string;
+  fileName: string;
+}
+
+export function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/** Cheap PDF page count: occurrences of "/Type /Page" not followed by "s". */
+export function countPdfPages(bytes: Uint8Array): number {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return Math.max(1, (text.match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length);
+}
+
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+
+export async function digestMaterial(file: MaterialFile, level: Level, deps: AnalysisDeps): Promise<MaterialDigest> {
+  const isPdf = file.mediaType === "application/pdf";
+  const kind = isPdf ? "pdf" : "image";
+  const block: LlmContent = isPdf
+    ? { type: "pdf", base64: toBase64(file.bytes) }
+    : {
+        type: "image",
+        mediaType: (IMAGE_TYPES as readonly string[]).includes(file.mediaType)
+          ? (file.mediaType as (typeof IMAGE_TYPES)[number])
+          : "image/jpeg",
+        base64: toBase64(file.bytes),
+      };
+  const prompt = materialPrompt({ level, fileName: file.fileName, kind });
+  const t = now();
+  const out = await structured(
+    deps,
+    "material",
+    // the file goes before the text block (claude-api skill: documents before text)
+    { system: prompt.system, content: [block, ...prompt.content] },
+    MaterialOutputSchema,
+    "low",
+    MAX_TOKENS.material,
+  );
+  const facts = out.facts
+    .filter((f) => f.text.trim())
+    .slice(0, 80)
+    .map((f, i) => ({ id: `f${i + 1}`, text: f.text.trim(), topicHint: f.topicHint.trim() || "General" }));
+  deps.log?.("material.digest", { kind, bytes: file.bytes.length, facts: facts.length, ms: now() - t });
+  return {
+    id: `m-${crypto.randomUUID().slice(0, 8)}`,
+    kind,
+    fileName: file.fileName,
+    title: out.title.trim() || "Untitled material",
+    topics: out.topics.map((x) => x.trim()).filter(Boolean),
+    facts,
+    pages: isPdf ? countPdfPages(file.bytes) : null,
+  };
+}
+
+// ------------------------------------------------------------------ resources
+
+export async function* streamResourceText(
+  request: ResourceRequest,
+  deps: AnalysisDeps,
+  signal?: AbortSignal,
+): AsyncGenerator<string> {
+  const prompt = resourcePrompt(request);
+  const t = now();
+  let chars = 0;
+  const stream = deps.llm.streamText(
+    {
+      purpose: `resource:${request.kind}`,
+      system: prompt.system,
+      content: prompt.content,
+      effort: request.kind === "exam-answer" ? "medium" : "low",
+      maxTokens: MAX_TOKENS.resource,
+    },
+    signal,
+  );
+  for await (const chunk of stream) {
+    chars += chunk.length;
+    yield chunk;
+  }
+  deps.log?.("resource.done", { kind: request.kind, chars, ms: now() - t });
+}

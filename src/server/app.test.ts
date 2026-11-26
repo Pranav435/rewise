@@ -1,0 +1,226 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  ApiErrorSchema,
+  ConfigResponseSchema,
+  MaterialResponseSchema,
+  ReportEventSchema,
+  SpeechTokenResponseSchema,
+} from "@shared/api";
+import { MAX_SESSION_MS } from "@shared/config";
+import type { Report } from "@shared/report";
+import { createApp } from "./app";
+import type { Env } from "./env";
+import { resetBridgeHealthCache } from "./llm/select";
+import { loadJson, loadText, type SegmentFixture } from "./analysis/test-helpers";
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const noNetwork: typeof fetch = async () => {
+  throw new Error("network is not allowed in tests");
+};
+
+const post = (app: ReturnType<typeof createApp>, path: string, body: unknown, env: Env = { FORCE_MOCK: "1" }) =>
+  app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, env);
+
+async function analyseBody(over: Record<string, unknown> = {}) {
+  const f = await loadJson<SegmentFixture>("fixtures/segments/g01-photosynthesis.json");
+  return { sessionId: "s1", level: "class-10", durationMs: 12_200, segments: f.segments, gaps: [], material: null, ...over };
+}
+
+beforeEach(() => resetBridgeHealthCache());
+
+describe("GET /api/health and /api/config", () => {
+  const app = createApp({ fetch: noNetwork, log: () => undefined });
+
+  it("health", async () => {
+    const res = await app.request("/api/health", {}, {});
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("FORCE_MOCK wins over every key", async () => {
+    const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", ANTHROPIC_API_KEY: "k", DEEPGRAM_API_KEY: "d" });
+    expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS });
+  });
+
+  it("keys make providers live and never leak", async () => {
+    const res = await app.request("/api/config", {}, { ANTHROPIC_API_KEY: "sk-secret", DEEPGRAM_API_KEY: "dg-secret" });
+    const text = await res.text();
+    expect(ConfigResponseSchema.parse(JSON.parse(text))).toMatchObject({ speech: "live", analysis: "live" });
+    expect(text).not.toMatch(/secret|KEY/);
+  });
+
+  it("blank keys are mock", async () => {
+    const res = await app.request("/api/config", {}, { ANTHROPIC_API_KEY: " ", DEEPGRAM_API_KEY: "" });
+    expect(await res.json()).toMatchObject({ speech: "mock", analysis: "mock" });
+  });
+
+  it("bridge reachable -> bridge, unreachable -> mock", async () => {
+    const up = createApp({ fetch: async () => json({ ok: true }), log: () => undefined });
+    const down = createApp({ fetch: noNetwork, log: () => undefined });
+    const env = { CLAUDE_BRIDGE_URL: "http://127.0.0.1:8788" };
+    expect(await (await up.request("/api/config", {}, env)).json()).toMatchObject({ analysis: "bridge" });
+    resetBridgeHealthCache();
+    expect(await (await down.request("/api/config", {}, env)).json()).toMatchObject({ analysis: "mock" });
+  });
+
+  it("unknown /api routes are JSON 404s", async () => {
+    const res = await app.request("/api/nope", {}, {});
+    expect(res.status).toBe(404);
+    expect(ApiErrorSchema.safeParse(await res.json()).success).toBe(true);
+  });
+});
+
+describe("POST /api/speech/token", () => {
+  it("503 speech_unavailable in mock mode", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const res = await post(app, "/api/speech/token", {}, { FORCE_MOCK: "1", DEEPGRAM_API_KEY: "d" });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: "speech_unavailable" });
+    expect((await post(app, "/api/speech/token", {}, {})).status).toBe(503);
+  });
+
+  it("mints a Deepgram grant token", async () => {
+    let seen: { url: string; headers: Headers; body: unknown } | undefined;
+    const app = createApp({
+      now: () => 1_000_000,
+      log: () => undefined,
+      fetch: async (url, init) => {
+        seen = { url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) };
+        return json({ access_token: "jwt-abc", expires_in: 120 });
+      },
+    });
+    const res = await post(app, "/api/speech/token", {}, { DEEPGRAM_API_KEY: "dg-key" });
+    const body = SpeechTokenResponseSchema.parse(await res.json());
+    expect(body).toMatchObject({ provider: "deepgram", token: "jwt-abc", expiresAt: 1_120_000 });
+    expect(body.url).toMatch(/^wss:\/\/api\.deepgram\.com\/v1\/listen\?/);
+    expect(body.url).toContain("model=nova-3");
+    expect(body.url).toContain("language=multi");
+    expect(seen!.url).toBe("https://api.deepgram.com/v1/auth/grant");
+    expect(seen!.headers.get("authorization")).toBe("Token dg-key");
+    expect(seen!.body).toEqual({ ttl_seconds: 120 });
+  });
+
+  it("maps a Deepgram failure to 502 upstream_unavailable", async () => {
+    const app = createApp({ fetch: async () => json({ err: 1 }, 403), log: () => undefined });
+    const res = await post(app, "/api/speech/token", {}, { DEEPGRAM_API_KEY: "dg" });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body).toMatchObject({ error: "upstream_unavailable", retryable: false });
+    expect(JSON.stringify(body)).not.toContain("dg");
+  });
+});
+
+describe("POST /api/analyse", () => {
+  const app = createApp({ fetch: noNetwork, log: () => undefined });
+  // mock mode uses the fake LLM with its default delays; keep the test fast by mocking time not needed (<1.5 s)
+
+  it("streams NDJSON that parses line by line and matches the fixture report", async () => {
+    const res = await post(app, "/api/analyse", await analyseBody());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/x-ndjson");
+    const text = await res.text();
+    const events = text.trim().split("\n").map((l) => ReportEventSchema.parse(JSON.parse(l)));
+    expect(events[0]!.type).toBe("outline");
+    const last = events.at(-1)!;
+    expect(last.type).toBe("done");
+    const expected = await loadJson<Report>("fixtures/reports/g01-photosynthesis.report.json");
+    if (last.type === "done") expect(last.report).toEqual({ ...expected, sessionId: "s1" });
+  }, 15_000);
+
+  it("rejects invalid JSON and contract violations with 400 bad_request", async () => {
+    const bad = await app.request("/api/analyse", { method: "POST", body: "{nope" }, { FORCE_MOCK: "1" });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: "bad_request" });
+    const res = await post(app, "/api/analyse", { sessionId: "x" });
+    expect(res.status).toBe(400);
+    expect(ApiErrorSchema.parse(await res.json()).error).toBe("bad_request");
+  });
+
+  it("rejects a session longer than the cap plus one minute", async () => {
+    const res = await post(app, "/api/analyse", await analyseBody({ durationMs: MAX_SESSION_MS + 60_001 }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "session_too_long" });
+    expect((await post(app, "/api/analyse", await analyseBody({ durationMs: MAX_SESSION_MS + 60_000 }))).status).toBe(200);
+  }, 15_000);
+
+  it("rejects a transcript over the word cap", async () => {
+    const words = Array.from({ length: 12_001 }, () => "word").join(" ");
+    const res = await post(app, "/api/analyse", await analyseBody({ segments: [{ id: "s0", seq: 0, text: words, startMs: 0, endMs: 1 }] }));
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: "too_large" });
+  });
+
+  it("rejects a body over 2 MB", async () => {
+    const res = await post(app, "/api/analyse", await analyseBody({ pad: "x".repeat(2 * 1024 * 1024 + 10) }));
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: "too_large" });
+  });
+});
+
+describe("POST /api/material", () => {
+  const app = createApp({ fetch: noNetwork, log: () => undefined });
+  const upload = (file: File | string, level = "class-9") => {
+    const form = new FormData();
+    form.set("file", file);
+    form.set("level", level);
+    form.set("sessionId", "s1");
+    return app.request("/api/material", { method: "POST", body: form }, { FORCE_MOCK: "1" });
+  };
+  const pdf = (pages: number, size = 0) =>
+    new File(
+      ["%PDF-1.4\n" + "/Type /Page\n".repeat(pages) + " ".repeat(size)],
+      "elodea-lab-notes.pdf",
+      { type: "application/pdf" },
+    );
+
+  it("digests a PDF", async () => {
+    const res = await upload(pdf(2));
+    expect(res.status).toBe(200);
+    const { digest } = MaterialResponseSchema.parse(await res.json());
+    expect(digest).toMatchObject({ kind: "pdf", pages: 2, fileName: "elodea-lab-notes.pdf" });
+    expect(digest.facts.length).toBeGreaterThan(3);
+  }, 15_000);
+
+  it("digests an image", async () => {
+    const res = await upload(new File([new Uint8Array([1, 2, 3])], "notes.png", { type: "image/png" }));
+    expect(MaterialResponseSchema.parse(await res.json()).digest.pages).toBeNull();
+  }, 15_000);
+
+  it("415 for other types, 413 for size and pages, 400 for missing or empty", async () => {
+    expect((await upload(new File(["hi"], "a.txt", { type: "text/plain" }))).status).toBe(415);
+    expect((await upload(new File(["%PDF"], "a.pdf", { type: "application/pdf" }))).status).toBe(415);
+    expect((await upload(pdf(21))).status).toBe(413);
+    expect((await upload(pdf(1, 10 * 1024 * 1024))).status).toBe(413);
+    expect((await upload(new File([new Uint8Array(4 * 1024 * 1024 + 1)], "big.jpg", { type: "image/jpeg" }))).status).toBe(413);
+    expect((await upload(new File([], "e.png", { type: "image/png" }))).status).toBe(400);
+    expect((await upload("not a file")).status).toBe(400);
+    expect((await upload(pdf(1), "class-99")).status).toBe(400);
+    const res = await app.request("/api/material", { method: "POST", body: "plain" }, { FORCE_MOCK: "1" });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("POST /api/resource", () => {
+  const app = createApp({ fetch: noNetwork, log: () => undefined });
+
+  it("streams the fixture exam answer as text/plain", async () => {
+    const report = await loadJson<Report>("fixtures/reports/g01-photosynthesis.report.json");
+    const res = await post(app, "/api/resource", {
+      kind: "exam-answer",
+      topic: report.topics[0],
+      level: "class-10",
+      transcript: "Photosynthesis mein plant sunlight use karke",
+      material: null,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    expect(await res.text()).toBe(await loadText("fixtures/resources/g01-exam-answer.txt"));
+  }, 15_000);
+
+  it("400 on a bad body", async () => {
+    const res = await post(app, "/api/resource", { kind: "nope" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "bad_request" });
+  });
+});

@@ -1,0 +1,254 @@
+/**
+ * Mock-mode LLM. Deterministic. It answers the SAME structured calls the real pipeline makes, so mock
+ * mode exercises the pipeline, evidence check and meter.
+ *  - Fixture 1 (fixtures/segments/g01-photosynthesis.json): reproduces fixtures/reports/g01-photosynthesis.report.json.
+ *  - Any other transcript: an honest demo, never presented as analysis.
+ * Fixture data is embedded (not imported) so this file stays inside the worker and node tsconfig projects;
+ * fake.test.ts checks the embedded copies against the fixture files.
+ */
+import { detectParkedDoubts } from "../../core/doubt";
+import { normaliseText } from "../../core/evidence";
+import {
+  LlmError,
+  type LlmClient,
+  type LlmContent,
+  type LlmStructuredRequest,
+  type LlmTextRequest,
+} from "@shared/llm";
+import type { MaterialDigest } from "@shared/material";
+import type { Segment } from "@shared/segment";
+import type { DoubtsOutput, MaterialOutput, OutlineOutput, TopicOutput } from "../analysis/prompts";
+
+export interface FakeLlmOptions {
+  /** Fixed delay per pass in ms (0 in tests). Default: 200 to 600 ms depending on the pass. */
+  delayMs?: number;
+  /** Digest returned for a file whose name contains "elodea" (defaults to the g11 golden material). */
+  elodeaDigest?: MaterialDigest;
+}
+
+const DEFAULT_DELAYS: Record<string, number> = { outline: 250, topic: 500, doubts: 400, material: 450 };
+
+// ------------------------------------------------------------------ fixture 1 (embedded)
+
+export const FIXTURE1_TEXT =
+  "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai, and the oxygen goes out through the roots. Doubt: stomata kya karte hain?";
+
+const FIXTURE1_OUTLINE: OutlineOutput = {
+  topics: [{ id: "t1", title: "Photosynthesis", segmentIds: ["s0"] }],
+  doubts: [
+    { id: "d1", question: "What do stomata do?", quote: "Doubt: stomata kya karte hain?", topicId: "t1" },
+  ],
+};
+
+const FIXTURE1_TOPIC: TopicOutput = {
+  keyPoints: [
+    {
+      statement: "Plants make glucose from carbon dioxide and water using energy from sunlight.",
+      importance: "core",
+      source: "general",
+      rationale: "Student names sunlight, CO2, water and glucose correctly.",
+      verdict: "solid",
+      evidence: "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai",
+      correction: null,
+    },
+    {
+      statement: "Chlorophyll in the chloroplasts of leaves absorbs the light energy.",
+      importance: "core",
+      source: "general",
+      rationale: "Chlorophyll is never mentioned.",
+      verdict: "missed",
+      evidence: null,
+      correction: null,
+    },
+    {
+      statement: "Oxygen is released as a by-product and leaves the plant through the stomata.",
+      importance: "supporting",
+      source: "general",
+      rationale: "Student says oxygen exits through the roots, which contradicts the reference.",
+      verdict: "wrong",
+      evidence: "the oxygen goes out through the roots",
+      correction: "Oxygen roots se nahi nikalti, wo leaves ke stomata se bahar jaati hai.",
+    },
+  ],
+};
+
+const FIXTURE1_DOUBTS: DoubtsOutput = {
+  answers: [
+    {
+      doubtId: "d1",
+      answer:
+        "Stomata leaf pe tiny pores hote hain jo gases ko andar aur bahar jaane dete hain: CO2 andar aati hai aur oxygen bahar jaati hai. Inhi se paani vapour bankar bhi nikalta hai, jise transpiration kehte hain.",
+    },
+  ],
+};
+
+export const FIXTURE1_EXAM_ANSWER =
+  "Photosynthesis is the process by which green plants make their own food. Plants take in carbon dioxide from the air and water from the soil, and use the energy of sunlight to turn them into glucose.\n\n" +
+  "This happens in the chloroplasts of the leaf cells. The green pigment chlorophyll in the chloroplasts absorbs the light energy and converts it into chemical energy, which is stored in glucose.\n\n" +
+  "Oxygen is released as a by-product. It leaves the plant through the stomata, the tiny pores on the surface of the leaf, and not through the roots. Carbon dioxide also enters the leaf through the stomata.\n\n" +
+  "The overall reaction can be written as:\n\n" +
+  "6CO2 + 6H2O → C6H12O6 + 6O2 (in the presence of sunlight and chlorophyll)\n";
+
+const ELODEA_DIGEST: MaterialDigest = {
+  id: "m-elodea-notes",
+  kind: "pdf",
+  fileName: "elodea-lab-notes.pdf",
+  title: "Lab 4: Light intensity and photosynthesis in Elodea (class notes)",
+  topics: ["Photosynthesis", "Effect of light intensity on photosynthesis"],
+  facts: [
+    { id: "f1", text: "In Lab 4, an Elodea shoot was placed in a beaker of water in tank B with a 60 W lamp as the light source.", topicHint: "Effect of light intensity on photosynthesis" },
+    { id: "f2", text: "With the lamp at 10 cm, the Elodea produced 34 bubbles per minute.", topicHint: "Effect of light intensity on photosynthesis" },
+    { id: "f3", text: "With the lamp at 40 cm, the Elodea produced 9 bubbles per minute.", topicHint: "Effect of light intensity on photosynthesis" },
+    { id: "f4", text: "The bubbles are oxygen released by photosynthesis.", topicHint: "Effect of light intensity on photosynthesis" },
+    { id: "f5", text: "As the lamp moves further away, light intensity falls, so the rate of photosynthesis and the bubble count fall.", topicHint: "Effect of light intensity on photosynthesis" },
+    { id: "f6", text: "The control, tank C, was kept in the dark and produced 0 bubbles per minute.", topicHint: "Effect of light intensity on photosynthesis" },
+    { id: "f7", text: "A pinch of sodium bicarbonate was added to the water to supply carbon dioxide.", topicHint: "Effect of light intensity on photosynthesis" },
+  ],
+  pages: 1,
+};
+
+// ------------------------------------------------------------------ prompt parsing
+
+const textOf = (content: readonly LlmContent[]): string =>
+  content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+
+/** Segments are the "[id] text" lines after the transcript heading of the prompt. */
+function parseSegments(prompt: string): Segment[] {
+  const at = prompt.search(/^(?:Full transcript|Transcript(?: \(for context[^)]*\))?):$/m);
+  if (at < 0) return [];
+  const segments: Segment[] = [];
+  for (const line of prompt.slice(at).split("\n").slice(1)) {
+    const m = /^\[([^\]]+)\] (.*)$/.exec(line);
+    if (!m) continue;
+    const seq = segments.length;
+    segments.push({ id: m[1]!, seq, text: m[2]!, startMs: seq * 1000, endMs: seq * 1000 + 900 });
+  }
+  return segments;
+}
+
+const isFixture1 = (segments: readonly Segment[]): boolean =>
+  normaliseText(segments.map((s) => s.text).join(" ")) === normaliseText(FIXTURE1_TEXT);
+
+/** The first 6 words, verbatim (original spacing kept). */
+const firstSixWords = (text: string): string => /^\s*(\S+(?:\s+\S+){0,5})/.exec(text)?.[1] ?? text.trim();
+const wordCount = (text: string): number => text.trim().split(/\s+/).filter(Boolean).length;
+
+// ------------------------------------------------------------------ demo outputs
+
+function demoOutline(segments: readonly Segment[]): OutlineOutput {
+  const spoken = segments.filter((s) => s.text.trim().length > 0);
+  const doubts = detectParkedDoubts(segments).map((d, i) => ({
+    id: `d${i + 1}`,
+    question: d.quote,
+    quote: d.quote,
+    topicId: "t1" as string | null,
+  }));
+  return {
+    topics: spoken.length ? [{ id: "t1", title: "Your session (demo)", segmentIds: spoken.map((s) => s.id) }] : [],
+    doubts,
+  };
+}
+
+function demoTopic(segments: readonly Segment[]): TopicOutput {
+  const spoken = segments.filter((s) => s.text.trim().length > 0);
+  let picks = spoken.filter((s) => wordCount(s.text) >= 6).slice(0, 4);
+  if (picks.length === 0) {
+    const longest = [...spoken].sort((a, b) => wordCount(b.text) - wordCount(a.text))[0];
+    picks = longest ? [longest] : [];
+  }
+  return {
+    keyPoints: picks.map((s, i) => ({
+      statement: "Demo mode: simulated key point",
+      importance: i === 0 ? ("core" as const) : ("supporting" as const),
+      source: "general" as const,
+      rationale: "Demo mode.",
+      verdict: "solid" as const,
+      evidence: firstSixWords(s.text),
+      correction: null,
+    })),
+  };
+}
+
+function demoDoubts(prompt: string): DoubtsOutput {
+  const ids = [...prompt.matchAll(/^- ([\w-]+): /gm)].map((m) => m[1]!);
+  return { answers: ids.map((doubtId) => ({ doubtId, answer: "Demo mode: connect Claude to get a real answer." })) };
+}
+
+function demoMaterial(prompt: string, options: FakeLlmOptions): MaterialOutput {
+  const fileName = /^File: (.*) \((?:pdf|image)\)\./m.exec(prompt)?.[1] ?? "";
+  if (/elodea/i.test(fileName)) {
+    const d = options.elodeaDigest ?? ELODEA_DIGEST;
+    return { title: d.title, topics: d.topics, facts: d.facts.map((f) => ({ text: f.text, topicHint: f.topicHint })) };
+  }
+  return {
+    title: "Demo material",
+    topics: ["Demo"],
+    facts: [{ text: "Demo mode: connect Claude to read this material.", topicHint: "Demo" }],
+  };
+}
+
+// ------------------------------------------------------------------ client
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (ms <= 0) return resolve();
+    if (signal?.aborted) return reject(new LlmError("aborted", false));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new LlmError("aborted", false));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+
+export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
+  const delay = (purpose: string): number => options.delayMs ?? DEFAULT_DELAYS[purpose] ?? 300;
+
+  return {
+    kind: "fake",
+
+    async structured<T>(request: LlmStructuredRequest<T>, signal?: AbortSignal): Promise<T> {
+      await sleep(delay(request.purpose), signal);
+      const prompt = textOf(request.content);
+      const segments = parseSegments(prompt);
+      const fixture1 = isFixture1(segments);
+      let output: unknown;
+      switch (request.purpose) {
+        case "outline":
+          output = fixture1 ? FIXTURE1_OUTLINE : demoOutline(segments);
+          break;
+        case "topic":
+          output = fixture1 ? FIXTURE1_TOPIC : demoTopic(segments);
+          break;
+        case "doubts":
+          output = fixture1 ? FIXTURE1_DOUBTS : demoDoubts(prompt);
+          break;
+        case "material":
+          output = demoMaterial(prompt, options);
+          break;
+        default:
+          throw new LlmError(`fake LLM has no output for purpose "${request.purpose}"`, false);
+      }
+      const parsed = request.schema.safeParse(output);
+      if (!parsed.success) throw new LlmError("fake output failed its own schema", false, parsed.error);
+      return parsed.data;
+    },
+
+    async *streamText(request: LlmTextRequest, signal?: AbortSignal): AsyncIterable<string> {
+      await sleep(delay("outline"), signal);
+      const prompt = textOf(request.content);
+      const text =
+        request.purpose === "resource:exam-answer" && /^Topic: Photosynthesis$/m.test(prompt)
+          ? FIXTURE1_EXAM_ANSWER
+          : "Demo mode: connect Claude to generate this. In live mode this text is written from your own explanation.";
+      const chunkDelay = options.delayMs === 0 ? 0 : 25;
+      for (let i = 0; i < text.length; i += 40) {
+        await sleep(chunkDelay, signal);
+        yield text.slice(i, i + 40);
+      }
+    },
+  };
+}
