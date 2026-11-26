@@ -1,0 +1,105 @@
+/*
+ * Rewise design tokens. Later packages reuse these; do not hard-code colours elsewhere.
+ *
+ * Contrast ratios (WCAG 2.x, computed; AA needs 4.5 for text, 3 for UI graphics):
+ *  LIGHT  text on bg 15.6 | muted on bg 6.8 | accent on bg 8.5 | on-accent on accent 9.4
+ *         solid 5.9 | partial 6.0 | missed 6.8 | wrong 5.9 (all on bg; >= 6.4 on surface)
+ *         accent fill on track 6.9 | line (bar outline) on bg 3.4
+ *  DARK   text on bg 14.8 | muted on bg 7.3 | accent on bg 8.9 | on-accent on accent 8.9
+ *         solid 9.6 | partial 9.8 | missed 8.2 | wrong 8.0 (on bg; >= 7.2 on surface)
+ *         accent fill on track 6.5 | line on bg 3.8
+ *  SESSION (true black) white 21 | muted #B8B8B8 10.6 | dim #9A9A9A 7.5 | button #F2F2F2/#000 18.8
+ *         resume accent #A5B0FF on black 10.3
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Light: warm paper */
+  --bg: #f7f3ea;
+  --surface: #fffcf5;
+  --text: #1e1a14;
+  --text-muted: #5b5346;
+  --line: #8c8372;
+  --line-soft: #e4dccb;
+  --track: #e4dccb;
+  --accent: #2a3ba0;
+  --on-accent: #ffffff;
+  --solid: #1b6b3a;
+  --partial: #80530a;
+  --missed: #4a5565;
+  --wrong: #b3261e;
+  --scrim: rgb(20 15 8 / 0.45);
+  --shadow-sheet: 0 -8px 32px rgb(20 15 8 / 0.18);
+  --theme-color: #f7f3ea;
+
+  /* Session screen: always true black, both schemes */
+  --session-bg: #000000;
+  --session-text: #ffffff;
+  --session-muted: #b8b8b8;
+  --session-dim: #9a9a9a;
+  --session-button: #f2f2f2;
+  --session-on-button: #000000;
+  --session-accent: #a5b0ff;
+  --session-on-accent: #0f1233;
+  --session-line: #3a3a3a;
+
+  /* Spacing scale (rem so it follows text zoom) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --gutter: max(1.25rem, env(safe-area-inset-left));
+
+  --radius-sm: 0.5rem;
+  --radius-md: 0.875rem;
+  --radius-lg: 1.25rem;
+  --radius-pill: 999px;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari",
+    "Kohinoor Devanagari", "Helvetica Neue", Arial, sans-serif;
+  --font-mono-digits: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-base: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.625rem;
+  --text-2xl: 2.125rem;
+  --text-display: 4.5rem;
+  --leading-tight: 1.2;
+  --leading-body: 1.5;
+
+  --dur-fast: 100ms;
+  --dur-base: 180ms;
+  --dur-sheet: 280ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  --tap: 3rem; /* 48px minimum target */
+  --tap-primary: 4.5rem; /* 72px Start/Stop */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14151a;
+    --surface: #1d1f26;
+    --text: #ece7dd;
+    --text-muted: #a8a398;
+    --line: #6f7280;
+    --line-soft: #2c2f3a;
+    --track: #2c2f3a;
+    --accent: #a5b0ff;
+    --on-accent: #0f1233;
+    --solid: #6fd08c;
+    --partial: #e8b64c;
+    --missed: #9fb0c3;
+    --wrong: #ff8a80;
+    --scrim: rgb(0 0 0 / 0.6);
+    --shadow-sheet: 0 -8px 32px rgb(0 0 0 / 0.5);
+    --theme-color: #14151a;
+  }
+}

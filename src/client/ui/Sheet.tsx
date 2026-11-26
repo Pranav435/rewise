@@ -1,0 +1,161 @@
+import { useCallback, useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { IconClose } from "./icons";
+import { registerSheet } from "./navigation";
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function reduced(): boolean {
+  return typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+interface SheetProps {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  /** Label for the close button; confirmation sheets may omit the header button. */
+  showClose?: boolean;
+}
+
+/**
+ * Bottom sheet: slides up, drag the handle down to dismiss, traps focus, closes on Escape and on
+ * the back gesture, and returns focus to whatever opened it. Mount it to open, unmount to close.
+ */
+export function Sheet({ title, onClose, children, showClose = true }: SheetProps) {
+  const titleId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const root = rootRef.current;
+    if (reduced() || !root) {
+      onCloseRef.current();
+      return;
+    }
+    root.dataset.closing = "true";
+    window.setTimeout(() => onCloseRef.current(), 180);
+  }, []);
+
+  // Back gesture closes the top sheet first.
+  useEffect(() => registerSheet(requestClose), [requestClose]);
+
+  // Focus management and background inerting.
+  useEffect(() => {
+    const trigger = document.activeElement as HTMLElement | null;
+    const root = rootRef.current;
+    const inerted: HTMLElement[] = [];
+    for (const el of Array.from(document.body.children)) {
+      if (el === root || el.id === "rewise-announcer" || !(el instanceof HTMLElement)) continue;
+      if (el.hasAttribute("inert")) continue;
+      el.setAttribute("inert", "");
+      inerted.push(el);
+    }
+    panelRef.current?.focus({ preventScroll: true });
+    return () => {
+      for (const el of inerted) el.removeAttribute("inert");
+      if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, []);
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      requestClose();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
+    if (items.length === 0) {
+      e.preventDefault();
+      panel.focus();
+      return;
+    }
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === panel)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    } else if (!panel.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  // Drag to dismiss: pointer events, transform only.
+  const drag = useRef<{ startY: number; lastY: number; lastT: number; v: number; dy: number } | null>(null);
+  function onPointerDown(e: React.PointerEvent) {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    drag.current = { startY: e.clientY, lastY: e.clientY, lastT: e.timeStamp, v: 0, dy: 0 };
+    if (panelRef.current) panelRef.current.dataset.dragging = "true";
+  }
+  function onPointerMove(e: React.PointerEvent) {
+    const d = drag.current;
+    if (!d || !panelRef.current) return;
+    d.dy = Math.max(0, e.clientY - d.startY);
+    const dt = Math.max(1, e.timeStamp - d.lastT);
+    d.v = (e.clientY - d.lastY) / dt;
+    d.lastY = e.clientY;
+    d.lastT = e.timeStamp;
+    panelRef.current.style.transform = `translateY(${d.dy}px)`;
+  }
+  function endDrag() {
+    const d = drag.current;
+    drag.current = null;
+    const panel = panelRef.current;
+    if (!d || !panel) return;
+    delete panel.dataset.dragging;
+    const dismiss = d.dy > panel.offsetHeight * 0.3 || d.v > 0.6;
+    panel.style.transform = "";
+    if (dismiss) requestClose();
+  }
+
+  return createPortal(
+    <div className="sheet-root" ref={rootRef}>
+      <div className="sheet-scrim" onClick={requestClose} aria-hidden="true" />
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- focus trap and Escape live on the dialog */}
+      <div
+        className="sheet"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+      >
+        <div
+          className="sheet__grab"
+          aria-hidden="true"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        />
+        <div className="sheet__head">
+          <h2 id={titleId}>{title}</h2>
+          {showClose && (
+            <button type="button" className="btn btn--quiet" onClick={requestClose} aria-label="Close">
+              <IconClose />
+            </button>
+          )}
+        </div>
+        <div className="sheet__body">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
