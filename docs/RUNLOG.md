@@ -42,6 +42,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+0:47 WP-F committed (092cffe) + SW wired in main.tsx by orchestrator. Review WP-F: PASS. Fixed: iOS status-bar style → default. Accepted (platform limit): manifest has one theme/background colour (light) so dark-mode Android splash is cream. Queued for polish: install-host .catch, aria-disabled on Install, iOS hint only in Safari, precache only g01 fixture, SW update check on visibilitychange, restore View Transitions.
 - T+1:03 AC1 on pixel-chromium: getUserMedia({audio}) never resolves in this machine's headless Chromium (bare localhost page, fake-device flags, several --disable-features variants; video works; the browser then hangs on close). Environment, not app. WebKit runs the real capture pipeline (AudioContext + worklet + frames) on its mock mic and AC1 passes there. Chromium WAV-fed capture is reported as blocked by the environment.
 - T+1:03 AC7 on iphone-webkit: install-offer sheet opens over an open exam-answer sheet; Escape then fails → app fix in polish package.
+- T+1:10 EVAL RUN 2 (cli, 15/15, no prompt changes since run 1 except exam-answer): GATE PASSED, 55/57 = 0.965; zero false wrong; doubts all found, none false; g01 exact. Misses: g09 background (granularity, same as run 1); g04 Lakshmibai partial (model bundled several leaders into one key point; partial is defensible). Stable across runs.
 
 ## Packages
 | Package | Owner files | Status |
