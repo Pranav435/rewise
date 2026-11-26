@@ -99,7 +99,11 @@
             "label": "ROM holds startup firmware such as BIOS and is not normally changed",
             "match": [
               [
-                "rom"
+                "bios",
+                "startup",
+                "start-up",
+                "boot",
+                "firmware"
               ]
             ],
             "verdict": [

@@ -66,7 +66,7 @@ Band names (text, always shown): 0 **Starting out**, 1 **Getting there**, 2 **St
 Every solid/partial/wrong verdict carries `evidence` that must be a verbatim substring of the transcript after normalisation (lowercase, collapse whitespace, strip surrounding punctuation and quotes). If the exact check fails, the server tries to repair: find the transcript window with the highest token overlap; if overlap ≥ 0.85 replace `evidence` with that exact window. Otherwise the verdict is rejected: the key point becomes `missed`, `evidence: null`, `correction: null`. `correction` is non-null only for `wrong`. `evidence` is null only for `missed`.
 
 ### Insufficient rule
-A transcript with fewer than 25 words or under 15 s of speech produces `status: "insufficient"` without calling the LLM: no topics, doubts only if parked. The report screen says plainly there was not enough to assess.
+A transcript with fewer than 20 words produces `status: "insufficient"` with no outline or topic calls and no topics. Parked doubts (found by the live detector) are still answered with one doubts call. The report screen says plainly there was not enough to assess.
 
 ### Analysis pipeline (server, `src/server/analysis/`)
 1. **Outline pass** (effort low): transcript + level → topics (id, title, which segment ids belong to it) + doubts (question, quote, topicId). Streamed to client as soon as it lands (titles render behind skeletons).

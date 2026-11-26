@@ -3,7 +3,9 @@
   "description": "Class 11 economics: correct law of demand, one subtle wrong (income change described as a movement along the curve), ceteris paribus missed.",
   "subject": "economics",
   "level": "class-11",
-  "traps": ["confident-wrong"],
+  "traps": [
+    "confident-wrong"
+  ],
   "lines": [
     "Law of demand kehta hai ki price badhne par quantity demanded kam hoti hai aur price girne par quantity demanded badhti hai, yaani inverse relationship.",
     "Isliye demand curve downward sloping hota hai, left se right neeche jaata hai.",
@@ -16,33 +18,77 @@
     "topics": [
       {
         "label": "Law of demand",
-        "titleAny": ["demand"],
+        "titleAny": [
+          "demand"
+        ],
         "keyPoints": [
           {
             "label": "Wrong: a change in income shifts the demand curve; movement along it is caused only by the good's own price",
-            "match": [["income"]],
+            "match": [
+              [
+                "income"
+              ],
+              [
+                "shift"
+              ]
+            ],
             "verdict": "wrong",
-            "correctionAny": ["shift"]
+            "correctionAny": [
+              "shift"
+            ]
           },
           {
             "label": "Inverse relationship between price and quantity demanded",
-            "match": [["inverse", "inversely", "price rises", "price increases", "higher price", "falls when", "decreases as", "negative relationship", "price and quantity"]],
+            "match": [
+              [
+                "inverse",
+                "inversely",
+                "price rises",
+                "price increases",
+                "higher price",
+                "falls when",
+                "decreases as",
+                "negative relationship",
+                "price and quantity"
+              ]
+            ],
             "verdict": "solid"
           },
           {
             "label": "Demand curve slopes downward",
-            "match": [["slop", "downward"]],
+            "match": [
+              [
+                "slop",
+                "downward"
+              ]
+            ],
             "verdict": "solid"
           },
           {
             "label": "Holds only when other factors are constant (ceteris paribus)",
-            "match": [["ceteris", "other things", "other factors", "constant", "unchanged", "all else"]],
+            "match": [
+              [
+                "ceteris",
+                "other things",
+                "other factors",
+                "constant",
+                "unchanged",
+                "all else"
+              ]
+            ],
             "verdict": "missed"
           },
           {
             "label": "Substitution effect as a reason",
-            "match": [["substitut"]],
-            "verdict": ["solid", "partial"]
+            "match": [
+              [
+                "substitut"
+              ]
+            ],
+            "verdict": [
+              "solid",
+              "partial"
+            ]
           }
         ]
       }
