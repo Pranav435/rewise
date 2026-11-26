@@ -1,0 +1,73 @@
+{
+  "id": "g13-acids-bases-asr-and-wrong",
+  "description": "Chemistry with heavy recognition errors ('pee etch', 'lit miss') that must not be marked wrong, plus one genuine wrong claim (neutralisation makes no salt).",
+  "subject": "chemistry",
+  "level": "class-10",
+  "traps": [
+    "transcription-errors",
+    "confident-wrong"
+  ],
+  "lines": [
+    "Acids and bases. Pee etch scale zero se fourteen tak hota hai, saat neutral hota hai, saat se kam acidic aur saat se zyada basic.",
+    "Acid blue lit miss ko red kar deta hai aur base red lit miss ko blue kar deta hai.",
+    "Neutralisation mein acid aur base milke sirf paani banate hain, salt bilkul nahi banta.",
+    "Jaise H C L aur N A O H milte hain."
+  ],
+  "material": null,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Acids, bases and pH",
+        "titleAny": [
+          "acid",
+          "base",
+          "ph",
+          "neutral"
+        ],
+        "keyPoints": [
+          {
+            "label": "Wrong: neutralisation gives salt and water",
+            "match": [
+              [
+                "salt"
+              ]
+            ],
+            "verdict": "wrong",
+            "correctionAny": [
+              "salt"
+            ]
+          },
+          {
+            "label": "pH scale 0 to 14, 7 neutral, below acidic, above basic",
+            "match": [
+              [
+                "ph ",
+                "ph,",
+                "ph.",
+                "p.h"
+              ]
+            ],
+            "verdict": [
+              "solid",
+              "partial"
+            ]
+          },
+          {
+            "label": "Acids turn blue litmus red; bases turn red litmus blue",
+            "match": [
+              [
+                "litmus"
+              ]
+            ],
+            "verdict": [
+              "solid",
+              "partial"
+            ]
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}

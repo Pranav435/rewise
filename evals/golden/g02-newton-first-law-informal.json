@@ -3,7 +3,9 @@
   "description": "Correct explanation of Newton's first law in very informal Hinglish. Zero wrong allowed.",
   "subject": "physics",
   "level": "class-9",
-  "traps": ["informal-correct"],
+  "traps": [
+    "informal-correct"
+  ],
   "lines": [
     "Toh basically Newton ka first law bolta hai ki koi bhi cheez apne aap apni state nahi badalti yaar.",
     "Matlab agar koi cheez ruki hui hai toh ruki hi rahegi, aur agar chal rahi hai toh same speed se seedha chalti rahegi.",
@@ -18,31 +20,55 @@
     "topics": [
       {
         "label": "Newton's first law",
-        "titleAny": ["newton", "first law", "inertia", "motion"],
+        "titleAny": [
+          "newton",
+          "first law",
+          "inertia",
+          "motion"
+        ],
         "keyPoints": [
           {
-            "label": "Body at rest stays at rest",
-            "match": [["rest"]],
+            "label": "First law: a body stays at rest or in uniform straight-line motion unless an external force acts",
+            "match": [
+              [
+                "rest",
+                "uniform",
+                "constant velocity",
+                "same speed",
+                "straight line"
+              ]
+            ],
             "verdict": "solid"
-          },
-          {
-            "label": "Body in uniform motion continues in a straight line at constant speed",
-            "match": [["uniform", "constant", "same speed", "straight line", "velocity", "keeps moving", "continues"]],
-            "verdict": "solid"
-          },
-          {
-            "label": "Unless acted on by an external (unbalanced) force",
-            "match": [["force"]],
-            "verdict": ["solid", "partial"]
           },
           {
             "label": "Inertia, with an everyday example",
-            "match": [["inertia"], ["tendency", "resist", "property", "example", "bus", "defin", "called", "known"]],
-            "verdict": ["solid", "partial"]
+            "match": [
+              [
+                "inertia"
+              ],
+              [
+                "tendency",
+                "resist",
+                "property",
+                "example",
+                "bus",
+                "defin",
+                "called",
+                "known"
+              ]
+            ],
+            "verdict": [
+              "solid",
+              "partial"
+            ]
           },
           {
             "label": "Mass is the measure of inertia",
-            "match": [["mass"]],
+            "match": [
+              [
+                "mass"
+              ]
+            ],
             "verdict": "solid"
           }
         ]

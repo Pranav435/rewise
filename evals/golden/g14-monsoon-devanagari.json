@@ -1,0 +1,48 @@
+{
+  "id": "g14-monsoon-devanagari",
+  "description": "Transcript as a recogniser may emit it: Hindi in Devanagari mixed with English, including a Devanagari doubt trigger. Evidence must be quoted in Devanagari as spoken.",
+  "subject": "geography",
+  "level": "class-9",
+  "traps": ["devanagari"],
+  "lines": [
+    "मानसून basically seasonal winds हैं जो गर्मियों में sea से land की तरफ blow करती हैं।",
+    "गर्मी में land जल्दी गरम होता है इसलिए वहां low pressure बनता है और ocean के ऊपर high pressure रहता है, तो moist winds land की तरफ आती हैं और बारिश होती है।",
+    "India में southwest monsoon June से September तक आता है और Kerala में सबसे पहले पहुंचता है।",
+    "डाउट: El Nino का monsoon पे क्या effect होता है?"
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Monsoon",
+        "titleAny": ["monsoon"],
+        "keyPoints": [
+          {
+            "label": "Seasonal reversal of winds, sea to land in summer",
+            "match": [["seasonal", "reversal", "sea to land", "ocean to land", "direction"]],
+            "verdict": ["solid", "partial"]
+          },
+          {
+            "label": "Differential heating: low pressure over land, high over ocean",
+            "match": [["pressure", "heating", "heats"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Southwest monsoon June to September, onset in Kerala",
+            "match": [["june", "kerala", "southwest", "south-west", "onset"]],
+            "verdict": "solid"
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "What is El Niño's effect on the monsoon?",
+        "match": [["el nino", "el niño"]],
+        "answerAny": ["weak", "kam", "less", "drought", "sookha", "below normal", "kamzor"]
+      }
+    ]
+  }
+}

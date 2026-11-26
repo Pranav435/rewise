@@ -1,0 +1,148 @@
+{
+  "id": "g11-elodea-material",
+  "description": "Grounded in the student's lab notes. The material holds class-specific readings no general model knows; key points about them must carry source 'material', and a mismatch with the material counts.",
+  "subject": "biology",
+  "level": "class-9",
+  "traps": [
+    "material"
+  ],
+  "lines": [
+    "Humare lab mein Elodea plant ko paani ke tank mein rakha tha aur uske paas lamp lagaya tha.",
+    "Jab lamp 10 centimetre pe tha toh 34 bubbles per minute aa rahe the, aur ye bubbles oxygen ke hote hain jo photosynthesis se banti hai.",
+    "Lamp ko door karte gaye toh bubbles kam hote gaye, kyunki light kam padti hai toh photosynthesis slow ho jaata hai.",
+    "40 centimetre pe bubbles 19 per minute reh gaye the."
+  ],
+  "material": {
+    "id": "m-elodea-notes",
+    "kind": "pdf",
+    "fileName": "elodea-lab-notes.pdf",
+    "title": "Lab 4: Light intensity and photosynthesis in Elodea (class notes)",
+    "topics": [
+      "Photosynthesis",
+      "Effect of light intensity on photosynthesis"
+    ],
+    "facts": [
+      {
+        "id": "f1",
+        "text": "In Lab 4, an Elodea shoot was placed in a beaker of water in tank B with a 60 W lamp as the light source.",
+        "topicHint": "Effect of light intensity on photosynthesis"
+      },
+      {
+        "id": "f2",
+        "text": "With the lamp at 10 cm, the Elodea produced 34 bubbles per minute.",
+        "topicHint": "Effect of light intensity on photosynthesis"
+      },
+      {
+        "id": "f3",
+        "text": "With the lamp at 40 cm, the Elodea produced 9 bubbles per minute.",
+        "topicHint": "Effect of light intensity on photosynthesis"
+      },
+      {
+        "id": "f4",
+        "text": "The bubbles are oxygen released by photosynthesis.",
+        "topicHint": "Effect of light intensity on photosynthesis"
+      },
+      {
+        "id": "f5",
+        "text": "As the lamp moves further away, light intensity falls, so the rate of photosynthesis and the bubble count fall.",
+        "topicHint": "Effect of light intensity on photosynthesis"
+      },
+      {
+        "id": "f6",
+        "text": "The control, tank C, was kept in the dark and produced 0 bubbles per minute.",
+        "topicHint": "Effect of light intensity on photosynthesis"
+      },
+      {
+        "id": "f7",
+        "text": "A pinch of sodium bicarbonate was added to the water to supply carbon dioxide.",
+        "topicHint": "Effect of light intensity on photosynthesis"
+      }
+    ],
+    "pages": 1
+  },
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Light intensity and photosynthesis (Elodea)",
+        "titleAny": [
+          "light",
+          "elodea",
+          "photosynthesis"
+        ],
+        "keyPoints": [
+          {
+            "label": "Material: 9 bubbles per minute at 40 cm (student said 19) → wrong, or partial if read as a recognition slip",
+            "match": [
+              [
+                "40"
+              ]
+            ],
+            "verdict": [
+              "wrong",
+              "partial"
+            ],
+            "source": "material",
+            "correctionAny": [
+              " 9 ",
+              "nine",
+              "(9"
+            ]
+          },
+          {
+            "label": "Material: 34 bubbles per minute at 10 cm",
+            "match": [
+              [
+                "34",
+                "10 cm"
+              ]
+            ],
+            "verdict": "solid",
+            "source": "material"
+          },
+          {
+            "label": "Bubbles are oxygen from photosynthesis",
+            "match": [
+              [
+                "oxygen"
+              ]
+            ],
+            "verdict": "solid",
+            "source": "material"
+          },
+          {
+            "label": "Further lamp → less light → slower photosynthesis",
+            "match": [
+              [
+                "intensity",
+                "distance",
+                "further",
+                "farther",
+                "away",
+                "decrease",
+                "falls"
+              ]
+            ],
+            "verdict": "solid",
+            "source": "material"
+          },
+          {
+            "label": "Material: dark control tank C gave 0 bubbles (missed)",
+            "match": [
+              [
+                "control",
+                "dark",
+                "tank c",
+                "0 bubbles",
+                "zero"
+              ]
+            ],
+            "verdict": "missed",
+            "source": "material"
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}

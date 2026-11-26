@@ -1,0 +1,106 @@
+{
+  "id": "g09-non-cooperation-informal",
+  "description": "Correct, informal Hinglish history with dates and one parked doubt. Zero wrong allowed.",
+  "subject": "history",
+  "level": "class-10",
+  "traps": [
+    "informal-correct"
+  ],
+  "lines": [
+    "Toh Non-Cooperation Movement Gandhi ji ne 1920 mein start kiya tha, Jallianwala Bagh wale massacre aur Khilafat issue ke baad.",
+    "Idea simple tha, British government ke saath cooperate hi mat karo, toh unka raj chal hi nahi payega.",
+    "Logon ne foreign kapde boycott kiye, unki holi jalaayi, students ne government schools colleges chhod diye, lawyers ne courts jaana band kar diya, aur log apne British titles waapas kar diye.",
+    "Phir 1922 mein Chauri Chaura mein bheed ne police station jala diya aur policewale maare gaye, toh Gandhi ji ne movement wapas le liya kyunki wo violence bilkul nahi chahte the.",
+    "Doubt: Khilafat movement exactly kya tha aur Gandhi ji ne usko support kyun kiya?"
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Non-Cooperation Movement",
+        "titleAny": [
+          "non-cooperation",
+          "non cooperation",
+          "noncooperation"
+        ],
+        "keyPoints": [
+          {
+            "label": "Launched by Gandhi in 1920",
+            "match": [
+              [
+                "1920",
+                "launched",
+                "started"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "Background: Jallianwala Bagh and the Khilafat issue",
+            "match": [
+              [
+                "jallianwala",
+                "khilafat",
+                "rowlatt"
+              ]
+            ],
+            "verdict": [
+              "solid",
+              "partial"
+            ]
+          },
+          {
+            "label": "Methods: boycott of foreign goods, schools, courts, titles",
+            "match": [
+              [
+                "boycott",
+                "foreign cloth",
+                "foreign goods",
+                "titles",
+                "schools",
+                "courts"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "Called off in 1922 after Chauri Chaura violence",
+            "match": [
+              [
+                "chauri",
+                "1922",
+                "called off",
+                "withdrew",
+                "withdrawn",
+                "suspended"
+              ]
+            ],
+            "verdict": "solid"
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "What was the Khilafat movement and why did Gandhi support it?",
+        "match": [
+          [
+            "khilafat"
+          ]
+        ],
+        "answerAny": [
+          "caliph",
+          "khalifa",
+          "ottoman",
+          "turkey",
+          "hindu-muslim",
+          "hindu muslim",
+          "unity",
+          "ekta"
+        ]
+      }
+    ]
+  }
+}

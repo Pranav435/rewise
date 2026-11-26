@@ -1,0 +1,84 @@
+{
+  "id": "g12-gdp-real-nominal-doubt",
+  "description": "Class 12 macroeconomics, partly complete, with a doubt parked as 'mera ek doubt hai'.",
+  "subject": "economics",
+  "level": "class-12",
+  "traps": [],
+  "lines": [
+    "GDP matlab Gross Domestic Product, ek saal mein country ki domestic territory ke andar jitne bhi final goods aur services produce hote hain unki total market value.",
+    "Final goods hi count karte hain, intermediate goods nahi, warna double counting ho jaayegi.",
+    "GNP mein hum GDP mein net factor income from abroad add karte hain.",
+    "Mera ek doubt hai, real GDP aur nominal GDP mein inflation ko kaise adjust karte hain?"
+  ],
+  "material": null,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "GDP and national income",
+        "titleAny": [
+          "gdp",
+          "domestic product",
+          "national income",
+          "gnp"
+        ],
+        "keyPoints": [
+          {
+            "label": "Market value of final goods and services within the domestic territory in a year",
+            "match": [
+              [
+                "market value",
+                "domestic territory",
+                "within the country",
+                "within a country",
+                "geographical",
+                "total value"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "Only final goods counted to avoid double counting",
+            "match": [
+              [
+                "double counting",
+                "intermediate"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "GNP = GDP + net factor income from abroad",
+            "match": [
+              [
+                "factor income",
+                "nfia",
+                "gnp",
+                "national product"
+              ]
+            ],
+            "verdict": "solid"
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "How is inflation adjusted between real and nominal GDP?",
+        "match": [
+          [
+            "real",
+            "nominal",
+            "inflation"
+          ]
+        ],
+        "answerAny": [
+          "base year",
+          "constant price",
+          "deflator",
+          "current price"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "id": "g15-heart-doubt-negation",
+  "description": "Says 'doubt' three times: a resolved past doubt, a 'doubt clear ho gaya', and one real parked doubt split across segments. Exactly one doubt expected.",
+  "subject": "biology",
+  "level": "class-10",
+  "traps": ["doubt-negation"],
+  "lines": [
+    "Pehle mujhe doubt tha ki heart mein kitne chambers hote hain, ab doubt clear ho gaya, chaar hote hain, do atria upar aur do ventricles neeche.",
+    "Right side deoxygenated blood leta hai body se aur lungs ko bhejta hai, aur left side oxygenated blood lungs se leke poori body ko pump karta hai.",
+    "Left ventricle ki wall sabse thick hoti hai kyunki usko poori body tak blood pump karna hota hai.",
+    "Chalo ek doubt.",
+    "Heart ke valves kyun zaroori hain?"
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Human heart",
+        "titleAny": ["heart", "circulat"],
+        "keyPoints": [
+          {
+            "label": "Four chambers: two atria, two ventricles",
+            "match": [["four", "chambers", "atria", "ventricles"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Right side handles deoxygenated blood to the lungs; left side oxygenated blood to the body",
+            "match": [["deoxygenated", "oxygenated", "lungs"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Left ventricle has the thickest wall to pump to the whole body",
+            "match": [["thick", "muscular", "wall"]],
+            "verdict": "solid"
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "Why are heart valves needed?",
+        "match": [["valve"]],
+        "answerAny": ["backflow", "back flow", "one direction", "ek direction", "wapas", "peeche", "ulta", "backward", "reverse"]
+      }
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "id": "g10-stack-queue-informal",
+  "description": "College data structures explained correctly in slangy Hinglish. Zero wrong allowed; topics may be one or two.",
+  "subject": "computer-science",
+  "level": "college",
+  "traps": ["informal-correct"],
+  "lines": [
+    "Toh stack ek LIFO structure hai bhai, last in first out, jo last mein daala wahi sabse pehle niklega, jaise shaadi mein plates ka dher.",
+    "Push se upar daalte ho, pop se upar se nikaalte ho, aur dono operations O of 1 hote hain kyunki bas top pe kaam hota hai.",
+    "Function calls bhi stack pe hi chalte hain, call stack, isliye infinite recursion mein stack overflow aata hai.",
+    "Queue ulta hai, FIFO, first in first out, jaise ticket counter ki line, jo pehle aaya uska kaam pehle.",
+    "Enqueue peeche se karte hain aur dequeue aage se, aur printer jobs ya CPU scheduling mein queue use hoti hai."
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Stack",
+        "titleAny": ["stack"],
+        "keyPoints": [
+          {
+            "label": "Stack is LIFO",
+            "match": [["lifo", "last in, first out", "last-in", "last in first out"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Push and pop at the top in O(1)",
+            "match": [["push", "pop", "o(1)", "constant time"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Call stack / stack overflow from deep recursion",
+            "match": [["recursion", "call stack", "function call", "overflow"]],
+            "verdict": ["solid", "partial"]
+          }
+        ]
+      },
+      {
+        "label": "Queue",
+        "titleAny": ["queue"],
+        "keyPoints": [
+          {
+            "label": "Queue is FIFO",
+            "match": [["fifo", "first in, first out", "first-in", "first in first out"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Enqueue at rear, dequeue at front",
+            "match": [["enqueue", "dequeue", "rear", "front"]],
+            "verdict": "solid"
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}
