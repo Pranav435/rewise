@@ -5,7 +5,7 @@
  * `useSessionState()` in src/client/session/context.tsx (owned by the engine package).
  * UI component tests use a fake controller built against this interface.
  */
-import type { ConfigResponse } from "./api";
+import type { ConfigResponse, ResourceRequest } from "./api";
 import type { MaterialDigest } from "./material";
 import type { Report } from "./report";
 import type { SessionEvent, SessionState } from "./session";
@@ -30,6 +30,13 @@ export interface SessionController {
   start(): void;
   /** The Stop tap (also used by the "stop session?" sheet's confirm button). */
   stop(): void;
+  /**
+   * The Resume tap on the interrupted banner: re-acquires the mic (a fresh getUserMedia inside
+   * the tap, as iOS requires), re-acquires the wake lock, then dispatches RESUMED.
+   */
+  resume(): void;
+  /** Retry analysis of a failed (saved) session. */
+  retryAnalysis(): void;
 
   /** Smoothed RMS input level 0..1 for the live mic indicator; 0 when not capturing. Poll per frame. */
   getInputLevel(): number;
@@ -54,6 +61,23 @@ export interface SessionController {
     getLatestReport(): Promise<Report | null>;
   };
 
+  /**
+   * A session left in "recording" by a crash or kill, found at launch (null if none).
+   * Home offers: "Finish your last session" → finishOrphan() (dispatches RECOVER_ORPHAN with its
+   * saved segments, producing its report) or "Discard" → discardOrphan().
+   */
+  getOrphan(): SessionRecord | null;
+  subscribeOrphan(listener: () => void): () => void;
+  finishOrphan(): void;
+  discardOrphan(): void;
+
   /** Opens the bundled sample report (fixture 1): works with no keys, no mic, no network. */
   openSampleReport(): void;
+
+  /**
+   * Streams a resource (exam-ready answer, gap fix, practice questions, recap) as text deltas.
+   * In mock mode it yields a canned answer for the sample/fixture topics in small chunks.
+   * Throws an Error with a plain-language message on failure (offline, server error).
+   */
+  streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
 }

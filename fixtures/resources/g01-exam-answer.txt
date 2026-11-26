@@ -1,0 +1,9 @@
+Photosynthesis is the process by which green plants make their own food. Plants take in carbon dioxide from the air and water from the soil, and use the energy of sunlight to turn them into glucose.
+
+This happens in the chloroplasts of the leaf cells. The green pigment chlorophyll in the chloroplasts absorbs the light energy and converts it into chemical energy, which is stored in glucose.
+
+Oxygen is released as a by-product. It leaves the plant through the stomata, the tiny pores on the surface of the leaf, and not through the roots. Carbon dioxide also enters the leaf through the stomata.
+
+The overall reaction can be written as:
+
+6CO2 + 6H2O → C6H12O6 + 6O2 (in the presence of sunlight and chlorophyll)

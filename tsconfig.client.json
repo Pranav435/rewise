@@ -7,5 +7,5 @@
     "jsx": "react-jsx",
     "types": ["vite/client", "vite-plugin-pwa/client", "@testing-library/jest-dom/vitest"]
   },
-  "include": ["src/client", "src/shared", "src/vite-env.d.ts"]
+  "include": ["src/client", "src/shared", "src/core", "src/vite-env.d.ts"]
 }

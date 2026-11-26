@@ -6,6 +6,6 @@
     "lib": ["ES2023"],
     "types": []
   },
-  "include": ["src/server", "src/shared", "worker-configuration.d.ts"],
+  "include": ["src/server", "src/shared", "src/core", "worker-configuration.d.ts"],
   "exclude": ["src/client"]
 }
