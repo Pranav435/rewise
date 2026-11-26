@@ -309,7 +309,8 @@ Write the answer the student would give in a written exam at their level, in cle
 - Keep their order of ideas and their correct examples where they work.
 - Fill in every missed or partial key point so the answer is complete for their level.
 - State the correct fact wherever they were wrong, without mentioning that they were wrong.
-- At most ${EXAM_ANSWER_MAX_WORDS} words. Short paragraphs; a simple equation or a short numbered list only if an examiner would expect it.
+- Cover exactly the key points listed below, nothing beyond them: no extra detail, no related topics, nothing from their doubts.
+- Aim for 100 to 160 words. Never exceed ${EXAM_ANSWER_MAX_WORDS} words, counting every word and symbol group. Short paragraphs; a simple equation or a short numbered list only if an examiner would expect it.
 - Indian board-exam style (CBSE/NCERT terms).
 ${PLAIN_TEXT_RULES}`;
       return {
