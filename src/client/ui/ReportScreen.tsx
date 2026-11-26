@@ -6,6 +6,7 @@ import { joinTranscript } from "@shared/segment";
 import type { OutlineDoubt } from "@shared/api";
 import { useMaterialState, useSessionController, useSessionState } from "../session/context";
 import { VerdictIcon } from "./icons";
+import { InstallOfferHost } from "./install/InstallOfferHost";
 
 const ResourceSheet = lazy(() => import("./ResourceSheet"));
 
@@ -146,9 +147,17 @@ export default function ReportScreen() {
     };
   }, [controller]);
 
+  const branch =
+    state.status === "failed" || (state.report?.status === "failed" && state.status === "report")
+      ? "failed"
+      : state.status === "report" && state.report?.status === "insufficient"
+        ? "insufficient"
+        : state.status === "report" && state.report
+          ? "report"
+          : "analysing";
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
-  }, []);
+  }, [branch]);
 
   const done = () => controller.dispatch({ type: "CLOSE" });
   const doneButton = (
@@ -286,6 +295,7 @@ export default function ReportScreen() {
         )}
       </div>
       {!analysing && doneButton}
+      <InstallOfferHost />
 
       {exam && (
         <Suspense fallback={null}>

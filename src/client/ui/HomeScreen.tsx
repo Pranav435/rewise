@@ -6,6 +6,7 @@ import type { Settings } from "@shared/storage";
 import { useMaterialState, useOrphan, useSessionController } from "../session/context";
 import { IconMic, IconPaperclip, IconChevron } from "./icons";
 import { announce } from "./announce";
+import { UpdateReady } from "./install/UpdateReady";
 
 function formatStart(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -30,8 +31,8 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
   return (
     <>
       <div className="screen__body">
-        <fieldset className="radio-list">
-          <legend>Which class are you in?</legend>
+        <h1 className="picker-title">Which class are you in?</h1>
+        <fieldset className="radio-list" aria-label="Class">
           {LEVELS.map((l) => (
             <label key={l} className="radio">
               <input type="radio" name="level" value={l} checked={value === l} onChange={() => setValue(l)} />
@@ -138,6 +139,9 @@ export default function HomeScreen() {
   const [config, setConfig] = useState<ConfigResponse | null>(() => controller.getConfig());
   const [editingLevel, setEditingLevel] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const startRef = useRef<HTMLButtonElement>(null);
+  // The "Start session" app shortcut opens /?start=1. A tap is still needed: audio needs a gesture.
+  const [startIntent] = useState(() => new URLSearchParams(window.location.search).get("start") === "1");
 
   useEffect(() => {
     let live = true;
@@ -162,8 +166,8 @@ export default function HomeScreen() {
   }, [controller, config]);
 
   useEffect(() => {
-    headingRef.current?.focus({ preventScroll: true });
-  }, []);
+    (startIntent ? startRef.current : headingRef.current)?.focus({ preventScroll: true });
+  }, [startIntent]);
 
   const level = settings?.level ?? null;
   const pickingLevel = settings !== null && (level === null || editingLevel);
@@ -250,10 +254,22 @@ export default function HomeScreen() {
           </button>
         )}
         {config?.speech === "mock" && <p className="small muted">Demo mode: speech is simulated</p>}
+        <UpdateReady />
       </div>
 
       <div className="screen__actions">
-        <button type="button" className="btn btn--primary" onClick={() => controller.start()}>
+        {startIntent && (
+          <p id="start-hint" className="small muted">
+            Tap Start when you're ready
+          </p>
+        )}
+        <button
+          type="button"
+          className="btn btn--primary"
+          ref={startRef}
+          aria-describedby={startIntent ? "start-hint" : undefined}
+          onClick={() => controller.start()}
+        >
           <IconMic />
           Start session
         </button>
