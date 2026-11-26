@@ -4,7 +4,6 @@ import HomeScreen from "./ui/HomeScreen";
 import PrimingScreen from "./ui/PrimingScreen";
 import SessionScreen from "./ui/SessionScreen";
 import { installNavigation, screenOf } from "./ui/navigation";
-import { useTransitioned } from "./ui/viewTransition";
 
 const ReportScreen = lazy(() => import("./ui/ReportScreen"));
 
@@ -24,7 +23,7 @@ export default function App() {
     };
   }, [controller]);
 
-  const screen = useTransitioned(screenOf(state.status));
+  const screen = screenOf(state.status);
 
   switch (screen) {
     case "priming":

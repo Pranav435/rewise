@@ -19,6 +19,7 @@ export default function SessionScreen() {
   const state = useSessionState();
   const [peek, setPeek] = useState(false);
   const pulseRef = useRef<HTMLDivElement>(null);
+  const levelRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef<HTMLButtonElement>(null);
   const stopping = state.status === "stopping";
   const interrupted = state.status === "interrupted";
@@ -41,6 +42,8 @@ export default function SessionScreen() {
     const tick = () => {
       const level = Math.min(1, Math.max(0, controller.getInputLevel()));
       if (pulseRef.current) pulseRef.current.style.transform = `scale(${0.3 + level * 0.7})`;
+      const step = String(Math.min(3, Math.floor(level * 4)));
+      if (levelRef.current && levelRef.current.dataset.level !== step) levelRef.current.dataset.level = step;
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -54,7 +57,7 @@ export default function SessionScreen() {
       <div className="session__inner">
         <div className="session__top">
           <p className="session__label">{interrupted ? "Paused" : stopping ? "Stopping" : "Listening"}</p>
-          <div className="level" aria-hidden="true">
+          <div className="level" ref={levelRef} data-level="0" aria-hidden="true">
             <div className="level__ring" />
             <div className="level__pulse" ref={pulseRef} />
             <div className="level__core" />
@@ -102,8 +105,10 @@ export default function SessionScreen() {
             type="button"
             className="btn btn--stop"
             aria-label={stopping ? "Stopping session" : "Stop session"}
-            disabled={stopping}
-            onClick={() => controller.stop()}
+            aria-disabled={stopping}
+            onClick={() => {
+              if (!stopping) controller.stop();
+            }}
           >
             <IconStop />
             {stopping ? "Stopping…" : "Stop"}
