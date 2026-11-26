@@ -11,6 +11,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 | Gate | Time | Elapsed | Result |
 |---|---|---|---|
 | Kickoff | 04:00 IST | T+0:13 | Owner confirmed; decisions in docs/SPEC.md; .env written (both keys blank) |
+| G1 | 04:51 IST | T+1:04 | GREEN: mock-mode tracer (Start → fake speech → Stop → /api/analyse NDJSON → report) passes on pixel-chromium and iphone-webkit; production build served over HTTPS (`npm run serve:https`, https://localhost:8787 and LAN 10.1.16.163:8787): /api/health, /api/config, manifest, NDJSON analyse all OK. Full e2e: 55 pass, 4 skip (WebKit SW, by design), 2 fail (AC1 chromium env, AC7 webkit install-sheet stacking). Keys in .env: none. |
 | G0 | 04:07 IST | T+0:20 | GREEN: typecheck, lint, test (1), build, deploy:dry, e2e smoke (4) all pass; contracts committed (b32e0f9) |
 
 ## Autonomous decisions
@@ -39,6 +40,8 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+0:44 WP-C2 fix round 2 committed (486a01b); WP-B1 fix round 1 committed (ea3e2a8). 286 unit tests green.
 - T+0:45 LIVE bridge path (scripts/bridge.ts + src/server/llm/bridge.ts + pipeline, fixture g15): outline 4.2 s (first report content), doubt answer 9.6 s (Hinglish Roman), topic + done 13.8 s. Within Stop→first content ≤ 15 s.
 - T+0:47 WP-F committed (092cffe) + SW wired in main.tsx by orchestrator. Review WP-F: PASS. Fixed: iOS status-bar style → default. Accepted (platform limit): manifest has one theme/background colour (light) so dark-mode Android splash is cream. Queued for polish: install-host .catch, aria-disabled on Install, iOS hint only in Safari, precache only g01 fixture, SW update check on visibilitychange, restore View Transitions.
+- T+1:03 AC1 on pixel-chromium: getUserMedia({audio}) never resolves in this machine's headless Chromium (bare localhost page, fake-device flags, several --disable-features variants; video works; the browser then hangs on close). Environment, not app. WebKit runs the real capture pipeline (AudioContext + worklet + frames) on its mock mic and AC1 passes there. Chromium WAV-fed capture is reported as blocked by the environment.
+- T+1:03 AC7 on iphone-webkit: install-offer sheet opens over an open exam-answer sheet; Escape then fails → app fix in polish package.
 
 ## Packages
 | Package | Owner files | Status |
