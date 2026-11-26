@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { onboard } from "./helpers/steps";
 
 test("home page shows the Rewise heading", async ({ page }) => {
-  await page.goto("/");
+  await onboard(page);
   await expect(page.getByRole("heading", { name: /rewise/i })).toBeVisible();
 });
 
