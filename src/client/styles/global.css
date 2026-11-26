@@ -237,6 +237,21 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
 .screen, .session__inner { animation: screen-in var(--dur-base) var(--ease-out); }
 @keyframes screen-in { from { opacity: 0; } to { opacity: 1; } }
 
+/* ---------- stack-style screen transitions (View Transitions; direction from html[data-nav]) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-nav] .screen, html[data-nav] .session__inner { animation: none; }
+  html[data-nav]::view-transition-old(root),
+  html[data-nav]::view-transition-new(root) { animation-duration: 260ms; animation-timing-function: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)); animation-fill-mode: both; mix-blend-mode: normal; }
+  html[data-nav="forward"]::view-transition-old(root) { animation-name: vt-out-left; }
+  html[data-nav="forward"]::view-transition-new(root) { animation-name: vt-in-right; z-index: 2; }
+  html[data-nav="back"]::view-transition-old(root) { animation-name: vt-out-right; z-index: 2; }
+  html[data-nav="back"]::view-transition-new(root) { animation-name: vt-in-left; }
+}
+@keyframes vt-in-right { from { transform: translateX(28%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes vt-out-left { from { transform: none; opacity: 1; } to { transform: translateX(-10%); opacity: 0; } }
+@keyframes vt-out-right { from { transform: none; opacity: 1; } to { transform: translateX(28%); opacity: 0; } }
+@keyframes vt-in-left { from { transform: translateX(-10%); opacity: 0; } to { transform: none; opacity: 1; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

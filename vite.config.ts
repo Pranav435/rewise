@@ -43,8 +43,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Shell, every lazy chunk (report, resources, bundled sample data) and the icons.
+        // Shell, lazy chunks (report, resources, bundled sample data) and the icons. The mock-speech
+        // golden fixtures g02..g15 are dev/demo data fetched on demand, so they stay out of the precache.
         globPatterns: ["**/*.{html,js,css,png,svg,webmanifest}"],
+        globIgnores: ["**/assets/g0[2-9]-*.js", "**/assets/g1[0-9]-*.js"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],
         // The server is never a cache: reports live in IndexedDB. No runtimeCaching on purpose.

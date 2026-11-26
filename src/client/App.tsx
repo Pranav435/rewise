@@ -1,5 +1,8 @@
-import { lazy, Suspense, useEffect } from "react";
-import { useSessionController, useSessionState } from "./session/context";
+import { lazy, Suspense, useEffect, useMemo } from "react";
+import { SessionControllerContext, useSessionController, useSessionState } from "./session/context";
+import { markFreshSession } from "./pwa/fresh-report";
+import { setIdleOnHomeProbe } from "./pwa/idle-probe";
+import { createHeldState, withHeldState } from "./ui/screen-transition";
 import HomeScreen from "./ui/HomeScreen";
 import PrimingScreen from "./ui/PrimingScreen";
 import SessionScreen from "./ui/SessionScreen";
@@ -7,9 +10,33 @@ import { installNavigation, screenOf } from "./ui/navigation";
 
 const ReportScreen = lazy(() => import("./ui/ReportScreen"));
 
+/**
+ * Screens render from a held copy of the session state so a screen swap and the state it shows
+ * change in one DOM update (inside a View Transition where supported).
+ */
 export default function App() {
-  const controller = useSessionController();
+  const real = useSessionController();
+  const held = useMemo(() => createHeldState(real), [real]);
+  useEffect(() => held.connect(), [held]);
+  const controller = useMemo(() => withHeldState(real, held), [real, held]);
+  return (
+    <SessionControllerContext.Provider value={controller}>
+      <Screens real={real} />
+    </SessionControllerContext.Provider>
+  );
+}
+
+function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
+  const controller = real;
   const state = useSessionState();
+
+  useEffect(() => {
+    setIdleOnHomeProbe(() => controller.getState().status === "idle");
+  }, [controller]);
+
+  useEffect(() => {
+    if (state.status === "analysing" && state.sessionId) markFreshSession(state.sessionId);
+  }, [state.status, state.sessionId]);
 
   useEffect(() => {
     const nav = installNavigation({

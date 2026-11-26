@@ -362,3 +362,10 @@ describe("orchestrator regression: final flush while stopping", () => {
     expect(out.effects).toEqual([{ type: "persistSegment", segment: seg }]);
   });
 });
+
+describe("orchestrator: CLOSE while analysing", () => {
+  it("returns to idle (the engine finishes the saved session in the background)", () => {
+    const analysing = { ...INITIAL_SESSION_STATE, status: "analysing" as const, sessionId: "s1" };
+    expect(sessionReducer(analysing, { type: "CLOSE" }).state).toEqual(INITIAL_SESSION_STATE);
+  });
+});

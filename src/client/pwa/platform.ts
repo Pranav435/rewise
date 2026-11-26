@@ -19,7 +19,10 @@ export function isIos(win: PlatformWindow = window): boolean {
   return (platform === "MacIntel" || /Macintosh/.test(userAgent)) && (maxTouchPoints ?? 0) > 1;
 }
 
-/** iOS browser where the Add to Home Screen hint applies and the app is not yet installed. */
+/** Third-party iOS browsers and in-app webviews: they cannot Add to Home Screen the way Safari does. */
+const NOT_SAFARI = /CriOS|FxiOS|EdgiOS|FBAN|FBAV|Instagram|GSA\//;
+
+/** iOS Safari only, and the app is not yet installed. Other iOS browsers and webviews get nothing. */
 export function needsIosInstallHint(win: PlatformWindow = window): boolean {
-  return isIos(win) && !isStandalone(win);
+  return isIos(win) && !isStandalone(win) && !NOT_SAFARI.test(win.navigator.userAgent);
 }

@@ -31,3 +31,17 @@ describe("needsIosInstallHint", () => {
   it("is false once installed", () =>
     expect(needsIosInstallHint(win({ userAgent: IPHONE, standalone: true }))).toBe(false));
 });
+
+describe("needsIosInstallHint in other iOS browsers", () => {
+  const uas = {
+    chrome: IPHONE.replace("Version/18.0", "CriOS/126.0") ,
+    firefox: IPHONE + " FxiOS/128.0",
+    edge: IPHONE + " EdgiOS/126.0",
+    facebook: IPHONE + " [FBAN/FBIOS;FBAV/450.0]",
+    instagram: IPHONE + " Instagram 330.0",
+    google: IPHONE + " GSA/300.0",
+  };
+  for (const [name, userAgent] of Object.entries(uas)) {
+    it(`gives nothing in ${name}`, () => expect(needsIosInstallHint(win({ userAgent }))).toBe(false));
+  }
+});

@@ -26,7 +26,8 @@ export async function stopSession(page: Page): Promise<void> {
 /** Opens Peek and waits until the transcript panel contains `text`. */
 export async function peekUntil(page: Page, text: string | RegExp): Promise<void> {
   const toggle = page.getByRole("button", { name: "Peek" });
-  if (await toggle.isVisible()) await toggle.click();
+  // The label is stable; aria-expanded carries the state. Only open, never toggle closed.
+  if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await expect(page.locator("#peek-panel")).toContainText(text, { timeout: 15_000 });
 }
 

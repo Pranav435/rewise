@@ -5,13 +5,31 @@ import type { Doubt, Gap, KeyPoint, Topic, Verdict } from "@shared/report";
 import { joinTranscript } from "@shared/segment";
 import type { OutlineDoubt } from "@shared/api";
 import { useMaterialState, useSessionController, useSessionState } from "../session/context";
-import { VerdictIcon } from "./icons";
+import { isSampleReport } from "../pwa/install";
+import { announce } from "./announce";
+import { IconPaperclip, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 
 const ResourceSheet = lazy(() => import("./ResourceSheet"));
 
 const VERDICT_ORDER: Verdict[] = ["solid", "partial", "missed", "wrong"];
 const VERDICT_TITLE: Record<Verdict, string> = { solid: "Solid", partial: "Partial", missed: "Missed", wrong: "Wrong" };
+
+const SLOW_ANALYSIS_MS = 20_000;
+
+/** True once `active` has been continuously true for `ms`. */
+function useAfter(active: boolean, ms: number): boolean {
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setTimeout(() => setPast(true), ms);
+    return () => {
+      window.clearTimeout(id);
+      setPast(false);
+    };
+  }, [active, ms]);
+  return active && past;
+}
 
 export function clock(ms: number): string {
   const t = Math.floor(ms / 1000);
@@ -53,6 +71,7 @@ function KeyPointItem({ kp }: { kp: KeyPoint }) {
   return (
     <li className="kp">
       <span>{kp.statement}</span>
+      {kp.source === "material" && <span className="tag">From your notes</span>}
       {kp.evidence && <span className="kp__quote">You said: “{kp.evidence}”</span>}
       {kp.verdict === "wrong" && kp.correction && (
         <span className="kp__fix">
@@ -106,6 +125,61 @@ function TopicCard({ topic, onExam }: { topic: Topic; onExam: (topic: Topic, tri
   );
 }
 
+/** Photo or PDF of the student's notes; on ready the engine re-analyses and the report streams again. */
+function NotesCheck() {
+  const controller = useSessionController();
+  const material = useMaterialState();
+  const prev = useRef(material.status);
+  const uploading = material.status === "uploading";
+
+  useEffect(() => {
+    if (prev.current !== material.status) {
+      if (material.status === "ready") announce("Notes ready. Checking your report against them.");
+      if (material.status === "error") announce("Rewise couldn't use that file.");
+      prev.current = material.status;
+    }
+  }, [material.status]);
+
+  function onChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file && !uploading) void controller.attachMaterial(file);
+  }
+
+  return (
+    <section className="stack" aria-labelledby="notes-h">
+      <h2 id="notes-h">Your notes</h2>
+      {material.status === "error" && (
+        <p className="notice">
+          Couldn't use {material.fileName}. {material.message}
+        </p>
+      )}
+      {uploading && (
+        <p className="small" aria-busy="true">
+          Reading {material.fileName}…
+        </p>
+      )}
+      <label className="file-pick">
+        <input
+          className="visually-hidden"
+          type="file"
+          accept="image/*,application/pdf"
+          aria-disabled={uploading || undefined}
+          onClick={(e) => {
+            if (uploading) e.preventDefault();
+          }}
+          onChange={onChange}
+        />
+        <span className="btn btn--outline">
+          <IconPaperclip />
+          Check against my notes
+        </span>
+      </label>
+      <p className="small muted">Add a photo or PDF of your notes (optional). Rewise then checks this report against them.</p>
+    </section>
+  );
+}
+
 function DoubtItem({ doubt }: { doubt: Doubt | OutlineDoubt }) {
   const answer = "answer" in doubt ? doubt.answer : null;
   return (
@@ -136,6 +210,7 @@ export default function ReportScreen() {
   const [level, setLevel] = useState<Level>(DEFAULT_LEVEL);
   const [exam, setExam] = useState<Topic | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const slow = useAfter(state.status === "analysing", SLOW_ANALYSIS_MS);
 
   useEffect(() => {
     let live = true;
@@ -246,6 +321,7 @@ export default function ReportScreen() {
   }
 
   const transcript = joinTranscript(state.segments);
+  const canCheckNotes = !analysing && report?.status === "complete" && !isSampleReport(report);
 
   return (
     <main className="screen">
@@ -256,6 +332,9 @@ export default function ReportScreen() {
           </h1>
           <p className="meta">{meta}</p>
           {analysing && <span className="visually-hidden">Preparing your report</span>}
+          {analysing && slow && (
+            <p className="meta">Still working on your report. It's saved, so you can leave and come back.</p>
+          )}
         </header>
 
         {analysing && topics.length === 0 && (
@@ -293,8 +372,17 @@ export default function ReportScreen() {
             ))}
           </section>
         )}
+
+        {canCheckNotes && <NotesCheck />}
       </div>
       {!analysing && doneButton}
+      {analysing && slow && (
+        <div className="screen__actions">
+          <button type="button" className="btn btn--outline" onClick={done}>
+            Back to home
+          </button>
+        </div>
+      )}
       <InstallOfferHost />
 
       {exam && (

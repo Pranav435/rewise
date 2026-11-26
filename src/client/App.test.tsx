@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ReportSchema, type Report } from "@shared/report";
 import raw from "../../fixtures/reports/g01-photosynthesis.report.json?raw";
 import App from "./App";
@@ -115,7 +115,10 @@ describe("session", () => {
     expect(screen.getByText("01:05")).toBeInTheDocument();
     expect(screen.getByText("1 doubt parked")).toBeInTheDocument();
     expect(screen.queryByText(/glucose banta hai/)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Peek" }));
+    const peek = screen.getByRole("button", { name: "Peek" });
+    expect(peek).toHaveAttribute("aria-expanded", "false");
+    await user.click(peek);
+    expect(screen.getByRole("button", { name: "Peek" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(/glucose banta hai/)).toBeInTheDocument();
     expect(screen.getByText("aur chlorophyll")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Stop session" }));
@@ -209,5 +212,98 @@ describe("priming", () => {
     expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(4);
     expect(screen.getByText(/Tap aA in the address bar/)).toBeInTheDocument();
     expect(screen.getByText(/Long-press the Rewise icon/)).toBeInTheDocument();
+  });
+});
+
+describe("screen transitions", () => {
+  afterEach(() => {
+    delete (document as { startViewTransition?: unknown }).startViewTransition;
+    delete document.documentElement.dataset.nav;
+  });
+
+  test("without View Transitions the screen and its state change together", () => {
+    const { c } = setup();
+    act(() => c.setState({ status: "listening", elapsedMs: 5000 }));
+    expect(screen.getByText("00:05")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop session" })).toBeInTheDocument();
+  });
+
+  test("with View Transitions the DOM swaps only inside the callback, with direction set", async () => {
+    let queued: (() => void) | null = null;
+    (document as unknown as { startViewTransition: unknown }).startViewTransition = (cb: () => void) => {
+      queued = cb;
+      return { finished: Promise.resolve() };
+    };
+    const { c } = setup();
+    act(() => c.setState({ status: "listening", elapsedMs: 5000 }));
+    // Old screen and old state are still on screen until the browser has taken its snapshot.
+    expect(screen.queryByRole("button", { name: "Stop session" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Start session/ })).toBeInTheDocument();
+    expect(document.documentElement.dataset.nav).toBe("forward");
+    expect(queued).not.toBeNull();
+    act(() => queued!());
+    expect(screen.getByRole("button", { name: "Stop session" })).toBeInTheDocument();
+    expect(screen.getByText("00:05")).toBeInTheDocument();
+    await vi.waitFor(() => expect(document.documentElement.dataset.nav).toBeUndefined());
+  });
+
+  test("going back from a report sets the back direction", () => {
+    let queued: (() => void) | null = null;
+    (document as unknown as { startViewTransition: unknown }).startViewTransition = (cb: () => void) => {
+      queued = cb;
+      return { finished: new Promise(() => {}) };
+    };
+    const { c } = setup(createFakeController({ status: "report", report: fixture }));
+    act(() => c.setState({ status: "idle", report: null }));
+    expect(document.documentElement.dataset.nav).toBe("back");
+    act(() => queued!());
+  });
+});
+
+describe("report extras", () => {
+  test("a completed report offers Check against my notes and tags material key points", async () => {
+    const user = userEvent.setup();
+    const withMaterial: Report = {
+      ...fixture,
+      sessionId: "s-real",
+      topics: fixture.topics.map((t, i) =>
+        i === 0 ? { ...t, keyPoints: t.keyPoints.map((k, j) => (j === 0 ? { ...k, source: "material" as const } : k)) } : t,
+      ),
+    };
+    const { c } = setup(createFakeController({ status: "report", report: withMaterial }));
+    await screen.findByRole("meter");
+    expect(screen.getByText("From your notes")).toBeInTheDocument();
+    const input = screen.getByLabelText(/Check against my notes/) as HTMLInputElement;
+    await user.upload(input, new File(["x"], "notes.png", { type: "image/png" }));
+    expect(c.calls.attached).toHaveLength(1);
+  });
+
+  test("not offered on the sample, insufficient or analysing reports", async () => {
+    setup(createFakeController({ status: "report", report: { ...fixture, sessionId: "sample-photosynthesis" } }));
+    await screen.findByRole("meter");
+    expect(screen.queryByText("Check against my notes")).toBeNull();
+  });
+
+  test("shows a reading state while notes upload", async () => {
+    const c = createFakeController({ status: "report", report: { ...fixture, sessionId: "s-real" } });
+    c.setMaterial({ status: "uploading", fileName: "notes.pdf" });
+    setup(c);
+    expect(await screen.findByText(/Reading notes.pdf/)).toBeInTheDocument();
+  });
+
+  test("a slow analysis shows a quiet line and Back to home after 20 s", () => {
+    vi.useFakeTimers();
+    try {
+      const { c } = setup(createFakeController({ status: "analysing" }));
+      expect(screen.queryByText(/Still working on your report/)).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(20_500);
+      });
+      expect(screen.getByText("Still working on your report. It's saved, so you can leave and come back.")).toBeInTheDocument();
+      act(() => screen.getByRole("button", { name: "Back to home" }).click());
+      expect(c.calls.dispatch).toContainEqual({ type: "CLOSE" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

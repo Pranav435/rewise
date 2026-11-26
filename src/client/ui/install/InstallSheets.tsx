@@ -12,7 +12,7 @@ export function InstallOffer({ onInstall, onClose, busy = false }: InstallOfferP
     <Sheet title="Keep Rewise on your home screen" onClose={onClose} showClose={false}>
       <p>Open it in one tap, and it works without a connection.</p>
       <div className="stack">
-        <button type="button" className="btn btn--primary" onClick={onInstall} disabled={busy}>
+        <button type="button" className="btn btn--primary" onClick={onInstall} aria-disabled={busy || undefined}>
           Install
         </button>
         <button type="button" className="btn btn--quiet" onClick={onClose}>

@@ -42,7 +42,8 @@
  * failed      ONLINE → same as RETRY when error.retryable
  * report      REANALYSE → analysing; report cleared, partial cleared; effects: requestAnalysis
  *               (used after material is attached from the report screen)
- * report|failed CLOSE → idle (fresh context)
+ * report|failed|analysing CLOSE → idle (fresh context). From analysing, the session is already saved as
+ *               pending-analysis; the engine aborts the on-screen stream and its pending queue finishes it.
  * idle        RECOVER_ORPHAN{session, segments, gaps, nowMs} → analysing with that session's data;
  *               effects: persistSessionEnded, requestAnalysis
  * idle        OPEN_REPORT{report} → report (reading a saved report; no effects)

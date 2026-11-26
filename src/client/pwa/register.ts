@@ -1,5 +1,7 @@
 /// <reference types="vite-plugin-pwa/client" />
 import { captureInstallPrompt } from "./install";
+import { isIdleOnHome } from "./idle-probe";
+import { startIdleUpdateChecks } from "./idle-update";
 import { updateStore } from "./update";
 
 /**
@@ -10,11 +12,16 @@ import { updateStore } from "./update";
 export function registerRewiseServiceWorker(): void {
   captureInstallPrompt();
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  let registration: ServiceWorkerRegistration | undefined;
+  startIdleUpdateChecks({ getRegistration: () => registration, isIdleOnHome: () => isIdleOnHome() });
   void import("virtual:pwa-register")
     .then(({ registerSW }) => {
       const updateSW = registerSW({
         onNeedRefresh() {
           updateStore.markReady(() => updateSW(true));
+        },
+        onRegisteredSW(_url, reg) {
+          registration = reg;
         },
         onRegisterError(error) {
           console.warn("[rewise] service worker registration failed", error);

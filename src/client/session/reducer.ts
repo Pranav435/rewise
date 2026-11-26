@@ -171,7 +171,10 @@ export const sessionReducer: SessionReducer = (state, event) => {
       return state.status === "report" ? startAnalysing(state) : result(state);
 
     case "CLOSE":
-      return state.status === "report" || state.status === "failed" ? result(INITIAL_SESSION_STATE) : result(state);
+      // analysing → idle too: the session is already saved as pending-analysis; the engine finishes it in the background.
+      return state.status === "report" || state.status === "failed" || state.status === "analysing"
+        ? result(INITIAL_SESSION_STATE)
+        : result(state);
 
     case "RECOVER_ORPHAN":
       if (state.status !== "idle") return result(state);

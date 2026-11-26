@@ -1,10 +1,42 @@
-import { useCallback, useEffect, useId, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconClose } from "./icons";
 import { registerSheet } from "./navigation";
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Shared sheet stack (module store). Sheets are exclusive: anything that wants to open a sheet on
+ * its own (the install offer) waits until `useAnySheetOpen()` is false. Escape closes only the top.
+ */
+const openSheets: symbol[] = [];
+const sheetListeners = new Set<() => void>();
+const emitSheets = () => sheetListeners.forEach((l) => l());
+
+function pushSheet(token: symbol): () => void {
+  openSheets.push(token);
+  emitSheets();
+  return () => {
+    const i = openSheets.lastIndexOf(token);
+    if (i >= 0) openSheets.splice(i, 1);
+    emitSheets();
+  };
+}
+
+export function isAnySheetOpen(): boolean {
+  return openSheets.length > 0;
+}
+
+export function subscribeSheets(listener: () => void): () => void {
+  sheetListeners.add(listener);
+  return () => sheetListeners.delete(listener);
+}
+
+/** True while any sheet is mounted (including one that is animating closed). */
+export function useAnySheetOpen(): boolean {
+  return useSyncExternalStore(subscribeSheets, isAnySheetOpen, () => false);
+}
 
 function reduced(): boolean {
   return typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -47,6 +79,22 @@ export function Sheet({ title, onClose, children, showClose = true }: SheetProps
   // Back gesture closes the top sheet first.
   useEffect(() => registerSheet(requestClose), [requestClose]);
 
+  // Escape closes only the top-most sheet, wherever focus happens to be.
+  useEffect(() => {
+    const token = Symbol("sheet");
+    const pop = pushSheet(token);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || openSheets[openSheets.length - 1] !== token) return;
+      e.preventDefault();
+      requestClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      pop();
+    };
+  }, [requestClose]);
+
   // Focus management and background inerting.
   useEffect(() => {
     const trigger = document.activeElement as HTMLElement | null;
@@ -66,11 +114,6 @@ export function Sheet({ title, onClose, children, showClose = true }: SheetProps
   }, []);
 
   function onKeyDown(e: React.KeyboardEvent) {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      requestClose();
-      return;
-    }
     if (e.key !== "Tab") return;
     const panel = panelRef.current;
     if (!panel) return;

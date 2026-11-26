@@ -38,6 +38,15 @@ export default function SessionScreen() {
 
   // Mic-live indicator: ref + transform only, never React state per frame.
   useEffect(() => {
+    // Reduced motion: no rAF loop at all. A slow poll keeps the steady "mic live" ring's step current.
+    if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const poll = window.setInterval(() => {
+        const level = Math.min(1, Math.max(0, controller.getInputLevel()));
+        const step = String(Math.min(3, Math.floor(level * 4)));
+        if (levelRef.current && levelRef.current.dataset.level !== step) levelRef.current.dataset.level = step;
+      }, 250);
+      return () => window.clearInterval(poll);
+    }
     let raf = 0;
     const tick = () => {
       const level = Math.min(1, Math.max(0, controller.getInputLevel()));
@@ -86,7 +95,7 @@ export default function SessionScreen() {
             aria-controls="peek-panel"
             onClick={() => setPeek((p) => !p)}
           >
-            {peek ? "Hide transcript" : "Peek"}
+            Peek
           </button>
           {peek && (
             <div id="peek-panel" className="session__panel">
