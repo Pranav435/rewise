@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Rewise</title>
+  <rect id="bg" width="512" height="512" fill="#2a3ba0"/>
+  <g id="mark">
+    <rect x="76" y="100" width="360" height="244" rx="72" fill="#f7f3ea"/>
+    <path d="M122 330V412L220 336Z" fill="#f7f3ea" stroke="#f7f3ea" stroke-width="12" stroke-linejoin="round"/>
+    <g fill="#2a3ba0">
+      <rect x="133" y="194" width="30" height="56" rx="15"/>
+      <rect x="187" y="166" width="30" height="112" rx="15"/>
+      <rect x="241" y="146" width="30" height="152" rx="15"/>
+      <rect x="295" y="174" width="30" height="96" rx="15"/>
+      <rect x="349" y="198" width="30" height="48" rx="15"/>
+    </g>
+  </g>
+</svg>
