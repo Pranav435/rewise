@@ -17,12 +17,52 @@
       html, body { background: #f7f3ea; margin: 0; }
       @media (prefers-color-scheme: dark) { html, body { background: #14151a; } }
       .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+      #shell button[disabled] { opacity: 1; }
+      .note-seen #shell-note { display: none; }
     </style>
+    <script>
+      // Hide the shell's first-launch privacy note when it was already dismissed (HomeScreen sets this flag).
+      try { if (localStorage.getItem("rewise:privacy-note-seen") === "1") document.documentElement.className += " note-seen"; } catch (e) {}
+    </script>
+    <link rel="stylesheet" href="/src/client/styles/global.css" />
     <title>Rewise</title>
   </head>
   <body>
     <div id="rewise-announcer" aria-live="polite" aria-atomic="true" class="visually-hidden"></div>
-    <div id="root"></div>
-    <script type="module" src="/src/client/main.tsx"></script>
+    <div id="root">
+      <!-- Static first paint: same markup and classes as HomeScreen's first frame. React replaces it. Keep in sync. -->
+      <main class="screen" id="shell">
+        <div class="screen__body">
+          <section class="card" aria-label="Privacy" id="shell-note">
+            <p class="small">
+              Rewise listens only while a session is running. Your voice goes to a speech service to become text and is
+              not kept; transcripts and reports stay on this phone.
+            </p>
+            <div class="row">
+              <button type="button" class="btn btn--outline" disabled>Got it</button>
+            </div>
+          </section>
+          <div class="hero">
+            <h1 class="brand">Rewise</h1>
+            <p class="lede">Study out loud. Rewise listens.</p>
+          </div>
+          <div class="stack">
+            <span class="file-pick">
+              <span class="btn btn--outline">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3l7.5-7.5" /></svg>
+                Add notes (photo or PDF)
+              </span>
+            </span>
+          </div>
+        </div>
+        <div class="screen__actions">
+          <button type="button" class="btn btn--primary" disabled>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+            Start session
+          </button>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="/src/client/boot.ts"></script>
   </body>
 </html>

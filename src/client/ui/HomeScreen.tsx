@@ -8,6 +8,20 @@ import { IconMic, IconPaperclip, IconChevron } from "./icons";
 import { announce } from "./announce";
 import { UpdateReady } from "./install/UpdateReady";
 
+/**
+ * index.html paints a static copy of this screen's first frame (#shell-note is its privacy note, hidden by an
+ * inline script once the student has dismissed it). The flag below lets React's first frame and the shell agree
+ * before IndexedDB answers, so nothing shifts when React takes over.
+ */
+const NOTE_SEEN_KEY = "rewise:privacy-note-seen";
+function rememberNoteSeen(): void {
+  try {
+    localStorage.setItem(NOTE_SEEN_KEY, "1");
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 function formatStart(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
@@ -138,6 +152,9 @@ export default function HomeScreen() {
   const [latest, setLatest] = useState<Report | null | undefined>(undefined);
   const [config, setConfig] = useState<ConfigResponse | null>(() => controller.getConfig());
   const [editingLevel, setEditingLevel] = useState(false);
+  // True only when the static shell showed its privacy note; false in tests and after React has taken over.
+  const [shellNote, setShellNote] = useState(() => document.getElementById("shell-note") !== null);
+  const showNote = settings ? !settings.privacyNoteSeen : shellNote;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
   // The "Start session" app shortcut opens /?start=1. A tap is still needed: audio needs a gesture.
@@ -145,7 +162,11 @@ export default function HomeScreen() {
 
   useEffect(() => {
     let live = true;
-    void controller.settings.get().then((s) => live && setSettings(s));
+    void controller.settings.get().then((s) => {
+      if (!live) return;
+      if (s.privacyNoteSeen) rememberNoteSeen();
+      setSettings(s);
+    });
     void controller.history.getLatestReport().then((r) => live && setLatest(r));
     return () => {
       live = false;
@@ -173,6 +194,8 @@ export default function HomeScreen() {
   const pickingLevel = settings !== null && (level === null || editingLevel);
 
   async function dismissNote() {
+    setShellNote(false);
+    rememberNoteSeen();
     setSettings((s) => (s ? { ...s, privacyNoteSeen: true } : s));
     await controller.settings.save({ privacyNoteSeen: true });
   }
@@ -185,7 +208,7 @@ export default function HomeScreen() {
   if (pickingLevel) {
     return (
       <main className="screen">
-        {settings && !settings.privacyNoteSeen && <PrivacyNote onDismiss={dismissNote} />}
+        {showNote && <PrivacyNote onDismiss={dismissNote} />}
         <ClassPicker
           current={level}
           onDone={(saved) => {
@@ -200,7 +223,7 @@ export default function HomeScreen() {
   return (
     <main className="screen">
       <div className="screen__body">
-        {settings && !settings.privacyNoteSeen && <PrivacyNote onDismiss={dismissNote} />}
+        {showNote && <PrivacyNote onDismiss={dismissNote} />}
         <div className="hero">
           <h1 className="brand" ref={headingRef} tabIndex={-1}>
             Rewise

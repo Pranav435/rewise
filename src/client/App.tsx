@@ -10,6 +10,11 @@ import { installNavigation, screenOf } from "./ui/navigation";
 
 const ReportScreen = lazy(() => import("./ui/ReportScreen"));
 
+/** Warms the report chunk so finishing a session never waits on it (called at idle from main.tsx). */
+export function preloadScreens(): void {
+  void import("./ui/ReportScreen").catch(() => undefined);
+}
+
 /**
  * Screens render from a held copy of the session state so a screen swap and the state it shows
  * change in one DOM update (inside a View Transition where supported).

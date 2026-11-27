@@ -14,7 +14,7 @@ export function registerRewiseServiceWorker(): void {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
   let registration: ServiceWorkerRegistration | undefined;
   startIdleUpdateChecks({ getRegistration: () => registration, isIdleOnHome: () => isIdleOnHome() });
-  void import("virtual:pwa-register")
+  whenIdleAfterLoad(() => void import("virtual:pwa-register")
     .then(({ registerSW }) => {
       const updateSW = registerSW({
         onNeedRefresh() {
@@ -28,5 +28,15 @@ export function registerRewiseServiceWorker(): void {
         },
       });
     })
-    .catch((error) => console.warn("[rewise] service worker unavailable", error));
+    .catch((error) => console.warn("[rewise] service worker unavailable", error)));
+}
+
+/** Runs `fn` once the page has loaded and the main thread is idle, so registration never competes with first paint. */
+export function whenIdleAfterLoad(fn: () => void): void {
+  const run = () => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(fn, { timeout: 4000 });
+    else setTimeout(fn, 200);
+  };
+  if (document.readyState === "complete") run();
+  else window.addEventListener("load", run, { once: true });
 }
