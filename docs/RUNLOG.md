@@ -63,6 +63,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+2:38 Full e2e (post-P1): 81 pass, 4 skip, 3 flaky (webkit, retried), 2 fail: AC1 chromium (env) and p1-history chromium. p1-history expectation was wrong: it assumed both sessions fall in the same minute to get a '(1 of 2)' name; they straddled 6:14/6:15. Fixed by selecting the older row by position; 4/4 pass.
 - T+2:40 QA break-ui: 3 high (sheet header unbroken title hides Close; 200% text long title leaves ~67 px body; recap controls overflow at 200%), 2 medium (notes card title unclamped; session title clamp without full text), lows. No horizontal scroll anywhere at 360 px; targets ≥ 48 px; no digits near meter.
 - T+2:50 WP-H1 committed. Orchestrator verified the 200% fixes in Chromium + WebKit at 360 px: recap Play/Pause/Stop on-screen (wrap), exam sheet Close visible, body 257/563 px, no horizontal overflow.
+- T+2:55 QA click-through (iPhone WebKit + Pixel Chromium, light + dark, 188 screenshots): no high; 9/10 flows pass on all profiles (max-length skipped). Medium: stalled capture start leaves 'Listening' ticking with no audio (report marks the gap honestly). Low: WebKit headless mock mic outputs exact zeros → silence detector pauses after ~3 s; real-device risk in quiet rooms with noise suppression → threshold raised to 20 s + auto-resume (WP-H2). Low: class choice lost on reload within ~1 s of Save. Polish items. Dispatched WP-H2.
 
 ## Packages
 | Package | Owner files | Status |
