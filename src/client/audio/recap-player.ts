@@ -24,6 +24,8 @@ export interface SpeechSynthLike {
   pause(): void;
   resume(): void;
   getVoices(): VoiceLike[];
+  addEventListener?(type: "voiceschanged", listener: () => void): void;
+  removeEventListener?(type: "voiceschanged", listener: () => void): void;
 }
 
 export type PlayerState = "idle" | "playing" | "paused";
@@ -42,6 +44,8 @@ export interface RecapPlayer {
   play(): void;
   pause(): void;
   stop(): void;
+  /** Stops speech and detaches listeners. */
+  dispose(): void;
 }
 
 const MAX_CHUNK = 220;
@@ -53,7 +57,7 @@ export function splitParagraphs(text: string): string[][] {
     const clean = block.replace(/\s+/g, " ").trim();
     if (!clean) continue;
     const sentences: string[] = [];
-    for (const m of clean.matchAll(/.+?(?:[.!?…]+["')\]]*(?=\s|$)|$)/g)) {
+    for (const m of clean.matchAll(/.+?(?:[.!?…।॥]+["')\]]*(?=\s|$)|$)/g)) {
       const s = m[0].trim();
       if (s) sentences.push(...chunkLong(s));
     }
@@ -127,6 +131,13 @@ export function createRecapPlayer(
   const sentences = splitSentences(text);
   let snap: PlayerSnapshot = { state: "idle", index: -1 };
   let generation = 0;
+  // Chrome drops onend if nothing references the utterance, so keep the queue alive while it speaks.
+  let queue: UtteranceLike[] = [];
+  let voice = pickVoice(synth.getVoices());
+  const onVoices = () => {
+    voice = pickVoice(synth.getVoices());
+  };
+  synth.addEventListener?.("voiceschanged", onVoices);
   const listeners = new Set<() => void>();
   const set = (next: PlayerSnapshot) => {
     if (next.state === snap.state && next.index === snap.index) return;
@@ -142,14 +153,16 @@ export function createRecapPlayer(
     }
     if (snap.state === "playing" || sentences.length === 0) return;
     const gen = ++generation;
+    // A stale pause (Pause then Stop) leaves some engines silent until resumed.
     synth.cancel();
-    const voice = pickVoice(synth.getVoices());
+    synth.resume();
+    voice = pickVoice(synth.getVoices()) ?? voice;
+    queue = [];
     sentences.forEach((sentence, i) => {
       const u = createUtterance(sentence);
-      if (voice) {
-        u.voice = voice;
-        u.lang = voice.lang;
-      }
+      u.lang = voice ? voice.lang : "en-IN";
+      if (voice) u.voice = voice;
+      queue.push(u);
       u.onstart = () => {
         if (gen === generation)
           set({
@@ -158,19 +171,33 @@ export function createRecapPlayer(
           });
       };
       u.onend = () => {
-        if (gen === generation && i === sentences.length - 1)
+        if (gen === generation && i === sentences.length - 1) {
+          queue = [];
           set({ state: "idle", index: -1 });
+        }
       };
       u.onerror = () => {
         // A cancelled queue reports errors for every utterance; only a live one matters.
         if (gen === generation) {
           generation++;
+          queue = [];
+          synth.cancel();
           set({ state: "idle", index: -1 });
         }
       };
       synth.speak(u);
     });
     set({ state: "playing", index: 0 });
+  }
+
+  function stop() {
+    generation++;
+    queue = [];
+    if (snap.state !== "idle") {
+      synth.cancel();
+      synth.resume();
+    }
+    set({ state: "idle", index: -1 });
   }
 
   return {
@@ -186,10 +213,10 @@ export function createRecapPlayer(
       synth.pause();
       set({ ...snap, state: "paused" });
     },
-    stop() {
-      generation++;
-      if (snap.state !== "idle") synth.cancel();
-      set({ state: "idle", index: -1 });
+    stop,
+    dispose() {
+      stop();
+      synth.removeEventListener?.("voiceschanged", onVoices);
     },
   };
 }

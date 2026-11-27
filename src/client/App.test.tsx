@@ -56,7 +56,7 @@ describe("report", () => {
   test("an exam-ready answer streams into a sheet and focus returns to its trigger", async () => {
     const user = userEvent.setup();
     const { c } = setup(createFakeController({ status: "report", report: fixture }));
-    const trigger = await screen.findByRole("button", { name: "Exam-ready answer" });
+    const trigger = await screen.findByRole("button", { name: /^Exam-ready answer/ });
     await user.click(trigger);
     expect(await screen.findByText(/plants make food/)).toBeInTheDocument();
     expect(c.calls.resourceRequests[0]).toMatchObject({ kind: "exam-answer", level: "class-10" });

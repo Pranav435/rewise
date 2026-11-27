@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
-import type { PracticeItem } from "./practice";
+import { questionsOnly, type PracticeItem } from "./practice";
 
-function Question({ item }: { item: PracticeItem }) {
+function Question({ item, n }: { item: PracticeItem; n: number }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   return (
@@ -11,6 +11,7 @@ function Question({ item }: { item: PracticeItem }) {
         <button
           type="button"
           className="btn btn--outline practice__toggle"
+          aria-label={`Show answer to question ${n}`}
           aria-expanded={open}
           aria-controls={panelId}
           onClick={() => setOpen((o) => !o)}
@@ -30,8 +31,45 @@ export function PracticeList({ items }: { items: PracticeItem[] }) {
   return (
     <ol className="practice">
       {items.map((it, i) => (
-        <Question key={i} item={it} />
+        <Question key={i} item={it} n={i + 1} />
       ))}
     </ol>
+  );
+}
+
+/** Unparsed text: answers stay hidden behind a disclosure until the student asks. */
+export function PracticeFallback({
+  text,
+  done,
+}: {
+  text: string;
+  done: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const visible = questionsOnly(text);
+  const hasAnswers = visible !== text.trim();
+  return (
+    <>
+      <p className="answer" aria-busy={!done}>
+        {visible}
+      </p>
+      {done && hasAnswers && (
+        <>
+          <button
+            type="button"
+            className="btn btn--outline"
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={() => setOpen((o) => !o)}
+          >
+            Show answers
+          </button>
+          <p id={panelId} className="answer" hidden={!open}>
+            {text}
+          </p>
+        </>
+      )}
+    </>
   );
 }

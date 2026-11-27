@@ -1,10 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { BAND_NAMES } from "@shared/meter";
 import { DEFAULT_LEVEL, type Level } from "@shared/level";
 import type { Doubt, Gap, KeyPoint, Topic, Verdict } from "@shared/report";
 import { joinTranscript } from "@shared/segment";
 import type { OutlineDoubt } from "@shared/api";
-import { useMaterialState, useSessionController, useSessionState } from "../session/context";
+import {
+  useMaterialState,
+  useSessionController,
+  useSessionState,
+} from "../session/context";
 import { isSampleReport } from "../pwa/install";
 import { IconPaperclip, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
@@ -14,7 +18,12 @@ type ResourceSpec = import("./ResourceSheet").ResourceSpec;
 type OpenResource = (spec: ResourceSpec, trigger: HTMLButtonElement) => void;
 
 const VERDICT_ORDER: Verdict[] = ["solid", "partial", "missed", "wrong"];
-const VERDICT_TITLE: Record<Verdict, string> = { solid: "Solid", partial: "Partial", missed: "Missed", wrong: "Wrong" };
+const VERDICT_TITLE: Record<Verdict, string> = {
+  solid: "Solid",
+  partial: "Partial",
+  missed: "Missed",
+  wrong: "Wrong",
+};
 
 const SLOW_ANALYSIS_MS = 20_000;
 
@@ -43,7 +52,9 @@ function durationText(ms: number): string {
 }
 
 function meterText(topic: Topic): string {
-  const counts = VERDICT_ORDER.map((v) => [v, topic.keyPoints.filter((k) => k.verdict === v).length] as const)
+  const counts = VERDICT_ORDER.map(
+    (v) => [v, topic.keyPoints.filter((k) => k.verdict === v).length] as const,
+  )
     .filter(([, n]) => n > 0)
     .map(([v, n]) => `${n} ${v.toLowerCase()}`);
   return `${BAND_NAMES[topic.band]}. ${counts.join(", ")}.`;
@@ -68,12 +79,23 @@ function Skeleton({ kind }: { kind: "topic" | "doubt" }) {
   );
 }
 
-function KeyPointItem({ kp, onFix }: { kp: KeyPoint; onFix: ((trigger: HTMLButtonElement) => void) | null }) {
+function KeyPointItem({
+  kp,
+  topicTitle,
+  onFix,
+}: {
+  kp: KeyPoint;
+  topicTitle: string;
+  onFix: ((trigger: HTMLButtonElement) => void) | null;
+}) {
+  const statementId = useId();
   return (
     <li className="kp">
-      <span>{kp.statement}</span>
+      <span id={statementId}>{kp.statement}</span>
       {kp.source === "material" && <span className="tag">From your notes</span>}
-      {kp.evidence && <span className="kp__quote">You said: “{kp.evidence}”</span>}
+      {kp.evidence && (
+        <span className="kp__quote">You said: “{kp.evidence}”</span>
+      )}
       {kp.verdict === "wrong" && kp.correction && (
         <span className="kp__fix">
           <strong>Correction:</strong> {kp.correction}
@@ -83,7 +105,8 @@ function KeyPointItem({ kp, onFix }: { kp: KeyPoint; onFix: ((trigger: HTMLButto
         <button
           type="button"
           className="btn btn--outline kp__fix-btn"
-          aria-label={`Fix this gap: ${kp.statement}`}
+          aria-label={`Fix this gap: ${topicTitle}`}
+          aria-describedby={statementId}
           onClick={(e) => onFix(e.currentTarget)}
         >
           Fix this gap
@@ -110,7 +133,10 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
           aria-valuenow={topic.meter}
           aria-valuetext={meterText(topic)}
         >
-          <div className="bar__fill" style={{ transform: `scaleX(${topic.meter})` }} />
+          <div
+            className="bar__fill"
+            style={{ transform: `scaleX(${topic.meter})` }}
+          />
         </div>
       </div>
       {VERDICT_ORDER.map((v) => {
@@ -127,7 +153,16 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
                 <KeyPointItem
                   key={kp.id}
                   kp={kp}
-                  onFix={kp.verdict === "solid" ? null : (trigger) => onOpen({ kind: "gap-fix", topic, keyPoint: kp }, trigger)}
+                  topicTitle={topic.title}
+                  onFix={
+                    kp.verdict === "solid"
+                      ? null
+                      : (trigger) =>
+                          onOpen(
+                            { kind: "gap-fix", topic, keyPoint: kp },
+                            trigger,
+                          )
+                  }
                 />
               ))}
             </ul>
@@ -138,7 +173,10 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
         <button
           type="button"
           className="btn btn--outline"
-          onClick={(e) => onOpen({ kind: "exam-answer", topic }, e.currentTarget)}
+          aria-label={`Exam-ready answer: ${topic.title}`}
+          onClick={(e) =>
+            onOpen({ kind: "exam-answer", topic }, e.currentTarget)
+          }
         >
           Exam-ready answer
         </button>
@@ -146,7 +184,10 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
           <button
             type="button"
             className="btn btn--outline"
-            onClick={(e) => onOpen({ kind: "practice", topic }, e.currentTarget)}
+            aria-label={`Practice questions: ${topic.title}`}
+            onClick={(e) =>
+              onOpen({ kind: "practice", topic }, e.currentTarget)
+            }
           >
             Practice questions
           </button>
@@ -197,7 +238,10 @@ function NotesCheck() {
           Check against my notes
         </span>
       </label>
-      <p className="small muted">Add a photo or PDF of your notes (optional). Rewise then checks this report against them.</p>
+      <p className="small muted">
+        Add a photo or PDF of your notes (optional). Rewise then checks this
+        report against them.
+      </p>
     </section>
   );
 }
@@ -245,7 +289,8 @@ export default function ReportScreen() {
   }, [controller]);
 
   const branch =
-    state.status === "failed" || (state.report?.status === "failed" && state.status === "report")
+    state.status === "failed" ||
+    (state.report?.status === "failed" && state.status === "report")
       ? "failed"
       : state.status === "report" && state.report?.status === "insufficient"
         ? "insufficient"
@@ -266,10 +311,13 @@ export default function ReportScreen() {
   );
 
   const report = state.report;
-  const failed = state.status === "failed" || (report?.status === "failed" && state.status === "report");
+  const failed =
+    state.status === "failed" ||
+    (report?.status === "failed" && state.status === "report");
 
   if (failed) {
-    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const offline =
+      typeof navigator !== "undefined" && navigator.onLine === false;
     return (
       <main className="screen">
         <div className="screen__body">
@@ -282,7 +330,11 @@ export default function ReportScreen() {
               : "Rewise couldn't make the report this time."}
           </p>
           <div>
-            <button type="button" className="btn" onClick={() => controller.retryAnalysis()}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => controller.retryAnalysis()}
+            >
               Try again
             </button>
           </div>
@@ -300,8 +352,8 @@ export default function ReportScreen() {
             Not enough to assess yet
           </h1>
           <p className="lede">
-            This session was too short or too quiet for a fair report. Try explaining one topic out loud for a
-            minute or two.
+            This session was too short or too quiet for a fair report. Try
+            explaining one topic out loud for a minute or two.
           </p>
           <Gaps gaps={report.gaps} />
           {report.doubts.length > 0 && (
@@ -332,13 +384,19 @@ export default function ReportScreen() {
   } else {
     const p = state.partial;
     const full = new Map((p?.topics ?? []).map((t) => [t.id, t]));
-    topics = (p?.outline?.topics ?? []).map((t) => ({ id: t.id, title: t.title, full: full.get(t.id) ?? null }));
+    topics = (p?.outline?.topics ?? []).map((t) => ({
+      id: t.id,
+      title: t.title,
+      full: full.get(t.id) ?? null,
+    }));
     for (const t of p?.topics ?? []) {
-      if (!topics.some((x) => x.id === t.id)) topics.push({ id: t.id, title: t.title, full: t });
+      if (!topics.some((x) => x.id === t.id))
+        topics.push({ id: t.id, title: t.title, full: t });
     }
     const answered = new Map((p?.doubts ?? []).map((d) => [d.id, d]));
     doubts = (p?.outline?.doubts ?? []).map((d) => answered.get(d.id) ?? d);
-    for (const d of p?.doubts ?? []) if (!doubts.some((x) => x.id === d.id)) doubts.push(d);
+    for (const d of p?.doubts ?? [])
+      if (!doubts.some((x) => x.id === d.id)) doubts.push(d);
     meta = `${durationText(state.elapsedMs)}${topics.length ? ` · ${topics.length} ${topics.length === 1 ? "topic" : "topics"}` : ""}`;
   }
 
@@ -348,8 +406,10 @@ export default function ReportScreen() {
     trigger.focus();
     setResource(spec);
   };
-  const canRecap = !analysing && report?.status === "complete" && report.topics.length > 0;
-  const canCheckNotes = !analysing && report?.status === "complete" && !isSampleReport(report);
+  const canRecap =
+    !analysing && report?.status === "complete" && report.topics.length > 0;
+  const canCheckNotes =
+    !analysing && report?.status === "complete" && !isSampleReport(report);
 
   return (
     <main className="screen">
@@ -359,16 +419,23 @@ export default function ReportScreen() {
             Your report
           </h1>
           <p className="meta">{meta}</p>
-          {analysing && <span className="visually-hidden">Preparing your report</span>}
+          {analysing && (
+            <span className="visually-hidden">Preparing your report</span>
+          )}
           {analysing && slow && (
-            <p className="meta">Still working on your report. It's saved, so you can leave and come back.</p>
+            <p className="meta">
+              Still working on your report. It's saved, so you can leave and
+              come back.
+            </p>
           )}
           {canRecap && report && (
             <div>
               <button
                 type="button"
                 className="btn btn--outline"
-                onClick={(e) => openResource({ kind: "recap", report }, e.currentTarget)}
+                onClick={(e) =>
+                  openResource({ kind: "recap", report }, e.currentTarget)
+                }
               >
                 Listen to a 2-minute recap
               </button>
@@ -385,13 +452,13 @@ export default function ReportScreen() {
 
         {topics.map((t) =>
           t.full ? (
-            <TopicCard
-              key={t.id}
-              topic={t.full}
-              onOpen={openResource}
-            />
+            <TopicCard key={t.id} topic={t.full} onOpen={openResource} />
           ) : (
-            <section key={t.id} className="topic" aria-labelledby={`topic-${t.id}`}>
+            <section
+              key={t.id}
+              className="topic"
+              aria-labelledby={`topic-${t.id}`}
+            >
               <h2 id={`topic-${t.id}`}>{t.title}</h2>
               <Skeleton kind="topic" />
             </section>

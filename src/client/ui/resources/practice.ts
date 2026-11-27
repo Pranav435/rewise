@@ -3,20 +3,37 @@ export interface PracticeItem {
   answer: string;
 }
 
+const DEVANAGARI_DIGITS = "०१२३४५६७८९";
+
+/** Lowercases nothing; strips markdown emphasis and maps Devanagari digits to ASCII. */
+function clean(raw: string): string {
+  return raw
+    .replace(/\*\*|__/g, "")
+    .replace(/^#+\s*/, "")
+    .replace(/[०-९]/g, (d) => String(DEVANAGARI_DIGITS.indexOf(d)))
+    .trim();
+}
+
+const QUESTION = /^(?:Q|प्रश्न)?\s*(\d+)\s*[.):]\s*(.*)$/i;
+const ANSWER = /^(?:answer|ans|उत्तर)\s*[:.\-–]\s*(.*)$/i;
+
 /**
- * Parses "1. question" / "Answer: ..." text. Returns null when the shape is not recognised so the
- * caller can fall back to plain text.
+ * Parses "1. question" / "Answer: ..." text (tolerates "Q1.", "**1.**", "1)", "1.Text", Devanagari
+ * digits, "Ans:", "उत्तर:"). Numbering must run 1, 2, 3...; otherwise returns null so the caller can
+ * fall back to plain text.
  */
 export function parsePractice(text: string): PracticeItem[] | null {
   const items: Array<{ q: string[]; a: string[] | null }> = [];
   for (const raw of text.split("\n")) {
-    const line = raw.trim();
+    const line = clean(raw);
     if (!line) continue;
-    const q = /^(\d+)[.)]\s+(.*)$/.exec(line);
-    const a = /^answer\s*:\s*(.*)$/i.exec(line);
+    const a = ANSWER.exec(line);
+    const q = a ? null : QUESTION.exec(line);
     const cur = items[items.length - 1];
-    if (q) items.push({ q: [q[2]!], a: null });
-    else if (a && cur && !cur.a) cur.a = [a[1]!];
+    if (q) {
+      if (Number(q[1]) !== items.length + 1) return null;
+      items.push({ q: [q[2]!], a: null });
+    } else if (a && cur && !cur.a) cur.a = [a[1]!];
     else if (cur) (cur.a ?? cur.q).push(line);
     else return null;
   }
@@ -29,14 +46,14 @@ export function parsePractice(text: string): PracticeItem[] | null {
   return parsed;
 }
 
-/** Streaming view: hides "Answer:" lines so answers are not read before the student tries. */
+/** Hides "Answer" lines (and their continuation) so answers are not shown before the student tries. */
 export function questionsOnly(text: string): string {
   const out: string[] = [];
   let inAnswer = false;
   for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (/^answer\s*:/i.test(line)) inAnswer = true;
-    else if (/^\d+[.)]\s/.test(line)) inAnswer = false;
+    const line = clean(raw);
+    if (ANSWER.test(line)) inAnswer = true;
+    else if (QUESTION.test(line)) inAnswer = false;
     if (!inAnswer) out.push(raw);
   }
   return out

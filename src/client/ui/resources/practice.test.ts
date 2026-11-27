@@ -33,3 +33,31 @@ test("questionsOnly hides answers while streaming", () => {
   expect(out).not.toMatch(/Chlorophyll\.|Answer/);
   expect(out).not.toContain("which absorbs light.");
 });
+
+test("tolerates Q1., bold numbers, 1), 1.Text, Devanagari digits and answer variants", () => {
+  const text = `Q1. First?
+**Answer:** One.
+**2.** Second?
+Ans: Two.
+3)Third?
+उत्तर: Three.
+४. Fourth?
+Answer - Four.`;
+  expect(parsePractice(text)?.map((i) => i.answer)).toEqual([
+    "One.",
+    "Two.",
+    "Three.",
+    "Four.",
+  ]);
+});
+
+test("requires sequential numbering, otherwise falls back", () => {
+  expect(parsePractice("1. A?\nAnswer: a\n3. C?\nAnswer: c")).toBeNull();
+  expect(parsePractice("2. A?\nAnswer: a")).toBeNull();
+});
+
+test("questionsOnly hides answer variants", () => {
+  expect(questionsOnly("1. Q?\nAns: secret\n2. R?\nउत्तर: hidden")).toBe(
+    "1. Q?\n2. R?",
+  );
+});

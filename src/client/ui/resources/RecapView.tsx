@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type MutableRefObject,
+} from "react";
 import {
   browserSpeech,
   createRecapPlayer,
@@ -7,14 +13,15 @@ import {
   type RecapPlayerOptions,
 } from "../../audio/recap-player";
 
-/** The finished recap text, with Play / Pause / Stop. Nothing here is a live region. */
-export function RecapView({
-  text,
-  speech,
-}: {
+interface Props {
   text: string;
   speech?: RecapPlayerOptions | null;
-}) {
+  /** Filled with a function that stops speech now (the sheet's Close button calls it). */
+  stopRef?: MutableRefObject<(() => void) | null>;
+}
+
+/** The finished recap text, with Play / Pause / Stop. Nothing here is a live region. */
+export function RecapView({ text, speech, stopRef }: Props) {
   const options = useMemo(
     () => (speech === undefined ? browserSpeech() : speech),
     [speech],
@@ -33,15 +40,17 @@ export function RecapView({
       </>
     );
   }
-  return <Player text={text} options={options} />;
+  return <Player text={text} options={options} stopRef={stopRef} />;
 }
 
 function Player({
   text,
   options,
+  stopRef,
 }: {
   text: string;
   options: RecapPlayerOptions;
+  stopRef?: Props["stopRef"];
 }) {
   const player: RecapPlayer = useMemo(
     () => createRecapPlayer(text, options),
@@ -58,6 +67,7 @@ function Player({
   // Stop on unmount, Escape, back gesture and page hide. (Close, scrim and drag unmount the sheet.)
   useEffect(() => {
     const stop = () => player.stop();
+    if (stopRef) stopRef.current = stop;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") stop();
     };
@@ -73,16 +83,14 @@ function Player({
       window.removeEventListener("popstate", stop);
       window.removeEventListener("pagehide", stop);
       document.removeEventListener("visibilitychange", onHide);
-      stop();
+      if (stopRef) stopRef.current = null;
+      player.dispose();
     };
-  }, [player]);
+  }, [player, stopRef]);
 
-  const label =
-    snap.state === "playing"
-      ? "Pause"
-      : snap.state === "paused"
-        ? "Resume"
-        : "Play";
+  const playing = snap.state === "playing";
+  const none = player.sentences.length === 0;
+  // aria-disabled (not disabled) so focus stays put when a button's state flips under the user.
   let n = 0;
   return (
     <>
@@ -91,16 +99,25 @@ function Player({
           ref={playRef}
           type="button"
           className="btn"
-          onClick={() =>
-            snap.state === "playing" ? player.pause() : player.play()
-          }
+          aria-disabled={playing || none || undefined}
+          onClick={() => {
+            if (!playing && !none) player.play();
+          }}
         >
-          {label}
+          {snap.state === "paused" ? "Resume" : "Play"}
         </button>
         <button
           type="button"
           className="btn btn--outline"
-          disabled={snap.state === "idle"}
+          aria-disabled={!playing || undefined}
+          onClick={() => player.pause()}
+        >
+          Pause
+        </button>
+        <button
+          type="button"
+          className="btn btn--outline"
+          aria-disabled={snap.state === "idle" || undefined}
           onClick={() => {
             player.stop();
             playRef.current?.focus();

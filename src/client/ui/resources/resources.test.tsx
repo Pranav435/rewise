@@ -16,6 +16,14 @@ import {
   type FakeController,
 } from "../testing/fake-controller";
 
+/** The Fix this gap button inside the key point that shows `statement`. */
+function fixButton(statement: string): HTMLElement | null {
+  const li = screen.queryByText(statement)?.closest("li");
+  return li
+    ? within(li as HTMLElement).queryByRole("button", { name: /^Fix this gap/ })
+    : null;
+}
+
 const fixture: Report = ReportSchema.parse(JSON.parse(raw));
 
 function mount(c: FakeController, report: Report = fixture) {
@@ -41,14 +49,15 @@ describe("report resource buttons", () => {
     expect(nonSolid.length).toBeGreaterThan(0);
     expect(solid.length).toBeGreaterThan(0);
     for (const k of nonSolid) {
-      expect(
-        screen.getByRole("button", { name: `Fix this gap: ${k.statement}` }),
-      ).toHaveTextContent("Fix this gap");
+      const b = fixButton(k.statement)!;
+      expect(b).toHaveTextContent("Fix this gap");
+      expect(b).toHaveAccessibleName(
+        `Fix this gap: ${fixture.topics[0]!.title}`,
+      );
+      expect(b).toHaveAccessibleDescription(k.statement);
     }
     for (const k of solid) {
-      expect(
-        screen.queryByRole("button", { name: `Fix this gap: ${k.statement}` }),
-      ).toBeNull();
+      expect(fixButton(k.statement)).toBeNull();
     }
     expect(
       screen.getAllByRole("button", { name: /^Fix this gap/ }),
@@ -70,7 +79,7 @@ describe("report resource buttons", () => {
     };
     const { unmount } = mount(createFakeController(), allSolid);
     expect(
-      screen.queryByRole("button", { name: "Practice questions" }),
+      screen.queryByRole("button", { name: /^Practice questions/ }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: /^Fix this gap/ })).toBeNull();
     expect(
@@ -80,7 +89,7 @@ describe("report resource buttons", () => {
 
     mount(createFakeController());
     expect(
-      screen.getAllByRole("button", { name: "Practice questions" }).length,
+      screen.getAllByRole("button", { name: /^Practice questions/ }).length,
     ).toBeGreaterThan(0);
   });
 
@@ -98,9 +107,7 @@ describe("report resource buttons", () => {
     const kp = fixture.topics[0]!.keyPoints.find(
       (k) => k.verdict === "missed",
     )!;
-    await user.click(
-      screen.getByRole("button", { name: `Fix this gap: ${kp.statement}` }),
-    );
+    await user.click(fixButton(kp.statement)!);
     const dialog = await screen.findByRole("dialog", { name: /Fix this gap/ });
     await within(dialog).findByText(/Photosynthesis is how plants make food/);
     expect(c.calls.resourceRequests[0]).toMatchObject({
@@ -120,13 +127,13 @@ describe("practice sheet", () => {
     ];
     mount(c);
     await user.click(
-      screen.getAllByRole("button", { name: "Practice questions" })[0]!,
+      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
     );
     const dialog = await screen.findByRole("dialog", {
       name: /Practice questions/,
     });
     const toggles = await within(dialog).findAllByRole("button", {
-      name: "Show answer",
+      name: /^Show answer to question \d+$/,
     });
     expect(toggles).toHaveLength(2);
     expect(within(dialog).getByRole("list").tagName).toBe("OL");
@@ -143,15 +150,75 @@ describe("practice sheet", () => {
     c.resourceChunks = ["Think about stomata and chlorophyll."];
     mount(c);
     await user.click(
-      screen.getAllByRole("button", { name: "Practice questions" })[0]!,
+      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
     );
     const dialog = await screen.findByRole("dialog", {
       name: /Practice questions/,
     });
     await within(dialog).findByText("Think about stomata and chlorophyll.");
     expect(
-      within(dialog).queryByRole("button", { name: "Show answer" }),
+      within(dialog).queryByRole("button", { name: /^Show answer/ }),
     ).toBeNull();
+  });
+});
+
+describe("sheet failure states", () => {
+  test("a stream with no text shows an alert with Try again, never raw error text", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = [];
+    mount(c);
+    await user.click(
+      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Rewise couldn't make these questions.");
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
+  });
+
+  test("a thrown error shows the friendly copy, not its message", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceError = new Error("HTTP 503 upstream exploded");
+    mount(c);
+    await user.click(
+      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).not.toHaveTextContent("503");
+  });
+
+  test("unparsed practice text keeps answers hidden until shown", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = [
+      "First, why green?\nAnswer: chlorophyll.\nSecond, which gas?\nAnswer: carbon dioxide.",
+    ];
+    mount(c);
+    await user.click(
+      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: /Practice questions/,
+    });
+    const toggle = await within(dialog).findByRole("button", {
+      name: "Show answers",
+    });
+    expect(within(dialog).getAllByText(/First, why green/)[0]).toBeVisible();
+    expect(dialog.textContent).toContain("chlorophyll");
+    expect(
+      within(dialog)
+        .getAllByText(/Answer: chlorophyll/)
+        .at(-1),
+    ).not.toBeVisible();
+    await user.click(toggle);
+    expect(
+      within(dialog)
+        .getAllByText(/Answer: chlorophyll/)
+        .at(-1),
+    ).toBeVisible();
   });
 });
 

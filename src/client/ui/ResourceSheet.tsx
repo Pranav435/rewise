@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ResourceRequest } from "@shared/api";
 import type { Level } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
@@ -7,9 +7,9 @@ import type { RecapPlayerOptions } from "../audio/recap-player";
 import { useSessionController } from "../session/context";
 import { Sheet } from "./Sheet";
 import { announce } from "./announce";
-import { PracticeList } from "./resources/PracticeList";
+import { PracticeFallback, PracticeList } from "./resources/PracticeList";
 import { RecapView } from "./resources/RecapView";
-import { parsePractice, questionsOnly } from "./resources/practice";
+import { parsePractice } from "./resources/practice";
 
 export type ResourceSpec =
   | { kind: "exam-answer"; topic: Topic }
@@ -99,25 +99,30 @@ export default function ResourceSheet({
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const copy = COPY[spec.kind];
+  const stopRecap = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const ac = new AbortController();
     let live = true;
+    announce(copy.busy);
     void (async () => {
+      let got = "";
       try {
         for await (const chunk of controller.streamResource(
           toRequest(spec, { level, transcript, material }),
           ac.signal,
         )) {
           if (!live) return;
+          got += chunk;
           setText((t) => t + chunk);
         }
         if (!live) return;
+        if (!got.trim()) throw new Error("empty");
         setDone(true);
         announce(copy.ready);
-      } catch (e) {
+      } catch {
         if (!live || ac.signal.aborted) return;
-        setError(e instanceof Error && e.message ? e.message : copy.fail);
+        setError(copy.fail);
       }
     })();
     return () => {
@@ -137,7 +142,7 @@ export default function ResourceSheet({
   if (error) {
     body = (
       <>
-        <p>{error}</p>
+        <p role="alert">{error}</p>
         <button type="button" className="btn" onClick={retry}>
           Try again
         </button>
@@ -157,12 +162,10 @@ export default function ResourceSheet({
     body = items ? (
       <PracticeList items={items} />
     ) : (
-      <p className="answer" aria-busy={!done}>
-        {done ? text : questionsOnly(text)}
-      </p>
+      <PracticeFallback text={text} done={done} />
     );
   } else if (spec.kind === "recap" && done) {
-    body = <RecapView text={text} speech={speech} />;
+    body = <RecapView text={text} speech={speech} stopRef={stopRecap} />;
   } else {
     body = (
       <p className="answer" aria-busy={!done}>
@@ -174,14 +177,17 @@ export default function ResourceSheet({
   return (
     <Sheet title={titleOf(spec)} onClose={onClose}>
       {spec.kind === "gap-fix" && (
-        <p className="small muted">{spec.keyPoint.statement}</p>
+        <p className="small muted kp__gap">{spec.keyPoint.statement}</p>
       )}
       {body}
       {!text && !error && <span className="visually-hidden">{copy.busy}</span>}
       <button
         type="button"
         className="btn btn--outline btn--block"
-        onClick={onClose}
+        onClick={() => {
+          stopRecap.current?.();
+          onClose();
+        }}
       >
         Close
       </button>

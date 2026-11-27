@@ -109,9 +109,55 @@ describe("recap player", () => {
     p.play();
     const first = f.spoken[0]!;
     p.stop();
-    expect(f.log.at(-1)).toBe("cancel");
+    expect(f.log.slice(-2)).toEqual(["cancel", "resume"]);
     first.onstart?.();
     first.onerror?.();
     expect(p.getSnapshot()).toEqual({ state: "idle", index: -1 });
+  });
+
+  test("Pause then Stop resumes the synth after cancel, and play() also resumes after cancel", () => {
+    const f = fakeSynth();
+    const p = createRecapPlayer(TEXT, f);
+    p.play();
+    p.pause();
+    f.log.length = 0;
+    p.stop();
+    expect(f.log).toEqual(["cancel", "resume"]);
+    f.log.length = 0;
+    p.play();
+    expect(f.log.slice(0, 2)).toEqual(["cancel", "resume"]);
+  });
+
+  test("a live error cancels the rest of the queue and goes idle", () => {
+    const f = fakeSynth();
+    const p = createRecapPlayer(TEXT, f);
+    p.play();
+    f.log.length = 0;
+    f.spoken[1]!.onerror?.();
+    expect(f.log).toContain("cancel");
+    expect(p.getSnapshot().state).toBe("idle");
+  });
+
+  test("falls back to lang en-IN with no voice and re-picks on voiceschanged", () => {
+    const f = fakeSynth();
+    let changed: (() => void) | null = null;
+    const voices: VoiceLike[] = [];
+    f.synth.getVoices = () => voices;
+    f.synth.addEventListener = (_t, l) => void (changed = l);
+    const p = createRecapPlayer(TEXT, f);
+    p.play();
+    expect(f.spoken[0]!.lang).toBe("en-IN");
+    expect(f.spoken[0]!.voice).toBeNull();
+    p.stop();
+    voices.push({ lang: "hi-IN" });
+    changed!();
+    p.play();
+    expect(f.spoken[0]!.lang).toBe("hi-IN");
+  });
+
+  test("splits on the Devanagari danda", () => {
+    expect(splitSentences("Pehla vakya। Doosra vakya॥ Teesra.")).toHaveLength(
+      3,
+    );
   });
 });
