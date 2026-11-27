@@ -264,14 +264,16 @@ export const MaterialOutputSchema = z.object({
 export type MaterialOutput = z.infer<typeof MaterialOutputSchema>;
 
 /** The caller appends the image or PDF content block after the text block. */
-export function materialPrompt(input: { level: Level; fileName: string; kind: "pdf" | "image" }): PromptParts {
-  const system = `You read a student's study material (a photo of notes or a textbook page, or a PDF) so that Rewise can later check the student's spoken explanation against it.
+export function materialPrompt(input: { level: Level; fileName: string; kind: "pdf" | "image" | "link"; url?: string }): PromptParts {
+  const system = `You read a student's study material (a photo of notes or a textbook page, a PDF, the readable text of a web page, or a video's caption transcript) so that Rewise can later check the student's spoken explanation against it.
 
 Extract:
 - title: what the material covers.
 - topics: the textbook-style topics it covers.
 - facts: every checkable fact, definition, process step, cause, effect, number, date, name, example and experimental result it states, one per item, self-contained, in English, up to 80. Keep specific details exactly as written (numbers, units, names, readings), even if they are unusual or go beyond general knowledge — the student was taught these. Translate Hindi to English. Skip page furniture (headers, page numbers, exercise numbering).
-- If the image is unreadable or contains no study content, return an empty facts list and say so in the title.
+- For a web page, ignore menus, adverts, cookie notices, comments and links lists; use only the article's study content.
+- For a video transcript, captions are informal and may be auto-generated with errors: extract the facts the speaker teaches, not their filler.
+- If the material is unreadable or contains no study content, return an empty facts list and say so in the title.
 
 Return only the structured output.`;
   return {
@@ -279,7 +281,7 @@ Return only the structured output.`;
     content: [
       {
         type: "text",
-        text: `${levelLine(input.level)}\nFile: ${input.fileName} (${input.kind}). The material follows.`,
+        text: `${levelLine(input.level)}\n${input.kind === "link" ? `Link: ${input.url ?? input.fileName}` : `File: ${input.fileName} (${input.kind})`}. The material follows.`,
       },
     ],
   };

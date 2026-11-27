@@ -46,6 +46,8 @@ export interface SessionController {
   subscribeMaterial(listener: () => void): () => void;
   /** Downscales images client-side, uploads, stores the digest. Resolves when ready or errored. */
   attachMaterial(file: File): Promise<void>;
+  /** P1: grounds the report in a web page or a YouTube video's captions; same states as attachMaterial. */
+  attachLink(url: string): Promise<void>;
   clearMaterial(): void;
 
   /** Provider modes from /api/config; null until loaded or when offline. */

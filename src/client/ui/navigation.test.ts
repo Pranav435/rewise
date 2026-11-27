@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SessionEvent, SessionStatus } from "@shared/session";
-import { installNavigation, registerSheet, screenOf, type Navigation } from "./navigation";
+import {
+  closeHomeSubview,
+  installNavigation,
+  isHomeSubviewOpen,
+  openHomeSubview,
+  registerSheet,
+  screenOf,
+  type Navigation,
+} from "./navigation";
 
 let status: SessionStatus;
 let dispatch: ReturnType<typeof vi.fn<(e: SessionEvent) => void>>;
@@ -74,5 +82,56 @@ describe("navigation", () => {
   test("on home, back is left to the browser", () => {
     pop();
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  describe("home sessions sub-view", () => {
+    test("opening pushes one entry; back closes it and the app stays open", () => {
+      const push = vi.spyOn(window.history, "pushState");
+      openHomeSubview();
+      openHomeSubview(); // idempotent
+      expect(isHomeSubviewOpen()).toBe(true);
+      expect(push).toHaveBeenCalledTimes(1);
+      pop();
+      expect(isHomeSubviewOpen()).toBe(false);
+      expect(dispatch).not.toHaveBeenCalled();
+      push.mockRestore();
+    });
+
+    test("the visible Back button goes through history.back", () => {
+      const back = vi.spyOn(window.history, "back").mockImplementation(() => pop());
+      openHomeSubview();
+      closeHomeSubview();
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(isHomeSubviewOpen()).toBe(false);
+      back.mockRestore();
+    });
+
+    test("an open sheet closes before the sub-view and the entry is restored", () => {
+      openHomeSubview();
+      const close = vi.fn();
+      const off = registerSheet(close);
+      const push = vi.spyOn(window.history, "pushState");
+      pop();
+      expect(close).toHaveBeenCalled();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(isHomeSubviewOpen()).toBe(true);
+      off();
+      pop();
+      expect(isHomeSubviewOpen()).toBe(false);
+      push.mockRestore();
+    });
+
+    test("a report opened from the sub-view returns to it", () => {
+      openHomeSubview();
+      status = "report";
+      nav.sync();
+      pop();
+      expect(dispatch).toHaveBeenCalledWith({ type: "CLOSE" });
+      expect(isHomeSubviewOpen()).toBe(true);
+      status = "idle";
+      nav.sync();
+      pop(); // back from the list
+      expect(isHomeSubviewOpen()).toBe(false);
+    });
   });
 });

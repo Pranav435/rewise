@@ -1,0 +1,126 @@
+import { expect, test, type Page } from "@playwright/test";
+import fixtureRaw from "../fixtures/reports/g01-photosynthesis.report.json" with { type: "json" };
+import {
+  expectFixture1CallOuts,
+  peekUntil,
+  reportHeading,
+  runSessionToReport,
+  startSession,
+  stopSession,
+  waitForReport,
+} from "./helpers/steps";
+
+const sessionsHeading = (page: Page) => page.getByRole("heading", { name: "Your sessions" });
+const rows = (page: Page) =>
+  page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Delete session/ }) });
+
+test("P1 history: two sessions, newest first, open the older, back, delete one", async ({ page }) => {
+  await runSessionToReport(page);
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(sessionsHeading(page)).toBeVisible();
+  await expect(rows(page)).toHaveCount(1);
+
+  await startSession(page);
+  await peekUntil(page, "stomata kya karte hain");
+  await stopSession(page);
+  await waitForReport(page);
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(rows(page)).toHaveCount(2);
+
+  // Open the older row's report, then go back to the list.
+  await rows(page).nth(1).getByRole("button").first().click();
+  await expect(reportHeading(page)).toHaveText("Your report");
+  await expectFixture1CallOuts(page);
+  await page.goBack();
+  await expect(sessionsHeading(page)).toBeVisible();
+  await expect(rows(page)).toHaveCount(2);
+
+  // Delete the newest: confirm sheet, then one row remains and focus is on the list heading.
+  await page.getByRole("button", { name: /^Delete session from .*\(1 of 2\)$/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Delete this session?" });
+  await expect(sheet).toContainText("Its transcript and report are removed from this phone.");
+  await sheet.getByRole("button", { name: "Delete" }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(sessionsHeading(page)).toBeFocused();
+  await expect(page.locator("#rewise-announcer")).toHaveText("Session deleted.");
+
+  await page.reload();
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("P1 history: 200 worst-case sessions, full list, no overflow at 360 px and 200% text", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Got it" }).click();
+  await page.getByRole("radio", { name: "Class 10" }).check();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Start session" })).toBeVisible();
+
+  const report = fixtureRaw;
+  await page.evaluate(async (base) => {
+    const titles = [
+      "Photosynthesis".repeat(30),
+      "प्रकाश संश्लेषण और पौधों में श्वसन की प्रक्रिया का विस्तृत वर्णन और उदाहरण",
+      "Respiration, Digestion, Excretion, Circulation, Reproduction, Heredity",
+      "A",
+    ];
+    const open = indexedDB.open("rewise");
+    const db: IDBDatabase = await new Promise((res, rej) => {
+      open.onsuccess = () => res(open.result);
+      open.onerror = () => rej(open.error);
+    });
+    const tx = db.transaction(["sessions", "reports"], "readwrite");
+    const now = Date.now();
+    for (let i = 0; i < 200; i++) {
+      const id = `w${i}`;
+      const pending = i % 9 === 4;
+      tx.objectStore("sessions").put({
+        id,
+        startedAt: now - Math.floor(i / 2) * 3_600_000,
+        endedAt: now,
+        durationMs: i === 3 ? 10_000 : 7_200_000,
+        level: "class-10",
+        status: pending ? "pending-analysis" : "analysed",
+        gaps: [],
+        material: null,
+        doubtCount: 0,
+        title: pending ? null : titles[i % titles.length],
+      });
+      if (!pending) {
+        const topics = Array.from({ length: 6 }, (_, k) => ({ ...base.topics[0], id: `t${k}`, band: k % 4 }));
+        tx.objectStore("reports").put({ sessionId: id, savedAt: now - i, report: { ...base, sessionId: id, topics } });
+      }
+    }
+    await new Promise((res) => (tx.oncomplete = res));
+    db.close();
+  }, report);
+  await page.reload();
+  await expect(sessionsHeading(page)).toBeVisible();
+
+  const overflow = () =>
+    page.evaluate(() => {
+      const doc = document.documentElement;
+      const bad: string[] = [];
+      for (const el of document.querySelectorAll<HTMLElement>(".session-row, .session-row *")) {
+        const parent = el.parentElement;
+        if (parent && el.getBoundingClientRect().right > parent.getBoundingClientRect().right + 1)
+          bad.push(el.className || el.tagName);
+      }
+      return { page: doc.scrollWidth - doc.clientWidth, bad };
+    });
+  expect(await overflow()).toEqual({ page: 0, bad: [] });
+
+  await page.getByRole("button", { name: "See all sessions" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Your sessions" })).toBeFocused();
+  await expect(rows(page)).toHaveCount(200);
+  expect(await overflow()).toEqual({ page: 0, bad: [] });
+
+  // 200% text
+  await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+  expect(await overflow()).toEqual({ page: 0, bad: [] });
+  const tap = await rows(page).first().getByRole("button").first().boundingBox();
+  expect(tap!.height).toBeGreaterThanOrEqual(48);
+
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Start session" })).toBeVisible();
+});

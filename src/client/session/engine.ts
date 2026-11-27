@@ -712,6 +712,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
       materialListeners.add(listener);
       return () => materialListeners.delete(listener);
     },
+    // P1 link grounding: placeholder until WP-P1C implements it.
+    async attachLink(url) {
+      setMaterial({ status: "error", fileName: url, message: "Links aren't supported yet." });
+    },
     async attachMaterial(file) {
       const gen = materialGen;
       setMaterial({ status: "uploading", fileName: file.name });

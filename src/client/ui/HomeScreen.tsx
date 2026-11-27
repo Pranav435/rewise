@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ConfigResponse } from "@shared/api";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
-import type { Report } from "@shared/report";
-import type { Settings } from "@shared/storage";
+import type { Settings, SessionRecord } from "@shared/storage";
 import { useMaterialState, useOrphan, useSessionController } from "../session/context";
 import { IconMic, IconPaperclip, IconChevron } from "./icons";
-import { announce } from "./announce";
+import { closeHomeSubview, isHomeSubviewOpen, openHomeSubview, subscribeHomeSubview } from "./navigation";
+import { SessionRows } from "./history/SessionList";
+import { useDeleteSession } from "./history/useDeleteSession";
+import { useSessionHistory } from "./history/useSessionHistory";
 import { UpdateReady } from "./install/UpdateReady";
 
 /**
@@ -13,6 +15,7 @@ import { UpdateReady } from "./install/UpdateReady";
  * inline script once the student has dismissed it). The flag below lets React's first frame and the shell agree
  * before IndexedDB answers, so nothing shifts when React takes over.
  */
+const HOME_ROWS = 3;
 const NOTE_SEEN_KEY = "rewise:privacy-note-seen";
 function rememberNoteSeen(): void {
   try {
@@ -23,7 +26,11 @@ function rememberNoteSeen(): void {
 }
 
 function formatStart(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return new Date(ms).toLocaleString(undefined, {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 function ClassPicker({ current, onDone }: { current: Level | null; onDone: (saved: Level | null) => void }) {
@@ -74,15 +81,6 @@ function MaterialControl() {
   const controller = useSessionController();
   const material = useMaterialState();
   const inputRef = useRef<HTMLInputElement>(null);
-  const prev = useRef(material.status);
-
-  useEffect(() => {
-    if (prev.current !== material.status) {
-      if (material.status === "ready") announce("Notes ready.");
-      if (material.status === "error") announce("Rewise couldn't use that file.");
-      prev.current = material.status;
-    }
-  }, [material.status]);
 
   function onChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -149,13 +147,22 @@ export default function HomeScreen() {
   const controller = useSessionController();
   const orphan = useOrphan();
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [latest, setLatest] = useState<Report | null | undefined>(undefined);
   const [config, setConfig] = useState<ConfigResponse | null>(() => controller.getConfig());
   const [editingLevel, setEditingLevel] = useState(false);
   // True only when the static shell showed its privacy note; false in tests and after React has taken over.
   const [shellNote, setShellNote] = useState(() => document.getElementById("shell-note") !== null);
   const showNote = settings ? !settings.privacyNoteSeen : shellNote;
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const sessionsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const seeAllRef = useRef<HTMLButtonElement>(null);
+  const allView = useSyncExternalStore(subscribeHomeSubview, isHomeSubviewOpen, () => false);
+  const wasAllView = useRef(allView);
+  const history = useSessionHistory(allView ? Infinity : HOME_ROWS);
+  const sessions = history.sessions;
+  const del = useDeleteSession(history.refresh, () => {
+    const el = sessionsHeadingRef.current ?? headingRef.current;
+    el?.focus({ preventScroll: true });
+  });
   const startRef = useRef<HTMLButtonElement>(null);
   // The "Start session" app shortcut opens /?start=1. A tap is still needed: audio needs a gesture.
   const [startIntent] = useState(() => new URLSearchParams(window.location.search).get("start") === "1");
@@ -167,7 +174,6 @@ export default function HomeScreen() {
       if (s.privacyNoteSeen) rememberNoteSeen();
       setSettings(s);
     });
-    void controller.history.getLatestReport().then((r) => live && setLatest(r));
     return () => {
       live = false;
     };
@@ -187,7 +193,12 @@ export default function HomeScreen() {
   }, [controller, config]);
 
   useEffect(() => {
-    (startIntent ? startRef.current : headingRef.current)?.focus({ preventScroll: true });
+    const target = isHomeSubviewOpen()
+      ? sessionsHeadingRef.current
+      : startIntent
+        ? startRef.current
+        : headingRef.current;
+    target?.focus({ preventScroll: true });
   }, [startIntent]);
 
   const level = settings?.level ?? null;
@@ -200,9 +211,53 @@ export default function HomeScreen() {
     await controller.settings.save({ privacyNoteSeen: true });
   }
 
-  async function openLatest() {
-    const r = await controller.history.getLatestReport();
+  async function openSession(session: SessionRecord) {
+    const r = await controller.history.getReport(session.id);
     if (r) controller.dispatch({ type: "OPEN_REPORT", report: r });
+  }
+
+  // Focus: entering the full list lands on its heading; leaving it lands back on "See all sessions".
+  useEffect(() => {
+    if (allView && !wasAllView.current) sessionsHeadingRef.current?.focus({ preventScroll: true });
+    if (!allView && wasAllView.current) (seeAllRef.current ?? headingRef.current)?.focus({ preventScroll: true });
+    wasAllView.current = allView;
+  }, [allView]);
+
+  // Deleting the last session while in the full list: nothing left to show, go home.
+  useEffect(() => {
+    if (allView && sessions && sessions.length === 0) closeHomeSubview();
+  }, [allView, sessions]);
+
+  if (allView && !pickingLevel) {
+    return (
+      <main className="screen">
+        <div className="screen__body">
+          <div className="subview-head">
+            <button type="button" className="btn btn--quiet" onClick={closeHomeSubview}>
+              <span className="back-icon" aria-hidden="true">
+                <IconChevron />
+              </span>
+              Back
+            </button>
+          </div>
+          <section aria-labelledby="sessions-heading" className="sessions">
+            <h1 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
+              Your sessions
+            </h1>
+            {sessions && (
+              <SessionRows
+                sessions={sessions}
+                reports={history.reports}
+                now={history.now}
+                onOpen={(s) => void openSession(s)}
+                onDelete={del.request}
+              />
+            )}
+          </section>
+        </div>
+        {del.sheet}
+      </main>
+    );
   }
 
   if (pickingLevel) {
@@ -259,22 +314,29 @@ export default function HomeScreen() {
 
         <MaterialControl />
 
-        {latest === null && (
+        {sessions && sessions.length === 0 && (
           <button type="button" className="btn btn--quiet" onClick={() => controller.openSampleReport()}>
             See a sample report
           </button>
         )}
-        {latest && (
-          <button type="button" className="card card--link" onClick={() => void openLatest()}>
-            <span className="row row--between">
-              <span>
-                <span className="small muted">Last report</span>
-                <br />
-                <span className="card__title">{latest.topics[0]?.title ?? "Your last session"}</span>
-              </span>
-              <IconChevron />
-            </span>
-          </button>
+        {sessions && sessions.length > 0 && (
+          <section aria-labelledby="sessions-heading" className="sessions">
+            <h2 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
+              Your sessions
+            </h2>
+            <SessionRows
+              sessions={sessions.slice(0, HOME_ROWS)}
+              reports={history.reports}
+              now={history.now}
+              onOpen={(s) => void openSession(s)}
+              onDelete={del.request}
+            />
+            {sessions.length > HOME_ROWS && (
+              <button type="button" className="btn btn--outline btn--block" ref={seeAllRef} onClick={openHomeSubview}>
+                See all sessions
+              </button>
+            )}
+          </section>
         )}
         {config?.speech === "mock" && <p className="small muted">Demo mode: speech is simulated</p>}
         <UpdateReady />
@@ -297,6 +359,7 @@ export default function HomeScreen() {
           Start session
         </button>
       </div>
+      {del.sheet}
     </main>
   );
 }
@@ -305,8 +368,8 @@ function PrivacyNote({ onDismiss }: { onDismiss: () => void }) {
   return (
     <section className="card" aria-label="Privacy">
       <p className="small">
-        Rewise listens only while a session is running. Your voice goes to a speech service to become text and is
-        not kept; transcripts and reports stay on this phone.
+        Rewise listens only while a session is running. Your voice goes to a speech service to become text and is not
+        kept; transcripts and reports stay on this phone.
       </p>
       <div className="row">
         <button type="button" className="btn btn--outline" onClick={onDismiss}>

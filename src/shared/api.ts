@@ -70,6 +70,28 @@ export type SpeechTokenResponse = z.infer<typeof SpeechTokenResponseSchema>;
 export const MaterialResponseSchema = z.object({ digest: MaterialDigestSchema });
 export type MaterialResponse = z.infer<typeof MaterialResponseSchema>;
 
+// ---------------------------------------------------------------- POST /api/material/link (P1)
+
+/**
+ * JSON `{ url, sessionId, level }`. The server fetches the URL itself and digests it like a file:
+ * - YouTube (youtube.com/watch, youtu.be, youtube.com/shorts): the video's caption track (English or
+ *   Hindi, auto-generated allowed) becomes the text; no captions → 415 unsupported_media
+ *   "This video has no captions Rewise can read."
+ * - Any other http(s) URL: text/html or text/plain only, ≤ LINK_MAX_BYTES, readable text extracted
+ *   (scripts, styles, nav, footer removed), capped at LINK_MAX_TEXT_CHARS.
+ * Safety: http/https only; no credentials in the URL; hosts that are localhost, *.local, *.internal,
+ * IP literals in private/loopback/link-local ranges are refused (400 bad_request); at most
+ * LINK_MAX_REDIRECTS redirects, each re-checked; LINK_FETCH_TIMEOUT_MS timeout → 502 upstream_unavailable.
+ * The server stores nothing and logs only the host, sizes and timings.
+ * Response: MaterialResponse with digest.kind "link", digest.url set, pages null.
+ */
+export const MaterialLinkRequestSchema = z.object({
+  url: z.string().min(1).max(2048),
+  sessionId: z.string().min(1),
+  level: LevelSchema,
+});
+export type MaterialLinkRequest = z.infer<typeof MaterialLinkRequestSchema>;
+
 // ---------------------------------------------------------------- POST /api/analyse
 
 export const AnalyseRequestSchema = z.object({
@@ -144,6 +166,7 @@ export const API_ROUTES = {
   config: "/api/config",
   speechToken: "/api/speech/token",
   material: "/api/material",
+  materialLink: "/api/material/link",
   analyse: "/api/analyse",
   resource: "/api/resource",
 } as const;

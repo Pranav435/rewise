@@ -4,7 +4,7 @@ import { expectFixture1CallOuts, reportHeading, runSessionToReport } from "./hel
 test("AC9: the latest report survives a reload", async ({ page }) => {
   await runSessionToReport(page);
   await page.reload();
-  await page.getByRole("button", { name: /Last report/ }).click();
+  await page.getByRole("button", { name: /Photosynthesis/ }).first().click();
   await expect(reportHeading(page)).toHaveText("Your report");
   await expectFixture1CallOuts(page);
 });
@@ -19,7 +19,7 @@ test("AC9: the latest report is readable on an offline relaunch", async ({ page,
   test.fixme(!controlled, "SW registration lands with WP-F");
   await context.setOffline(true);
   await page.reload();
-  await page.getByRole("button", { name: /Last report/ }).click();
+  await page.getByRole("button", { name: /Photosynthesis/ }).first().click();
   await expect(reportHeading(page)).toHaveText("Your report");
   await expectFixture1CallOuts(page);
 });

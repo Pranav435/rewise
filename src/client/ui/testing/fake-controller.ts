@@ -17,6 +17,7 @@ export interface FakeController extends SessionController {
     discardOrphan: number;
     clearMaterial: number;
     attached: File[];
+    links: string[];
     saved: Array<Partial<Settings>>;
     resourceRequests: ResourceRequest[];
     deleted: string[];
@@ -61,6 +62,7 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       discardOrphan: 0,
       clearMaterial: 0,
       attached: [],
+      links: [],
       saved: [],
       resourceRequests: [],
       deleted: [],
@@ -97,6 +99,9 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
     },
     async attachMaterial(file) {
       c.calls.attached.push(file);
+    },
+    async attachLink(url) {
+      c.calls.links.push(url);
     },
     clearMaterial() {
       c.calls.clearMaterial++;
