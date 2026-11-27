@@ -75,6 +75,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+3:35 WP-P2A committed (8bd8878). No further P2 work (stability over scope: multiple materials would change the analyse contract late; more language pairs would need new prompts, fixtures and evals).
 - T+3:45 Full e2e regression (post-P2): 84 pass, 4 skip, 3 flaky (webkit retried: a11y report, AC5e, AC9 reload), 1 fail (AC1 chromium env).
 - T+3:46 SECURITY REVIEW link fetcher: FAIL on 1 high — quadratic CPU in the HTML extractor (unmatched closing tags; 2 MB ≈ minutes of Worker CPU). SSRF checks otherwise sound (IPv4 forms, mapped IPv6, userinfo, schemes, redirects re-checked, streaming size cap, shared timeout). Medium: no rate limits anywhere — owner decision 19 (open), kept; handoff will say to add a rate-limit binding before any public deploy. Lows taken: ports 80/443 only, linear caption parser, doc IP ranges, JSON content-type check, page text fenced + prompt instruction (orchestrator edited prompts.ts). WP-S1 dispatched.
+- T+3:55 WP-S1 committed: adversarial 2 MB HTML now 23–47 ms (was ≈ minutes); captions 18 ms. Test change: link safety test that accepted :8080 now asserts :80/:443 — the policy deliberately allows only default ports (security review low #4). Two app tests now send Content-Type: application/json (new requireJson middleware).
 
 ## Packages
 | Package | Owner files | Status |
