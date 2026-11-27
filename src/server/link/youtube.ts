@@ -3,7 +3,7 @@
  * Unofficial and fragile by nature; anything unexpected (consent page, bot check, no tracks,
  * empty caption body) is reported as "no captions Rewise can read".
  */
-import { LINK_MAX_TEXT_CHARS } from "@shared/material";
+import { LINK_MAX_BYTES, LINK_MAX_TEXT_CHARS } from "@shared/material";
 import { fetchGuarded, LinkError, noCaptions, type LinkFetchDeps } from "./fetch";
 import { parseSafeUrl } from "./safety";
 import { capText, collapseSpace, decodeEntities } from "./text";
@@ -94,10 +94,39 @@ export function parseCaptions(body: string): string {
       if (collapseSpace(line)) parts.push(collapseSpace(line));
     }
   } else {
-    for (const m of trimmed.matchAll(/<(text|p)\b[^>]*>([\s\S]*?)<\/\1>/g)) {
+    // Linear indexOf scan (no backtracking regex). Bounded to LINK_MAX_BYTES.
+    const xml = trimmed.length > LINK_MAX_BYTES ? trimmed.slice(0, LINK_MAX_BYTES) : trimmed;
+    let pos = 0;
+    const exhausted = new Set<string>(); // tags with no closing tag left: never search for them again
+    while (pos < xml.length) {
+      const lt = xml.indexOf("<", pos);
+      if (lt < 0) break;
+      const m = /^<(text|p)(?=[\s>/])/.exec(xml.slice(lt, lt + 8));
+      if (!m) {
+        pos = lt + 1;
+        continue;
+      }
+      const tagName = m[1]!;
+      if (exhausted.has(tagName)) {
+        pos = lt + 1;
+        continue;
+      }
+      const gt = xml.indexOf(">", lt);
+      if (gt < 0) break;
+      if (xml[gt - 1] === "/") {
+        pos = gt + 1;
+        continue;
+      }
+      const close = xml.indexOf(`</${tagName}>`, gt + 1);
+      if (close < 0) {
+        exhausted.add(tagName);
+        pos = gt + 1;
+        continue;
+      }
       // caption XML is escaped twice: &amp;#39; -> &#39; -> '
-      const line = collapseSpace(decodeEntities(decodeEntities(m[2]!.replace(/<[^>]+>/g, ""))));
+      const line = collapseSpace(decodeEntities(decodeEntities(xml.slice(gt + 1, close).replace(/<[^>]+>/g, ""))));
       if (line) parts.push(line);
+      pos = close + tagName.length + 3;
     }
   }
   return parts.join(" ");

@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import {
   API_ROUTES,
@@ -93,6 +94,13 @@ export function createApp(options: AppOptions = {}) {
     retryable = false,
   ) => c.json(errorBody(error, message, retryable), status);
 
+  /** JSON routes only: browsers cannot send a cross-site application/json POST without a CORS preflight. */
+  const requireJson = createMiddleware(async (c, next) => {
+    const type = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+    if (type !== "application/json") return fail(c, 415, "unsupported_media", "Send the request as application/json.");
+    await next();
+  });
+
   const tooLarge = (c: Context) => fail(c, 413, "too_large", "That request is too large.");
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
 
@@ -146,7 +154,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ analyse (NDJSON)
-  app.post("/api/analyse", limit(ANALYSE_BODY_LIMIT), async (c) => {
+  app.post("/api/analyse", requireJson, limit(ANALYSE_BODY_LIMIT), async (c) => {
     let json: unknown;
     try {
       json = await c.req.json();
@@ -245,7 +253,8 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ material from a link (P1)
-  app.post(API_ROUTES.materialLink, limit(LINK_BODY_LIMIT), async (c) => {
+  // No auth or rate limiting by design (open URL); a Workers rate-limiting binding (`ratelimit` in wrangler config, checked here before fetching) would go in front of this route.
+  app.post(API_ROUTES.materialLink, requireJson, limit(LINK_BODY_LIMIT), async (c) => {
     let json: unknown;
     try {
       json = await c.req.json();
@@ -284,7 +293,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ resource (text/plain stream)
-  app.post("/api/resource", limit(RESOURCE_BODY_LIMIT), async (c) => {
+  app.post("/api/resource", requireJson, limit(RESOURCE_BODY_LIMIT), async (c) => {
     let json: unknown;
     try {
       json = await c.req.json();

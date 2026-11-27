@@ -535,11 +535,12 @@ export async function digestLink(link: LinkSource, level: Level, deps: AnalysisD
     "material",
     {
       system: prompt.system,
-      content: [...prompt.content, { type: "text", text: `Title: ${link.title ?? ""}\nURL: ${link.url}\n\n${link.text}` }],
+      content: [...prompt.content, { type: "text", text: `Title: ${link.title ?? ""}\nURL: ${link.url}\n\n<page_text>\n${link.text.replace(/<\/page_text>/gi, "<\\/page_text>")}\n</page_text>` }],
     },
     MaterialOutputSchema,
     "low",
     MAX_TOKENS.material,
+    AbortSignal.timeout(60_000),
   );
   const facts = out.facts
     .filter((f) => f.text.trim())

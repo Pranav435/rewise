@@ -20,6 +20,10 @@ const BLOCK = new Set([
 ]);
 const HEADING = /^h[1-6]$/;
 const MIN_MAIN_CHARS = 80;
+/** Nesting deeper than this is not tracked (pushes ignored), keeping every close tag O(1). */
+const MAX_STACK_DEPTH = 256;
+/** After this many tags the remainder of the page is taken as plain text. */
+const MAX_TAGS = 200_000;
 
 interface Block {
   text: string;
@@ -36,6 +40,8 @@ export function extractReadableText(html: string, maxChars = LINK_MAX_TEXT_CHARS
   const lower = html.toLowerCase();
   const blocks: Block[] = [];
   const stack: string[] = [];
+  const openCount = new Map<string, number>(); // tag name -> occurrences currently on the stack
+  let tagCount = 0;
   let dropAt = -1; // stack index of the dropped element we are inside, or -1
   let mainDepth = 0;
   let title: string | null = null;
@@ -56,10 +62,12 @@ export function extractReadableText(html: string, maxChars = LINK_MAX_TEXT_CHARS
     cur.text += decodeEntities(raw);
   };
   const pop = (name: string) => {
-    const idx = stack.lastIndexOf(name);
-    if (idx < 0) return;
+    if (!openCount.get(name)) return; // unmatched close: O(1) no-op
+    const idx = stack.lastIndexOf(name); // bounded by MAX_STACK_DEPTH
     for (let i = stack.length - 1; i >= idx; i--) {
-      if (stack[i] === "article" || stack[i] === "main") mainDepth = Math.max(0, mainDepth - 1);
+      const t = stack[i]!;
+      if (t === "article" || t === "main") mainDepth = Math.max(0, mainDepth - 1);
+      openCount.set(t, (openCount.get(t) ?? 1) - 1);
     }
     stack.length = idx;
     if (dropAt >= idx) dropAt = -1;
@@ -74,6 +82,10 @@ export function extractReadableText(html: string, maxChars = LINK_MAX_TEXT_CHARS
       break;
     }
     if (lt > i) addText(html.slice(i, lt));
+    if (++tagCount > MAX_TAGS) {
+      addText(html.slice(lt)); // tag budget spent: the rest is plain text
+      break;
+    }
     if (html.startsWith("<!--", lt)) {
       const end = html.indexOf("-->", lt + 4);
       i = end < 0 ? n : end + 3;
@@ -105,7 +117,7 @@ export function extractReadableText(html: string, maxChars = LINK_MAX_TEXT_CHARS
 
     if (closing) {
       if (BLOCK.has(name) || HEADING.test(name) || name === "li") flush();
-      if (dropAt < 0 || stack.lastIndexOf(name) >= dropAt) pop(name);
+      if (dropAt < 0 || ((openCount.get(name) ?? 0) > 0 && stack.lastIndexOf(name) >= dropAt)) pop(name);
       continue;
     }
 
@@ -133,7 +145,9 @@ export function extractReadableText(html: string, maxChars = LINK_MAX_TEXT_CHARS
     }
     if (selfClosing) continue;
 
+    if (stack.length >= MAX_STACK_DEPTH) continue; // too deep: ignore the push, keep counting text
     stack.push(name);
+    openCount.set(name, (openCount.get(name) ?? 0) + 1);
     if (name === "article" || name === "main") mainDepth++;
     if (dropAt < 0 && DROP.has(name) && !(name === "header" && mainDepth > 0)) {
       flush();

@@ -144,7 +144,7 @@ describe("POST /api/analyse", () => {
   }, 15_000);
 
   it("rejects invalid JSON and contract violations with 400 bad_request", async () => {
-    const bad = await app.request("/api/analyse", { method: "POST", body: "{nope" }, { FORCE_MOCK: "1" });
+    const bad = await app.request("/api/analyse", { method: "POST", headers: { "content-type": "application/json" }, body: "{nope" }, { FORCE_MOCK: "1" });
     expect(bad.status).toBe(400);
     expect(await bad.json()).toMatchObject({ error: "bad_request" });
     const res = await post(app, "/api/analyse", { sessionId: "x" });
