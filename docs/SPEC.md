@@ -90,3 +90,23 @@ Max session 30 min (`MAX_SESSION_MS = 1_800_000`), transcript max 12 000 words. 
 
 ## 6. Work packages
 See `docs/RUNLOG.md` for dispatch and status.
+
+## 7. Contract changes made during the run (all logged in RUNLOG with reasons)
+
+- Insufficient rule: word-based only (< 20 words). Fixture 1 is ~11 s of speech and must get a full report.
+- Key points per topic: prompt targets 3–8; the report schema accepts 1–8 at the boundary (invariant 3 outranks the target).
+- Evidence: an exact (normalised) match stores the transcript's own span, so stored evidence is always a literal substring.
+- Session reducer: SEGMENT accepted while `stopping` (the recogniser's final flush; never acknowledged); duplicate segment ids ignored; CLOSE accepted while `analysing` (the session is already saved as pending-analysis; the engine's pending queue finishes it); REANALYSE (report → analysing after notes are attached).
+- Controller additions: `resume()`, `retryAnalysis()`, orphan queue (`getOrphan/subscribeOrphan/finishOrphan/discardOrphan`), `streamResource`, `history.delete/subscribe`, `attachLink`.
+- Material: kind `link` (web page or YouTube captions) with `url`; `POST /api/material/link` with http/https only, ports 80/443, private/loopback/link-local/documentation addresses and local suffixes refused, ≤ 3 redirects each re-checked, 8 s timeout, 2 MB cap, 40,000 text characters; page text fenced as untrusted data in the digest prompt.
+- Sample report: every resource for it is canned (fixtures/resources/g01-*.txt) and never touches the network.
+- Capture: 3 s start watchdog (stalled start → interrupted); digital-silence pause only after 20 s of exact zeros, auto-resume when sound returns, gap back-dated; recovery frames never stamped inside a gap.
+- Gaps shown in the report only when ≥ 3 s.
+- Build: `.dev.vars` is synced before every build because `vite preview` reads the copy the build places in `dist/`; e2e sets FORCE_MOCK at build time.
+- Not done by decision: no rate limiting or access code (decision 19, open URL); no "Listening paused" announcement on interruption (§8: nothing announced between start and stop).
+
+## 8. Scope delivered
+
+- P0: all 8 items.
+- P1 (owner's order): gap fixes; practice questions; session history; two-minute audio recap (device voice); YouTube and web-link grounding.
+- P2: share or export a report. Not done: multiple materials per session, more language pairs.
