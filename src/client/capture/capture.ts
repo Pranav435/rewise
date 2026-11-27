@@ -8,12 +8,12 @@
  *   connect when both resolve. Both are still started synchronously in the tap's call stack.
  * - The worklet resamples from the context's real sampleRate (it is not always what we ask for).
  * - Tracks can be muted by the OS after an interruption while still reporting live, so sustained
- *   digital silence and a frame-stall watchdog also count as interruptions.
+ *   digital silence (20 s, auto-recovering) and a frame-stall watchdog also count as interruptions.
  */
 import { CAPTURE_FRAME_MS } from "@shared/config";
 import type { InterruptionReason } from "@shared/session";
 import workletUrl from "./pcm-worklet.ts?worker&url";
-import { InterruptionTracker, SilenceDetector } from "./interruption";
+import { DIGITAL_SILENCE_MS, InterruptionTracker, SilenceDetector } from "./interruption";
 
 /**
  * Audio objects created inside the PRIME_CONTINUE tap (iOS requires the AudioContext to be
@@ -92,7 +92,7 @@ export function createCapture(options: CaptureOptions): Capture {
     (reason) => options.onInterrupted(reason),
     () => options.onRecovered(),
   );
-  const silence = new SilenceDetector(3000);
+  const silence = new SilenceDetector(DIGITAL_SILENCE_MS);
 
   const teardown = async (): Promise<void> => {
     stopped = true;
@@ -167,8 +167,9 @@ export function createCapture(options: CaptureOptions): Capture {
         frameIndex++;
         level = level * 0.6 + Math.min(1, e.data.rms * 5) * 0.4;
         const s = silence.feed(e.data.rms, CAPTURE_FRAME_MS);
-        if (s === "silent") tracker.raise("track-muted");
-        else if (s === "audible") tracker.clear("track-muted");
+        // Non-zero frames returning clear it with no tap: the engine records the gap and rebases the clock.
+        if (s === "silent") tracker.raise("digital-silence");
+        else if (s === "audible") tracker.clear("digital-silence");
         options.onFrame(frame, atMs);
       };
 

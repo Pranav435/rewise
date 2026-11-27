@@ -329,6 +329,76 @@ describe("session engine", () => {
     expect(h.captures[0]?.rebase).toHaveBeenCalledWith(6000);
   });
 
+  it("settings.save awaits the write and mirrors the class so a reload before the flush keeps it", async () => {
+    await h.controller.ready;
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    let release: () => void = () => undefined;
+    vi.spyOn(h.repo, "saveSettings").mockImplementation(() => new Promise<void>((r) => { release = r; }));
+    let resolved = false;
+    const saving = h.controller.settings.save({ level: "class-9" }).then(() => { resolved = true; });
+    await flush();
+    expect(resolved).toBe(false);
+    expect((await h.controller.settings.get()).level).toBe("class-9"); // from the mirror, IDB not yet written
+    release();
+    await saving;
+    expect(resolved).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("start watchdog: no frame within 3 s of Start pauses with track-ended and records the gap", async () => {
+    h = setup({ speechMode: "live" });
+    await h.controller.ready;
+    h.controller.start();
+    expect(h.status()).toBe("listening");
+    h.setNow(1_000_000 + 3000);
+    h.fire(3000);
+    expect(h.status()).toBe("interrupted");
+    expect(h.deps.log).toHaveBeenCalledTimes(1);
+    h.controller.stop();
+    await h.waitStatus("report");
+    expect((h.analyseCalls[0] as { gaps: unknown }).gaps).toEqual([{ fromMs: 0, toMs: 3000 }]);
+  });
+
+  it("start watchdog is cancelled by the first frame", async () => {
+    h = setup({ speechMode: "live" });
+    await h.controller.ready;
+    h.controller.start();
+    h.captures[0]?.options.onFrame(new Int16Array(1600), 0);
+    h.fire(3000);
+    expect(h.status()).toBe("listening");
+  });
+
+  it("start watchdog: a late first frame recovers in place with the gap recorded", async () => {
+    h = setup({ speechMode: "live" });
+    await h.controller.ready;
+    h.controller.start();
+    h.setNow(1_000_000 + 3000);
+    h.fire(3000);
+    expect(h.status()).toBe("interrupted");
+    h.setNow(1_000_000 + 5000);
+    h.captures[0]?.options.onFrame(new Int16Array(1600), 0);
+    expect(h.status()).toBe("listening");
+    expect(h.controller.getState().gaps).toEqual([{ fromMs: 0, toMs: 5000 }]);
+  });
+
+  it("a capture that throws on start pauses once and logs the error once", async () => {
+    const boom = new Error("worklet failed");
+    h.deps.createCapture = (options) => {
+      const start = vi.fn(async () => { throw boom; });
+      h.captures.push({ options, start, rebase: vi.fn() });
+      return { start, stop: vi.fn(async () => undefined), getLevel: () => 0, rebase: vi.fn() } satisfies Capture;
+    };
+    h.controller.dispose();
+    const c = createSessionController(h.deps);
+    await c.ready;
+    c.start();
+    await vi.waitFor(() => expect(c.getState().status).toBe("interrupted"));
+    h.fire(3000);
+    expect(h.deps.log).toHaveBeenCalledTimes(1);
+    expect(h.deps.log).toHaveBeenCalledWith("capture failed", boom);
+  });
+
   it("stopping while interrupted, or before any frame, reports the unheard time as a gap", async () => {
     await h.controller.ready;
     h.controller.start();

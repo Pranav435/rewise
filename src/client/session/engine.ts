@@ -7,7 +7,7 @@
  */
 import type { AnalyseRequest, ConfigResponse, ResourceRequest } from "@shared/api";
 import { DOUBT_VIBRATE_MS } from "@shared/config";
-import { DEFAULT_LEVEL } from "@shared/level";
+import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
 import type { MaterialAttachState, SessionController } from "@shared/controller";
 import type { MaterialDigest } from "@shared/material";
 import type { Gap, Report } from "@shared/report";
@@ -76,6 +76,8 @@ const MAX_PENDING_FRAMES = 300;
 const CONFIG_TIMEOUT_MS = 3000;
 const ANALYSIS_IDLE_MS = 120_000;
 const FRAME_MS = 100;
+/** No audio frame this long after Start/Resume means capture never came up: treat it as an interruption. */
+const CAPTURE_START_TIMEOUT_MS = 3000;
 
 const mergeGaps = (gaps: readonly Gap[]): Gap[] => {
   const sorted = [...gaps].sort((a, b) => a.fromMs - b.fromMs || a.toMs - b.toMs);
@@ -114,6 +116,25 @@ async function* withIdleTimeout<T>(
     }
   } finally {
     void Promise.resolve(it.return?.()).catch(() => undefined);
+  }
+}
+
+const SETTINGS_MIRROR_KEY = "rewise:settings-mirror";
+function readSettingsMirror(): Partial<Settings> | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(SETTINGS_MIRROR_KEY);
+    const v = raw ? (JSON.parse(raw) as Partial<Settings>) : null;
+    return v && typeof v === "object" && (LEVELS as readonly unknown[]).includes(v.level) ? { level: v.level as Level } : null;
+  } catch {
+    return null;
+  }
+}
+function writeSettingsMirror(patch: Partial<Settings>): void {
+  if (!patch.level) return;
+  try {
+    globalThis.localStorage?.setItem(SETTINGS_MIRROR_KEY, JSON.stringify({ level: patch.level }));
+  } catch {
+    /* storage unavailable */
   }
 }
 
@@ -361,12 +382,25 @@ export function createSessionController(deps: EngineDeps): EngineController {
   // ------------------------------------------------------------------ capture
 
   function startCapture(clockOffsetMs: number, preparedAudio: PreparedAudio | null = null): void {
+    let gotFrame = false;
+    const startedNow = deps.clock.now();
+    let stalledAtStart = false;
+    let cancelStartWatchdog: () => void = () => undefined;
     const mine: Capture = deps.createCapture({
       clockOffsetMs,
       prepared: preparedAudio,
       onFrame: (frame, atMs) => {
         if (capture !== mine) return;
+        if (!gotFrame) {
+          gotFrame = true;
+          cancelStartWatchdog();
+        }
         firstFrameSeen = true;
+        if (stalledAtStart) {
+          // Audio finally arrived after the start watchdog fired: recover in place (records the gap).
+          stalledAtStart = false;
+          if (state.status === "interrupted") completeRecovery();
+        }
         if (interruption) interruption.frames++;
         if (speech) speech.pushAudio(frame, atMs);
         else {
@@ -391,11 +425,25 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
     });
     capture = mine;
+    // Registered before awaiting setup, so a start that hangs (AudioContext, worklet, getUserMedia) is still caught.
+    // Not in demo mode (server says speech is simulated): there the transcript does not depend on audio frames.
+    const simulatedSpeech = (config ?? deps.configCache.load())?.speech === "mock";
+    cancelStartWatchdog = simulatedSpeech ? () => undefined : deps.clock.after(() => {
+      if (capture !== mine || gotFrame) return;
+      deps.log("capture produced no audio within 3 s of starting");
+      stalledAtStart = true;
+      if (state.status === "listening") {
+        interruption = { reason: "track-ended", frames: 0 };
+        // From when capture started: nothing was heard since then.
+        dispatch({ type: "INTERRUPTED", atMs: startedNow, reason: "track-ended" });
+      }
+    }, CAPTURE_START_TIMEOUT_MS);
     mine.start().then(
       () => {
         if (clockOffsetMs > 0 && capture === mine) completeRecovery(clockOffsetMs);
       },
       (e: unknown) => {
+        cancelStartWatchdog();
         deps.log("capture failed", e);
         if (capture !== mine) return;
         if (state.status === "listening") {
@@ -769,8 +817,17 @@ export function createSessionController(deps: EngineDeps): EngineController {
     getConfig: () => config,
 
     settings: {
-      get: () => deps.repo.getSettings(),
+      async get() {
+        const stored = await deps.repo.getSettings();
+        // A synchronous mirror written at Save time covers a reload before IndexedDB has flushed.
+        if (stored.level === null) {
+          const mirrored = readSettingsMirror();
+          if (mirrored) return { ...stored, ...mirrored };
+        }
+        return stored;
+      },
       async save(patch) {
+        writeSettingsMirror(patch);
         await deps.repo.saveSettings(patch);
         settings = { ...settings, ...patch };
       },

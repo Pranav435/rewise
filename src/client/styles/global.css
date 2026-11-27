@@ -53,7 +53,9 @@ p, h1, h2, h3, h4, h5, h6, li { overflow-wrap: break-word; }
   scroll-padding-bottom: 9rem;
   padding-right: max(1.25rem, env(safe-area-inset-right));
 }
-.picker-title { margin-bottom: var(--space-2); }
+.picker-title { margin-bottom: var(--space-2); text-wrap: balance; }
+/* First launch: the privacy card sits directly above the class picker; keep air between them. */
+.screen > .card + .screen__body { margin-top: var(--space-6); }
 .screen__body { flex: 1; display: flex; flex-direction: column; gap: var(--space-5); }
 .screen__actions {
   position: sticky;
@@ -262,8 +264,10 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
 }
 
 /* ---------- P1 resources: gap fix, practice questions, audio recap ---------- */
-.topic__actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
-.kp__fix-btn { align-self: flex-start; margin-top: var(--space-2); }
+/* Two equal columns when there is room (>= ~340 px), one full-width column when not (narrow or 200% text). */
+.topic__actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: var(--space-3); }
+.topic__actions .btn, .kp__fix-btn { width: 100%; padding: var(--space-2) var(--space-3); text-align: center; line-height: 1.25; }
+.kp__fix-btn { align-self: stretch; margin-top: var(--space-2); }
 .practice { list-style: decimal; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-5); }
 .practice__item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding-left: var(--space-1); }
 .practice li::marker { font-weight: 650; color: var(--text-muted); }
@@ -283,14 +287,14 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
 .back-icon { display: inline-flex; transform: rotate(180deg); }
 .session-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .session-row { display: flex; flex-direction: column; align-items: stretch; background: var(--surface); border-radius: var(--radius-lg); min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 6rem; }
-.session-row__main { min-width: 0; min-height: var(--tap); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-4); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-lg); transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.session-row__main { min-width: 0; min-height: var(--tap); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-4) var(--space-1); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-lg); transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 div.session-row__main { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--space-1); cursor: default; }
 button.session-row__main:active { transform: scale(0.985); opacity: 0.85; }
 .session-row__text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; }
 .session-row__meta { font-size: var(--text-sm); color: var(--text-muted); }
 .session-row__title { font-weight: 650; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .session-row__bands, .session-row__note { font-size: var(--text-sm); color: var(--text-muted); overflow-wrap: anywhere; }
-.session-row__delete { align-self: flex-end; margin: calc(-1 * var(--space-2)) var(--space-2) var(--space-1) 0; }
+.session-row__delete { align-self: flex-end; margin: calc(-1 * var(--space-1)) var(--space-2) var(--space-1) 0; }
 .practice__item, .practice__answer, .practice__item p, .kp__gap { overflow-wrap: anywhere; }
 
 /* ---------- P1 links: "or paste a link" beside the notes picker ---------- */

@@ -156,7 +156,11 @@ export default function HomeScreen() {
   const [config, setConfig] = useState<ConfigResponse | null>(() => controller.getConfig());
   const [editingLevel, setEditingLevel] = useState(false);
   // True only when the static shell showed its privacy note; false in tests and after React has taken over.
-  const [shellNote, setShellNote] = useState(() => document.getElementById("shell-note") !== null);
+  // The shell's note exists in the DOM even for returning users (index.html hides it with .note-seen), so
+  // existence alone would make React render the note and then remove it: a layout shift (CLS 0.144).
+  const [shellNote, setShellNote] = useState(
+    () => document.getElementById("shell-note") !== null && !document.documentElement.classList.contains("note-seen"),
+  );
   const showNote = settings ? !settings.privacyNoteSeen : shellNote;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const sessionsHeadingRef = useRef<HTMLHeadingElement>(null);

@@ -193,7 +193,8 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
 
     async saveSettings(patch) {
       const d = await db();
-      const tx = d.transaction("settings", "readwrite");
+      // strict durability: the class choice must survive a reload (or a killed tab) right after Save.
+      const tx = d.transaction("settings", "readwrite", { durability: "strict" });
       const store = tx.objectStore("settings");
       const existing = (await wrap(store.get("settings"))) as Partial<Settings> | undefined;
       store.put({ ...DEFAULT_SETTINGS, ...existing, ...patch }, "settings");
