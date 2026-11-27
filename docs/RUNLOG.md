@@ -55,6 +55,9 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+2:06 WP-D3 committed (b0787b4). Test change: AC8c used getByText(/over 10 MB/) expecting one element; by design the engine now mirrors the error into the hidden #rewise-announcer, so the expectation was wrong; scoped to `main`.
 - T+2:10 P1 items 1, 2, 4 (gap fixes, practice, recap) done + fix round; P1 item 3 (history) done (7829704). P1 item 5 (links/YouTube) contracts written by orchestrator (material kind link, /api/material/link with SSRF rules, attachLink) and dispatched as WP-P1C. Review of D3 + P1B dispatched.
 - T+2:20 Review D3 + P1B: PASS both. Queued fix package (after WP-P1C, file overlap): sample never hits network for unmapped requests; materialGen bump on OPEN_REPORT/screen change; saveReport only when session exists + delete aborts in-flight analysis; clear `deleted` on failure; pending rows with an old report stay openable; back closes the home delete sheet first; history band cache refresh on notify; delete announcement guarded to idle; same-minute open-button names; date guard + relative format.
+- T+2:19 WP-P1C committed (bd739c3). All P1 items done at T+2:19 (freeze is T+5:30). Entry 114.6 KB gz.
+- T+2:22 LIVE link check: readLink(en.wikipedia.org/wiki/Photosynthesis) 0.9 s, 970 KB → 40,000 chars (cap); digest (cli) 53 accurate facts, 30 s total. Low: extractor keeps Wikipedia's language menu (inside <main>) as noise; model ignored it. Real YouTube captions untested (no known-good video id; Cloudflare-IP blocking is a known risk).
+- T+2:22 WP-D4 dispatched (review fixes). Hardening QA (phase 5) to start after D4 lands.
 
 ## Packages
 | Package | Owner files | Status |
