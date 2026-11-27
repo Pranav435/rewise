@@ -102,7 +102,8 @@ test("AC8c: oversized PDF shows a plain error, no crash, Start still works", asy
   big.write("%PDF-1.4\n", 0, "ascii");
   await fileInput(page).setInputFiles({ name: "huge.pdf", mimeType: "application/pdf", buffer: big });
   await expect(page.getByText(/Couldn't use huge\.pdf/)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(/over 10 MB/)).toBeVisible();
+  // The engine also mirrors the error into the hidden #rewise-announcer; assert the visible message.
+  await expect(page.locator("main").getByText(/over 10 MB/)).toBeVisible();
   expect(uploaded).toBe(false);
   await expect(startButton(page)).toBeEnabled();
   await startSession(page);

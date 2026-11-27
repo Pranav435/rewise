@@ -8,15 +8,12 @@ import { ReportSchema } from "@shared/report";
 import type { SpeechProvider } from "@shared/speech";
 import { createIdbRepository } from "../storage/idb";
 import type { EngineDeps } from "./engine";
+import { loadSampleResource } from "./sample-resources";
 
 const reportFiles = import.meta.glob("../../../fixtures/reports/g01-photosynthesis.report.json", { import: "default" }) as Record<
   string,
   () => Promise<unknown>
 >;
-const resourceFiles = import.meta.glob("../../../fixtures/resources/g01-exam-answer.txt", {
-  query: "?raw",
-  import: "default",
-}) as Record<string, () => Promise<string>>;
 
 /**
  * The speech adapters are not needed until Start, so they load as their own chunks (prefetched at idle by
@@ -128,7 +125,7 @@ export function createBrowserDeps(): EngineDeps {
     async loadSampleReport() {
       return ReportSchema.parse(await first(reportFiles)());
     },
-    loadSampleExamAnswer: () => first(resourceFiles)(),
+    loadSampleResource,
     configCache: {
       load() {
         try {

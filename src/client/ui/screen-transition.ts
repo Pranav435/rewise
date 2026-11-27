@@ -37,6 +37,8 @@ export function createHeldState(
 ): HeldState {
   let held = controller.getState();
   let pending = false;
+  let current: { skipTransition?: () => void } | null = null;
+  let lastSeen = held;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((l) => l());
 
@@ -45,9 +47,23 @@ export function createHeldState(
     emit();
   };
 
+  let run: () => void = () => undefined;
+
   const sync = () => {
-    if (pending) return; // the queued callback reads the latest state when it runs
     const next = controller.getState();
+    const before = lastSeen;
+    lastSeen = next;
+    if (pending) {
+      // The queued callback reads the latest state when it runs. But a change into or out of the
+      // session screen must never wait on (or be frozen behind) a transition: apply it now.
+      const a = screenOf(before.status);
+      const b = screenOf(next.status);
+      if (a !== b && (a === "session" || b === "session")) {
+        current?.skipTransition?.();
+        run();
+      }
+      return;
+    }
     if (next === held) return;
     const from = screenOf(held.status);
     const to = screenOf(next.status);
@@ -62,24 +78,28 @@ export function createHeldState(
     root.dataset.nav = ORDER[to] > ORDER[from] ? "forward" : "back";
     pending = true;
     let applied = false;
-    const run = () => {
+    const runNow = () => {
       if (applied) return;
       applied = true;
       pending = false;
+      current = null;
       flushSync(apply);
     };
+    run = runNow;
     try {
-      const t = start(run);
+      const t = start(runNow);
+      if (!applied) current = t;
       // A page that is not painting (background tab, starved frames) may never call back: never strand the UI,
       // and abandon the transition so rendering is not left frozen.
       window.setTimeout(() => {
         if (!applied) t.skipTransition?.();
-        run();
+        runNow();
       }, 500);
-      void t.finished.finally(() => delete root.dataset.nav);
+      void t.finished.catch(() => undefined).then(() => delete root.dataset.nav);
     } catch {
       applied = true;
       pending = false;
+      current = null;
       delete root.dataset.nav;
       apply();
     }

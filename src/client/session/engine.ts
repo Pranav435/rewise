@@ -27,6 +27,7 @@ import { toApiError } from "../api/errors";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import type { WakeLockController } from "../capture/wake-lock";
 import { sessionReducer } from "./reducer";
+import { sampleResourceFile } from "./sample-resources";
 
 export interface EngineDeps {
   repo: StudyRepository;
@@ -53,7 +54,8 @@ export interface EngineDeps {
   prepareAudio(): PreparedAudio | null;
   randomId(): string;
   loadSampleReport(): Promise<Report>;
-  loadSampleExamAnswer(): Promise<string>;
+  /** Canned text for a bundled-sample resource (file name from sample-resources.ts); null when missing. */
+  loadSampleResource(file: string): Promise<string | null>;
   /** Last successful /api/config, kept across launches so an offline Start knows the speech mode. */
   configCache: { load(): ConfigResponse | null; save(config: ConfigResponse): void };
   sleep(ms: number): Promise<void>;
@@ -66,8 +68,8 @@ export type EngineController = SessionController & {
   dispose(): void;
 };
 
-const SAMPLE_CHUNK_CHARS = 24;
-const SAMPLE_CHUNK_DELAY_MS = 30;
+const SAMPLE_CHUNK_CHARS = 30;
+const SAMPLE_CHUNK_DELAY_MS = 25;
 const MIN_GAP_MS = 1000;
 const MAX_PENDING_FRAMES = 300;
 const CONFIG_TIMEOUT_MS = 3000;
@@ -142,7 +144,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let writeChain: Promise<unknown> = Promise.resolve();
   let lateGaps: Gap[] = [];
   let interruption: { reason: InterruptionReason; frames: number } | null = null;
-  let sample: Report | null = null;
+  const historyListeners = new Set<() => void>();
+  /** Bumped when the screen the material belongs to goes away (leave, new session); late uploads are dropped. */
+  let materialGen = 0;
+  const deleted = new Set<string>();
   let loggedSpeechFailure = false;
   const backgroundInFlight = new Set<string>();
   const unsubscribers: Array<() => void> = [];
@@ -152,12 +157,23 @@ export function createSessionController(deps: EngineDeps): EngineController {
   };
 
   /** All repo writes go through one chain: ordered, and awaitable before analysis. */
-  const write = (fn: () => Promise<unknown>): void => {
-    writeChain = writeChain.then(fn).catch((e: unknown) => {
-      if (writeFailureLogged) return;
-      writeFailureLogged = true;
-      deps.log("storage write failed", e);
-    });
+  const write = (fn: () => Promise<unknown>, changesHistory = false): void => {
+    writeChain = writeChain
+      .then(fn)
+      .catch((e: unknown) => {
+        if (writeFailureLogged) return;
+        writeFailureLogged = true;
+        deps.log("storage write failed", e);
+      })
+      .then(() => {
+        if (changesHistory) notify(historyListeners);
+      });
+  };
+
+  /** Notes announcements live here (not in components) so they survive the screen unmounting. Never mid-session. */
+  const announceNotes = (message: string): void => {
+    const s = state.status;
+    if (s === "idle" || s === "report" || s === "failed") deps.announce(message);
   };
 
   const isCapturing = (s: SessionState) => s.status === "listening" || s.status === "interrupted";
@@ -174,7 +190,17 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const prev = state;
     const result = sessionReducer(state, event);
     state = result.state;
+    if (event.type === "REANALYSE" && prev.status === "report" && state.status === "analysing" && state.sessionId) {
+      // Saved as pending first, so a CLOSE during the re-check leaves it to processPending.
+      const id = state.sessionId;
+      write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
+    }
+    if ((prev.status === "idle" || prev.status === "priming") && state.status === "listening") {
+      materialGen++;
+      if (material.status === "uploading") setMaterial({ status: "none" });
+    }
     if (event.type === "CLOSE" && prev.status !== state.status) {
+      materialGen++;
       analysisAbort?.abort();
       if (material.status !== "none") setMaterial({ status: "none" });
       lateGaps = [];
@@ -282,15 +308,15 @@ export function createSessionController(deps: EngineDeps): EngineController {
           doubtCount: state.doubtCount,
           ...(material.status === "ready" ? { material: material.digest } : {}),
         };
-        write(() => deps.repo.updateSession(id, patch));
+        write(() => deps.repo.updateSession(id, patch), true);
         return;
       }
       case "persistReport":
-        write(() => deps.repo.saveReport(effect.report));
+        write(() => deps.repo.saveReport(effect.report), true);
         return;
       case "persistAnalysisPending": {
         const id = state.sessionId;
-        if (id) write(() => deps.repo.updateSession(id, { status: "pending-analysis" }));
+        if (id) write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
         return;
       }
       case "requestAnalysis":
@@ -541,7 +567,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
       const request = await buildRequest(record.id, { durationMs: record.durationMs, gaps: record.gaps });
       request.material = record.material;
       for await (const event of withIdleTimeout(deps.api.analyse(request), ANALYSIS_IDLE_MS, deps.clock.after)) {
-        if (event.type === "done") await deps.repo.saveReport(event.report);
+        if (event.type === "done" && !deleted.has(record.id)) {
+          await deps.repo.saveReport(event.report);
+          notify(historyListeners);
+        }
       }
     } catch (e) {
       deps.log("background analysis failed", e);
@@ -551,6 +580,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
   }
 
   async function processPending(): Promise<void> {
+    await writeChain;
     const pending = await deps.repo.listPendingAnalysis().catch(() => [] as SessionRecord[]);
     const onScreen = state.status === "analysing" || state.status === "failed" || state.status === "stopping" ? state.sessionId : null;
     for (const record of pending) {
@@ -611,18 +641,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   // ------------------------------------------------------------------ resources
 
+  const isSample = (): boolean => state.sessionId?.startsWith("sample-") === true;
+
   async function* streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncGenerator<string> {
-    if (sample && request.kind === "exam-answer" && state.report === sample) {
-      const topic = request.topic;
-      if (sample.topics.some((t) => t.id === topic.id && t.title === topic.title)) {
-        const text = await deps.loadSampleExamAnswer();
-        for (let i = 0; i < text.length; i += SAMPLE_CHUNK_CHARS) {
-          if (signal?.aborted) return;
-          yield text.slice(i, i + SAMPLE_CHUNK_CHARS);
-          await deps.sleep(SAMPLE_CHUNK_DELAY_MS);
-        }
-        return;
+    const file = isSample() ? sampleResourceFile(request) : null;
+    const text = file ? await deps.loadSampleResource(file).catch(() => null) : null;
+    if (text) {
+      for (let i = 0; i < text.length; i += SAMPLE_CHUNK_CHARS) {
+        if (signal?.aborted) return;
+        yield text.slice(i, i + SAMPLE_CHUNK_CHARS);
+        await deps.sleep(SAMPLE_CHUNK_DELAY_MS);
       }
+      return;
     }
     try {
       yield* deps.api.streamResource(request, signal);
@@ -683,21 +713,29 @@ export function createSessionController(deps: EngineDeps): EngineController {
       return () => materialListeners.delete(listener);
     },
     async attachMaterial(file) {
+      const gen = materialGen;
       setMaterial({ status: "uploading", fileName: file.name });
+      announceNotes("Reading your notes.");
       try {
         const digest: MaterialDigest = await deps.api.uploadMaterial(
           file,
           state.sessionId ?? uploadSessionId,
           settings.level ?? DEFAULT_LEVEL,
         );
+        if (gen !== materialGen) return; // the student left, or a new session started
         setMaterial({ status: "ready", digest });
         const id = state.sessionId;
         if (id && (state.status === "report" || state.status === "failed")) {
           write(() => deps.repo.updateSession(id, { material: digest }).catch(() => undefined));
         }
-        if (state.status === "report" && state.report !== sample) dispatch({ type: "REANALYSE" });
+        const recheck = state.status === "report" && !isSample();
+        announceNotes(recheck ? "Notes ready. Checking your report again." : "Notes ready.");
+        if (recheck) dispatch({ type: "REANALYSE" });
       } catch (e) {
-        setMaterial({ status: "error", fileName: file.name, message: toApiError(e).message });
+        if (gen !== materialGen) return;
+        const message = toApiError(e).message;
+        setMaterial({ status: "error", fileName: file.name, message });
+        announceNotes(message);
       }
     },
     clearMaterial() {
@@ -714,9 +752,22 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
     },
     history: {
-      list: () => deps.repo.listSessions(),
+      list: async () => (await deps.repo.listSessions()).filter((r) => r.status === "analysed" || r.status === "pending-analysis"),
       getReport: (id) => deps.repo.getReport(id),
       getLatestReport: () => deps.repo.getLatestReport(),
+      async delete(id) {
+        deleted.add(id);
+        await writeChain;
+        await deps.repo.deleteSession(id);
+        if (state.sessionId === id && (state.status === "report" || state.status === "failed" || state.status === "analysing")) {
+          dispatch({ type: "CLOSE" });
+        }
+        notify(historyListeners);
+      },
+      subscribe(listener) {
+        historyListeners.add(listener);
+        return () => historyListeners.delete(listener);
+      },
     },
 
     getOrphan: () => orphan,
@@ -760,7 +811,6 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
     openSampleReport() {
       void deps.loadSampleReport().then((report) => {
-        sample = report;
         dispatch({ type: "OPEN_REPORT", report });
       });
     },

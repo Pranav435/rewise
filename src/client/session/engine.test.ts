@@ -29,7 +29,7 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
   const repo = opts.repo ?? createIdbRepository(new IDBFactory(), "t" + Math.random());
   const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
   const stream = { getTracks: () => [] } as unknown as MediaStream;
@@ -47,7 +47,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const api: ApiClient = {
     getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
     mintSpeechToken: async () => { throw new Error("no"); },
-    uploadMaterial: async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 }),
+    uploadMaterial: opts.upload ?? (async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 })),
     streamResource: async function* () { yield "from-api"; },
     analyse:
       opts.analyse ??
@@ -80,8 +80,8 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     requestMic: vi.fn(async () => stream),
     prepareAudio: vi.fn(() => prepared),
     randomId: () => `id-${++n}`,
-    loadSampleReport: async () => makeReport("sample"),
-    loadSampleExamAnswer: async () => "x".repeat(60),
+    loadSampleReport: async () => makeReport("sample-test"),
+    loadSampleResource: async (file) => (file === "g01-exam-answer.txt" ? "x".repeat(60) : file === "g01-recap.txt" ? "recap text" : null),
     configCache: { load: () => (opts.cached ? { speech: opts.cached, analysis: "mock", maxSessionMs: MAX_SESSION_MS } : null), save: vi.fn() },
     sleep: async () => undefined,
     log: vi.fn(),
@@ -465,5 +465,127 @@ describe("session engine", () => {
     oldEvents.onSegment(seg(7, "late straggler words"));
     expect(h.controller.getState().segments).toEqual([]);
     await vi.waitFor(async () => expect((await h.repo.getSegments(oldId)).map((x) => x.seq)).toEqual([7]));
+  });
+
+  const toReport = async (hh: ReturnType<typeof setup>) => {
+    await hh.controller.ready;
+    hh.controller.start();
+    await vi.waitFor(() => expect(hh.speeches[0]?.start).toHaveBeenCalled());
+    (hh.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there friend"));
+    hh.controller.stop();
+    await hh.waitStatus("report");
+  };
+  const pdf = () => new File(["x"], "notes.pdf", { type: "application/pdf" });
+  const digest = { id: "m1", kind: "pdf" as const, fileName: "notes.pdf", title: "T", topics: [] as string[], facts: [], pages: 1 };
+
+  it("an upload still in flight when the student closes the report never sets notes ready", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    h = setup({ upload: async () => { await gate; return digest; } });
+    await toReport(h);
+    const p = h.controller.attachMaterial(pdf());
+    h.controller.dispatch({ type: "CLOSE" });
+    release();
+    await p;
+    expect(h.controller.getMaterial().status).toBe("none");
+    expect(h.status()).toBe("idle");
+  });
+
+  it("an upload in flight across a new session start is dropped", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    h = setup({ upload: async () => { await gate; return digest; } });
+    await h.controller.ready;
+    const p = h.controller.attachMaterial(pdf());
+    h.controller.start();
+    release();
+    await p;
+    expect(h.controller.getMaterial().status).toBe("none");
+  });
+
+  it("REANALYSE saves the session as pending, so closing during re-analysis lets the background queue replace the report", async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const analyse: ApiClient["analyse"] = async function* (req) {
+      calls++;
+      if (calls === 2) await gate; // the on-screen re-analysis is slow
+      yield { type: "done", report: { ...makeReport(req.sessionId), durationMs: calls * 1000 } } satisfies ReportEvent;
+    };
+    h = setup({ analyse });
+    await toReport(h);
+    const id = h.controller.getState().sessionId as string;
+    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
+    await h.controller.attachMaterial(pdf());
+    await h.waitStatus("analysing");
+    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("pending-analysis"));
+    h.controller.dispatch({ type: "CLOSE" });
+    await vi.waitFor(async () => expect((await h.repo.getReport(id))?.durationMs).toBe(3000));
+    expect((await h.repo.getSession(id))?.status).toBe("analysed");
+    release();
+  });
+
+  it("announces notes progress from the engine, only on idle/report/failed screens", async () => {
+    await toReport(h);
+    h.announce.mockClear();
+    await h.controller.attachMaterial(pdf());
+    expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Reading your notes.", "Notes ready. Checking your report again."]);
+  });
+
+  it("announces the error message when the upload fails, and nothing while listening", async () => {
+    h = setup({ upload: async () => { throw { error: "upstream_unavailable", message: "Could not read that file.", retryable: false }; } });
+    await h.controller.ready;
+    await h.controller.attachMaterial(pdf());
+    expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Reading your notes.", "Could not read that file."]);
+    h.announce.mockClear();
+    h.controller.start();
+    h.announce.mockClear();
+    await h.controller.attachMaterial(pdf());
+    expect(h.announce).not.toHaveBeenCalled();
+  });
+
+  it("sample resources: canned chunks of about 30 chars with 25 ms spacing; unmapped requests go to the API", async () => {
+    const sleeps: number[] = [];
+    h.deps.sleep = async (ms) => { sleeps.push(ms); };
+    await h.controller.ready;
+    h.controller.openSampleReport();
+    await h.waitStatus("report");
+    const topic = h.controller.getState().report?.topics[0];
+    const collect = async (req: unknown) => { const out: string[] = []; for await (const c of h.controller.streamResource(req as never)) out.push(c); return out; };
+    const exam = await collect({ kind: "exam-answer", topic, level: "class-10", transcript: "", material: null });
+    expect(exam.map((c) => c.length)).toEqual([30, 30]);
+    expect(sleeps).toEqual([25, 25]);
+    expect((await collect({ kind: "recap", report: h.controller.getState().report, level: "class-10" })).join("")).toBe("recap text");
+    expect(await collect({ kind: "practice", topic: { ...topic, id: "t9" }, level: "class-10", transcript: "", material: null })).toEqual(["from-api"]);
+  });
+
+  it("history: list is analysed+pending newest first; delete removes, closes the open report and notifies; subscribe fires after saveReport", async () => {
+    await toReport(h);
+    const id = h.controller.getState().sessionId as string;
+    const listener = vi.fn();
+    h.controller.history.subscribe(listener);
+    await vi.waitFor(async () => expect((await h.controller.history.list()).map((r) => r.id)).toEqual([id]));
+    await h.controller.history.delete(id);
+    expect(h.status()).toBe("idle");
+    expect(await h.controller.history.list()).toEqual([]);
+    expect(await h.repo.getReport(id)).toBeNull();
+    expect(listener).toHaveBeenCalled();
+  });
+
+  it("history.list excludes the session recording now", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await flush();
+    expect(await h.controller.history.list()).toEqual([]);
+  });
+
+  it("history subscribers are told when a saved report lands", async () => {
+    const listener = vi.fn();
+    await h.controller.ready;
+    h.controller.history.subscribe(listener);
+    await toReport(h);
+    await vi.waitFor(async () => expect((await h.repo.getReport(h.controller.getState().sessionId as string))).not.toBeNull());
+    await vi.waitFor(() => expect(listener.mock.calls.length).toBeGreaterThan(0));
   });
 });

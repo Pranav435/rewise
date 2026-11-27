@@ -19,12 +19,15 @@ export interface FakeController extends SessionController {
     attached: File[];
     saved: Array<Partial<Settings>>;
     resourceRequests: ResourceRequest[];
+    deleted: string[];
   };
   setState(patch: Partial<SessionState>): void;
   setMaterial(m: MaterialAttachState): void;
   setOrphan(o: SessionRecord | null): void;
   setConfig(c: ConfigResponse | null): void;
   setLatestReport(r: Report | null): void;
+  /** Replaces the history list (newest first) and notifies history subscribers. */
+  setHistory(records: SessionRecord[]): void;
   inputLevel: number;
   resourceChunks: string[];
   resourceError: Error | null;
@@ -38,6 +41,8 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
   let orphan: SessionRecord | null = null;
   let config: ConfigResponse | null = null;
   let latest: Report | null = null;
+  let history: SessionRecord[] = [];
+  const historyListeners = new Set<() => void>();
   let current: Settings = { ...DEFAULT_SETTINGS, level: "class-10", privacyNoteSeen: true, ...settings };
   const listeners = new Set<() => void>();
   const materialListeners = new Set<() => void>();
@@ -58,6 +63,7 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       attached: [],
       saved: [],
       resourceRequests: [],
+      deleted: [],
     },
     inputLevel: 0.4,
     resourceChunks: ["Photosynthesis is how ", "plants make food."],
@@ -117,9 +123,18 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       },
     },
     history: {
-      list: async () => [],
+      list: async () => [...history],
       getReport: async () => null,
       getLatestReport: async () => latest,
+      delete: async (id) => {
+        c.calls.deleted.push(id);
+        history = history.filter((r) => r.id !== id);
+        notify(historyListeners);
+      },
+      subscribe(l) {
+        historyListeners.add(l);
+        return () => historyListeners.delete(l);
+      },
     },
     openSampleReport() {
       c.calls.openSampleReport++;
@@ -147,6 +162,10 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
     },
     setLatestReport(r) {
       latest = r;
+    },
+    setHistory(records) {
+      history = [...records];
+      notify(historyListeners);
     },
   };
   return c;

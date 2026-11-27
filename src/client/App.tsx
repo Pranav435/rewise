@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
 import { SessionControllerContext, useSessionController, useSessionState } from "./session/context";
 import { markFreshSession } from "./pwa/fresh-report";
 import { setIdleOnHomeProbe } from "./pwa/idle-probe";
@@ -39,8 +39,13 @@ function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
     setIdleOnHomeProbe(() => controller.getState().status === "idle");
   }, [controller]);
 
+  // Only a session that was just recorded is "fresh": not a re-analysis of a reopened report.
+  const prevStatus = useRef(state.status);
   useEffect(() => {
-    if (state.status === "analysing" && state.sessionId) markFreshSession(state.sessionId);
+    const prev = prevStatus.current;
+    prevStatus.current = state.status;
+    const wasRecording = prev === "listening" || prev === "interrupted" || prev === "stopping";
+    if (wasRecording && state.status === "analysing" && state.sessionId) markFreshSession(state.sessionId);
   }, [state.status, state.sessionId]);
 
   useEffect(() => {

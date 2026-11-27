@@ -7,6 +7,7 @@ import raw from "../../fixtures/reports/g01-photosynthesis.report.json?raw";
 import App from "./App";
 import { SessionControllerContext } from "./session/context";
 import { createFakeController, type FakeController } from "./ui/testing/fake-controller";
+import { isFreshSession } from "./pwa/fresh-report";
 
 const fixture: Report = ReportSchema.parse(JSON.parse(raw));
 
@@ -316,5 +317,19 @@ describe("report extras", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("fresh sessions", () => {
+  test("only a just-recorded session is fresh, not a re-analysis of a reopened report", async () => {
+    const c = createFakeController({ status: "report", report: { ...fixture, sessionId: "reopened-1" }, sessionId: "reopened-1" });
+    setup(c);
+    await screen.findByRole("meter");
+    act(() => c.setState({ status: "analysing", report: null }));
+    expect(isFreshSession("reopened-1")).toBe(false);
+    act(() => c.setState({ status: "listening", sessionId: "rec-1", report: null }));
+    act(() => c.setState({ status: "stopping" }));
+    act(() => c.setState({ status: "analysing" }));
+    expect(isFreshSession("rec-1")).toBe(true);
   });
 });

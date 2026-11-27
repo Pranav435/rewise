@@ -38,6 +38,32 @@ export function useAnySheetOpen(): boolean {
   return useSyncExternalStore(subscribeSheets, isAnySheetOpen, () => false);
 }
 
+/** How many open sheets have made each background element inert; `inert` is removed only at zero. */
+const inertCounts = new Map<HTMLElement, number>();
+
+function inertBackground(except: HTMLElement | null): () => void {
+  const mine: HTMLElement[] = [];
+  for (const el of Array.from(document.body.children)) {
+    if (el === except || el.id === "rewise-announcer" || !(el instanceof HTMLElement)) continue;
+    const count = inertCounts.get(el) ?? 0;
+    if (count === 0) {
+      if (el.hasAttribute("inert")) continue; // inert for someone else's reasons: not ours to touch
+      el.setAttribute("inert", "");
+    }
+    inertCounts.set(el, count + 1);
+    mine.push(el);
+  }
+  return () => {
+    for (const el of mine) {
+      const count = (inertCounts.get(el) ?? 1) - 1;
+      if (count <= 0) {
+        inertCounts.delete(el);
+        el.removeAttribute("inert");
+      } else inertCounts.set(el, count);
+    }
+  };
+}
+
 function reduced(): boolean {
   return typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -99,16 +125,10 @@ export function Sheet({ title, onClose, children, showClose = true }: SheetProps
   useEffect(() => {
     const trigger = document.activeElement as HTMLElement | null;
     const root = rootRef.current;
-    const inerted: HTMLElement[] = [];
-    for (const el of Array.from(document.body.children)) {
-      if (el === root || el.id === "rewise-announcer" || !(el instanceof HTMLElement)) continue;
-      if (el.hasAttribute("inert")) continue;
-      el.setAttribute("inert", "");
-      inerted.push(el);
-    }
+    const restore = inertBackground(root);
     panelRef.current?.focus({ preventScroll: true });
     return () => {
-      for (const el of inerted) el.removeAttribute("inert");
+      restore();
       if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
   }, []);
