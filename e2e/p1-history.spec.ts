@@ -36,7 +36,9 @@ test("P1 history: two sessions, newest first, open the older, back, delete one",
   await expect(rows(page)).toHaveCount(2);
 
   // Delete the newest: confirm sheet, then one row remains and focus is on the list heading.
-  await page.getByRole("button", { name: /^Delete session from .*\(1 of 2\)$/ }).click();
+  // Delete the older (second) row. Do not rely on the same-minute "(n of N)" suffix: the two
+  // sessions can straddle a minute boundary.
+  await rows(page).nth(1).getByRole("button", { name: /^Delete session/ }).click();
   const sheet = page.getByRole("dialog", { name: "Delete this session?" });
   await expect(sheet).toContainText("Its transcript and report are removed from this phone.");
   await sheet.getByRole("button", { name: "Delete" }).click();
