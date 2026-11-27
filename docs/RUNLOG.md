@@ -59,6 +59,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+2:22 LIVE link check: readLink(en.wikipedia.org/wiki/Photosynthesis) 0.9 s, 970 KB → 40,000 chars (cap); digest (cli) 53 accurate facts, 30 s total. Low: extractor keeps Wikipedia's language menu (inside <main>) as noise; model ignored it. Real YouTube captions untested (no known-good video id; Cloudflare-IP blocking is a known risk).
 - T+2:22 WP-D4 dispatched (review fixes). Hardening QA (phase 5) to start after D4 lands.
 - T+2:38 WP-D4 committed. Two test expectations changed, both because behaviour changed by design (not to make a failure pass): engine 'unmapped sample request goes to the API' → now a plain error (sample must never touch the network); idb saveReport test now creates the session row first (a report without its session is no longer written, closing the delete race).
+- T+2:30 QA a11y (axe WCAG 2.2 AA, light+dark, 360×640): no high. Invariant 2 verified (0 announcer writes between Start and Stop). Mediums: recap controls and sheet header Close overflow at 200% text; duplicate 'Fix this gap: <topic>' names (my fix-round instruction swapped statement for topic: wrong call, reverting to a statement-based name). DECISION: no 'Listening paused' announcement on interruption — §8 says nothing is announced between start and stop; the report shows the unheard minutes; flagged for the owner.
 
 ## Packages
 | Package | Owner files | Status |
