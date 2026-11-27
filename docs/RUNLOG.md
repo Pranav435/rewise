@@ -91,6 +91,12 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
   - Removed --disable-audio-output, which made no difference here and is unproven on a healthy machine.
   - AC1 and capture-path skip only when a worker-level probe finds a frozen WebAudio clock, with a reason that names the fix.
   - This is not a test-expectation change. The AC1 1000 ms assertion is unchanged, and the skip condition is a direct probe of the environment: with a dead audio clock, nothing about the app is measurable.
+- T+5:45 Stop hook: the capture path never ran in Chromium in the final state, and WebKit results are not from the final state. Routes checked:
+  - Restarting Core Audio needs root, so it is the owner's step.
+  - No container or VM runtime is installed (Docker Desktop was removed; only dangling links remain).
+  - Installing one system-wide, or running the suite on a cloud machine, would go beyond decision 13 ("package installs" for the project) and "work only inside this folder". Not done.
+  - A WebKit sample during a hung page load shows the page process idle in its run loop, not blocked in audio code, so the WebKit cause is not isolated.
+  - Added `npm run verify` (all gates in one command) so the owner can re-measure after a restart.
 
 ## Packages
 | Package | Owner files | Status |
