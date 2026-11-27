@@ -255,3 +255,34 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- P1 resources: gap fix, practice questions, audio recap ---------- */
+.topic__actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.kp__fix-btn { align-self: flex-start; margin-top: var(--space-2); }
+.practice { list-style: decimal; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-5); }
+.practice__item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding-left: var(--space-1); }
+.practice li::marker { font-weight: 650; color: var(--text-muted); }
+.practice__chevron { width: 0.5rem; height: 0.5rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform var(--dur-fast) var(--ease-out); }
+.practice__toggle[aria-expanded="true"] .practice__chevron { transform: translateY(1px) rotate(225deg); }
+.practice__answer { color: var(--text); border-left: 3px solid var(--accent); padding-left: var(--space-3); }
+.practice__answer[hidden] { display: none; }
+.recap__controls { display: flex; gap: var(--space-3); }
+.recap__text { display: flex; flex-direction: column; gap: var(--space-3); }
+.recap__s { border-radius: 0.25rem; transition: background-color var(--dur-fast) var(--ease-out); }
+.recap__s[data-speaking="true"] { background: var(--track); box-shadow: 0 0 0 0.125rem var(--track); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+
+/* ---------- P1 history: "Your sessions" on home and the full list ---------- */
+.btn--danger { background: var(--wrong); color: var(--on-accent); }
+.sessions { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.subview-head { display: flex; align-items: center; padding-top: var(--space-2); margin-left: calc(-1 * var(--space-3)); }
+.back-icon { display: inline-flex; transform: rotate(180deg); }
+.session-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.session-row { display: flex; flex-wrap: wrap; align-items: center; background: var(--surface); border-radius: var(--radius-lg); min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 6rem; }
+.session-row__main { flex: 1 1 12rem; min-width: 0; min-height: var(--tap); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-4); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-lg); transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+div.session-row__main { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--space-1); cursor: default; }
+button.session-row__main:active { transform: scale(0.985); opacity: 0.85; }
+.session-row__text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; }
+.session-row__meta { font-size: var(--text-sm); color: var(--text-muted); }
+.session-row__title { font-weight: 650; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.session-row__bands, .session-row__note { font-size: var(--text-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+.session-row__delete { flex: none; margin-right: var(--space-2); }

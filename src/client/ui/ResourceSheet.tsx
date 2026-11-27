@@ -1,26 +1,104 @@
 import { useEffect, useState } from "react";
+import type { ResourceRequest } from "@shared/api";
 import type { Level } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
-import type { Topic } from "@shared/report";
+import type { KeyPoint, Report, Topic } from "@shared/report";
+import type { RecapPlayerOptions } from "../audio/recap-player";
 import { useSessionController } from "../session/context";
 import { Sheet } from "./Sheet";
 import { announce } from "./announce";
+import { PracticeList } from "./resources/PracticeList";
+import { RecapView } from "./resources/RecapView";
+import { parsePractice, questionsOnly } from "./resources/practice";
+
+export type ResourceSpec =
+  | { kind: "exam-answer"; topic: Topic }
+  | { kind: "gap-fix"; topic: Topic; keyPoint: KeyPoint }
+  | { kind: "practice"; topic: Topic }
+  | { kind: "recap"; report: Report };
 
 interface Props {
-  topic: Topic;
+  spec: ResourceSpec;
   level: Level;
   transcript: string;
   material: MaterialDigest | null;
   onClose: () => void;
+  /** Tests inject a fake speechSynthesis; undefined uses the browser's. */
+  speech?: RecapPlayerOptions | null;
 }
 
-/** Streams the exam-ready answer for one topic into a bottom sheet. */
-export default function ResourceSheet({ topic, level, transcript, material, onClose }: Props) {
+const COPY = {
+  "exam-answer": {
+    ready: "Exam-ready answer is ready.",
+    busy: "Preparing your answer",
+    fail: "Rewise couldn't make this answer.",
+  },
+  "gap-fix": {
+    ready: "Gap fix is ready.",
+    busy: "Preparing your gap fix",
+    fail: "Rewise couldn't make this gap fix.",
+  },
+  practice: {
+    ready: "Practice questions are ready.",
+    busy: "Preparing your questions",
+    fail: "Rewise couldn't make these questions.",
+  },
+  recap: {
+    ready: "Recap is ready.",
+    busy: "Preparing your recap",
+    fail: "Rewise couldn't make this recap.",
+  },
+} as const;
+
+function titleOf(spec: ResourceSpec): string {
+  switch (spec.kind) {
+    case "exam-answer":
+      return `Exam-ready answer: ${spec.topic.title}`;
+    case "gap-fix":
+      return `Fix this gap: ${spec.topic.title}`;
+    case "practice":
+      return `Practice questions: ${spec.topic.title}`;
+    case "recap":
+      return "Two-minute recap";
+  }
+}
+
+function toRequest(
+  spec: ResourceSpec,
+  base: { level: Level; transcript: string; material: MaterialDigest | null },
+): ResourceRequest {
+  switch (spec.kind) {
+    case "exam-answer":
+      return { kind: "exam-answer", topic: spec.topic, ...base };
+    case "gap-fix":
+      return {
+        kind: "gap-fix",
+        topic: spec.topic,
+        keyPointId: spec.keyPoint.id,
+        ...base,
+      };
+    case "practice":
+      return { kind: "practice", topic: spec.topic, ...base };
+    case "recap":
+      return { kind: "recap", report: spec.report, ...base };
+  }
+}
+
+/** Streams one resource (exam-ready answer, gap fix, practice questions or audio recap) into a bottom sheet. */
+export default function ResourceSheet({
+  spec,
+  level,
+  transcript,
+  material,
+  onClose,
+  speech,
+}: Props) {
   const controller = useSessionController();
   const [text, setText] = useState("");
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const copy = COPY[spec.kind];
 
   useEffect(() => {
     const ac = new AbortController();
@@ -28,7 +106,7 @@ export default function ResourceSheet({ topic, level, transcript, material, onCl
     void (async () => {
       try {
         for await (const chunk of controller.streamResource(
-          { kind: "exam-answer", topic, level, transcript, material },
+          toRequest(spec, { level, transcript, material }),
           ac.signal,
         )) {
           if (!live) return;
@@ -36,17 +114,17 @@ export default function ResourceSheet({ topic, level, transcript, material, onCl
         }
         if (!live) return;
         setDone(true);
-        announce("Exam-ready answer is ready.");
+        announce(copy.ready);
       } catch (e) {
         if (!live || ac.signal.aborted) return;
-        setError(e instanceof Error && e.message ? e.message : "Rewise couldn't make this answer.");
+        setError(e instanceof Error && e.message ? e.message : copy.fail);
       }
     })();
     return () => {
       live = false;
       ac.abort();
     };
-  }, [controller, topic, level, transcript, material, attempt]);
+  }, [controller, spec, level, transcript, material, attempt, copy]);
 
   function retry() {
     setText("");
@@ -55,29 +133,56 @@ export default function ResourceSheet({ topic, level, transcript, material, onCl
     setAttempt((a) => a + 1);
   }
 
+  let body;
+  if (error) {
+    body = (
+      <>
+        <p>{error}</p>
+        <button type="button" className="btn" onClick={retry}>
+          Try again
+        </button>
+      </>
+    );
+  } else if (!text) {
+    body = (
+      <div className="stack" aria-hidden="true">
+        <span className="skel" />
+        <span className="skel" />
+        <span className="skel skel--w80" />
+        <span className="skel skel--w60" />
+      </div>
+    );
+  } else if (spec.kind === "practice") {
+    const items = done ? parsePractice(text) : null;
+    body = items ? (
+      <PracticeList items={items} />
+    ) : (
+      <p className="answer" aria-busy={!done}>
+        {done ? text : questionsOnly(text)}
+      </p>
+    );
+  } else if (spec.kind === "recap" && done) {
+    body = <RecapView text={text} speech={speech} />;
+  } else {
+    body = (
+      <p className="answer" aria-busy={!done}>
+        {text}
+      </p>
+    );
+  }
+
   return (
-    <Sheet title={`Exam-ready answer: ${topic.title}`} onClose={onClose}>
-      {error ? (
-        <>
-          <p>{error}</p>
-          <button type="button" className="btn" onClick={retry}>
-            Try again
-          </button>
-        </>
-      ) : text ? (
-        <p className="answer" aria-busy={!done}>
-          {text}
-        </p>
-      ) : (
-        <div className="stack" aria-hidden="true">
-          <span className="skel" />
-          <span className="skel" />
-          <span className="skel skel--w80" />
-          <span className="skel skel--w60" />
-        </div>
+    <Sheet title={titleOf(spec)} onClose={onClose}>
+      {spec.kind === "gap-fix" && (
+        <p className="small muted">{spec.keyPoint.statement}</p>
       )}
-      {!text && !error && <span className="visually-hidden">Preparing your answer</span>}
-      <button type="button" className="btn btn--outline btn--block" onClick={onClose}>
+      {body}
+      {!text && !error && <span className="visually-hidden">{copy.busy}</span>}
+      <button
+        type="button"
+        className="btn btn--outline btn--block"
+        onClick={onClose}
+      >
         Close
       </button>
     </Sheet>

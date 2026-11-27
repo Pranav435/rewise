@@ -6,11 +6,12 @@ import { joinTranscript } from "@shared/segment";
 import type { OutlineDoubt } from "@shared/api";
 import { useMaterialState, useSessionController, useSessionState } from "../session/context";
 import { isSampleReport } from "../pwa/install";
-import { announce } from "./announce";
 import { IconPaperclip, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 
 const ResourceSheet = lazy(() => import("./ResourceSheet"));
+type ResourceSpec = import("./ResourceSheet").ResourceSpec;
+type OpenResource = (spec: ResourceSpec, trigger: HTMLButtonElement) => void;
 
 const VERDICT_ORDER: Verdict[] = ["solid", "partial", "missed", "wrong"];
 const VERDICT_TITLE: Record<Verdict, string> = { solid: "Solid", partial: "Partial", missed: "Missed", wrong: "Wrong" };
@@ -67,7 +68,7 @@ function Skeleton({ kind }: { kind: "topic" | "doubt" }) {
   );
 }
 
-function KeyPointItem({ kp }: { kp: KeyPoint }) {
+function KeyPointItem({ kp, onFix }: { kp: KeyPoint; onFix: ((trigger: HTMLButtonElement) => void) | null }) {
   return (
     <li className="kp">
       <span>{kp.statement}</span>
@@ -78,11 +79,22 @@ function KeyPointItem({ kp }: { kp: KeyPoint }) {
           <strong>Correction:</strong> {kp.correction}
         </span>
       )}
+      {onFix && (
+        <button
+          type="button"
+          className="btn btn--outline kp__fix-btn"
+          aria-label={`Fix this gap: ${kp.statement}`}
+          onClick={(e) => onFix(e.currentTarget)}
+        >
+          Fix this gap
+        </button>
+      )}
     </li>
   );
 }
 
-function TopicCard({ topic, onExam }: { topic: Topic; onExam: (topic: Topic, trigger: HTMLButtonElement) => void }) {
+function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
+  const hasGap = topic.keyPoints.some((k) => k.verdict !== "solid");
   const headingId = `topic-${topic.id}`;
   return (
     <section className="topic" aria-labelledby={headingId}>
@@ -112,15 +124,34 @@ function TopicCard({ topic, onExam }: { topic: Topic; onExam: (topic: Topic, tri
             </h3>
             <ul className="kp-list">
               {kps.map((kp) => (
-                <KeyPointItem key={kp.id} kp={kp} />
+                <KeyPointItem
+                  key={kp.id}
+                  kp={kp}
+                  onFix={kp.verdict === "solid" ? null : (trigger) => onOpen({ kind: "gap-fix", topic, keyPoint: kp }, trigger)}
+                />
               ))}
             </ul>
           </div>
         );
       })}
-      <button type="button" className="btn btn--outline" onClick={(e) => onExam(topic, e.currentTarget)}>
-        Exam-ready answer
-      </button>
+      <div className="topic__actions">
+        <button
+          type="button"
+          className="btn btn--outline"
+          onClick={(e) => onOpen({ kind: "exam-answer", topic }, e.currentTarget)}
+        >
+          Exam-ready answer
+        </button>
+        {hasGap && (
+          <button
+            type="button"
+            className="btn btn--outline"
+            onClick={(e) => onOpen({ kind: "practice", topic }, e.currentTarget)}
+          >
+            Practice questions
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -129,16 +160,7 @@ function TopicCard({ topic, onExam }: { topic: Topic; onExam: (topic: Topic, tri
 function NotesCheck() {
   const controller = useSessionController();
   const material = useMaterialState();
-  const prev = useRef(material.status);
   const uploading = material.status === "uploading";
-
-  useEffect(() => {
-    if (prev.current !== material.status) {
-      if (material.status === "ready") announce("Notes ready. Checking your report against them.");
-      if (material.status === "error") announce("Rewise couldn't use that file.");
-      prev.current = material.status;
-    }
-  }, [material.status]);
 
   function onChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -208,7 +230,7 @@ export default function ReportScreen() {
   const state = useSessionState();
   const material = useMaterialState();
   const [level, setLevel] = useState<Level>(DEFAULT_LEVEL);
-  const [exam, setExam] = useState<Topic | null>(null);
+  const [resource, setResource] = useState<ResourceSpec | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const slow = useAfter(state.status === "analysing", SLOW_ANALYSIS_MS);
 
@@ -321,6 +343,12 @@ export default function ReportScreen() {
   }
 
   const transcript = joinTranscript(state.segments);
+  // Safari does not focus a button on tap; focus it so the sheet returns focus here on close.
+  const openResource: OpenResource = (spec, trigger) => {
+    trigger.focus();
+    setResource(spec);
+  };
+  const canRecap = !analysing && report?.status === "complete" && report.topics.length > 0;
   const canCheckNotes = !analysing && report?.status === "complete" && !isSampleReport(report);
 
   return (
@@ -334,6 +362,17 @@ export default function ReportScreen() {
           {analysing && <span className="visually-hidden">Preparing your report</span>}
           {analysing && slow && (
             <p className="meta">Still working on your report. It's saved, so you can leave and come back.</p>
+          )}
+          {canRecap && report && (
+            <div>
+              <button
+                type="button"
+                className="btn btn--outline"
+                onClick={(e) => openResource({ kind: "recap", report }, e.currentTarget)}
+              >
+                Listen to a 2-minute recap
+              </button>
+            </div>
           )}
         </header>
 
@@ -349,10 +388,7 @@ export default function ReportScreen() {
             <TopicCard
               key={t.id}
               topic={t.full}
-              onExam={(topic, trigger) => {
-                trigger.focus();
-                setExam(topic);
-              }}
+              onOpen={openResource}
             />
           ) : (
             <section key={t.id} className="topic" aria-labelledby={`topic-${t.id}`}>
@@ -385,14 +421,14 @@ export default function ReportScreen() {
       )}
       <InstallOfferHost />
 
-      {exam && (
+      {resource && (
         <Suspense fallback={null}>
           <ResourceSheet
-            topic={exam}
+            spec={resource}
             level={level}
             transcript={transcript}
             material={material.status === "ready" ? material.digest : null}
-            onClose={() => setExam(null)}
+            onClose={() => setResource(null)}
           />
         </Suspense>
       )}
