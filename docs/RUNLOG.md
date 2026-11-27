@@ -58,6 +58,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+2:19 WP-P1C committed (bd739c3). All P1 items done at T+2:19 (freeze is T+5:30). Entry 114.6 KB gz.
 - T+2:22 LIVE link check: readLink(en.wikipedia.org/wiki/Photosynthesis) 0.9 s, 970 KB → 40,000 chars (cap); digest (cli) 53 accurate facts, 30 s total. Low: extractor keeps Wikipedia's language menu (inside <main>) as noise; model ignored it. Real YouTube captions untested (no known-good video id; Cloudflare-IP blocking is a known risk).
 - T+2:22 WP-D4 dispatched (review fixes). Hardening QA (phase 5) to start after D4 lands.
+- T+2:38 WP-D4 committed. Two test expectations changed, both because behaviour changed by design (not to make a failure pass): engine 'unmapped sample request goes to the API' → now a plain error (sample must never touch the network); idb saveReport test now creates the session row first (a report without its session is no longer written, closing the delete race).
 
 ## Packages
 | Package | Owner files | Status |
