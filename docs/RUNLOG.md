@@ -51,6 +51,8 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+1:37 Review WP-D2: PASS. Mediums queued for after WP-P (file overlap): stale notes digest attaching to the next session after CLOSE (engine generation guard); CLOSE during re-analysis loses it (mark pending on REANALYSE); notes announcements unreliable. Lows: fresh-report marker only from listening/stopping→analysing; inert ref-count; transition .catch; follow-up change during a pending transition.
 - T+2:03 LIVE (cli) P1 resource prompts on fixture 1: gap-fix 122 words natural Hinglish, correct + memory line (6.8 s); practice 5 questions with answers, only on gaps (6.2 s); recap 276 words speakable Hinglish, no symbols (12.7 s). No prompt changes needed.
 - T+2:03 Phase 4 started: WP-D3 (engine fixes + sample canned resources + history.delete), WP-P1A (gap fix, practice, recap UI), WP-P1B (session history) in parallel.
+- T+2:06 WP-P1A committed (9476c73); review PASS with mediums → fix round 1 sent (silent Play after Pause+Stop, endless skeleton on empty stream, unannounced errors, duplicate accessible names, brittle practice parser, voices).
+- T+2:06 WP-D3 committed (b0787b4). Test change: AC8c used getByText(/over 10 MB/) expecting one element; by design the engine now mirrors the error into the hidden #rewise-announcer, so the expectation was wrong; scoped to `main`.
 
 ## Packages
 | Package | Owner files | Status |
