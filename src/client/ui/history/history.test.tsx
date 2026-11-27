@@ -76,6 +76,12 @@ describe("format", () => {
     expect(formatDuration(20_000)).toBe("Under 1 min");
     expect(formatDuration(8 * 60_000 + 20_000)).toBe("8 min");
   });
+  test("a non-finite timestamp reads as Unknown time and never throws; durations guard NaN", () => {
+    expect(formatWhen(Number.NaN, NOW)).toBe("Unknown time");
+    expect(formatWhen(Infinity, NOW)).toBe("Unknown time");
+    expect(formatWhen(8.64e15 + 1, NOW)).toBe("Unknown time");
+    expect(formatDuration(Number.NaN)).toBe("Under 1 min");
+  });
   test("band names are distinct text in topic order", () => {
     const t = fixture.topics[0]!;
     const r: Report = {
@@ -240,5 +246,108 @@ describe("break-ui: worst-case data", () => {
     expect(await screen.findAllByRole("listitem")).toHaveLength(200);
     // No inline fixed widths that could overflow; wrapping is by stylesheet (checked in e2e at 360 px).
     for (const el of document.querySelectorAll<HTMLElement>(".session-row *")) expect(el.style.width).toBe("");
+  });
+});
+
+describe("review fixes", () => {
+  test("a pending re-analysis keeps its old report reachable and says it is updating", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { status: "pending-analysis" })], { a: fixture });
+    const open = await screen.findByRole("button", { name: /Photosynthesis/ });
+    expect(open).toHaveTextContent("Updating report…");
+    await user.click(open);
+    await waitFor(() => expect(c.calls.dispatch[0]).toMatchObject({ type: "OPEN_REPORT" }));
+  });
+
+  test("a re-analysed session shows fresh band names after the history notification", async () => {
+    const reports: Record<string, Report> = { a: fixture };
+    setup([rec("a", at(0), { endedAt: 5 })], reports);
+    const row = (await screen.findAllByRole("listitem"))[0]!;
+    await waitFor(() => expect(row).toHaveTextContent("Getting there"));
+    const topic = fixture.topics[0]!;
+    reports.a = { ...fixture, topics: [{ ...topic, band: 3 }] };
+    act(() => c.setHistory([rec("a", at(0), { endedAt: 99 })]));
+    await waitFor(() => expect(row).toHaveTextContent("Exam ready"));
+    expect(row).not.toHaveTextContent("Getting there");
+  });
+
+  test("Session deleted is not announced while listening", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0)), rec("b", at(1))], { a: fixture, b: fixture });
+    await user.click(await screen.findByRole("button", { name: /^Delete session from Today, / }));
+    c.setState({ status: "listening" });
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(c.calls.deleted).toEqual(["a"]));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.getElementById("rewise-announcer")).toBeEmptyDOMElement();
+  });
+
+  test("same-minute, same-title sessions get unique open names too", async () => {
+    setup([rec("a", at(0)), rec("b", at(0))], { a: fixture, b: fixture });
+    await screen.findByRole("heading", { name: "Your sessions" });
+    const names = screen.getAllByRole("button", { name: /Photosynthesis/ }).map((b) => b.textContent);
+    expect(new Set(names).size).toBe(2);
+    expect(names[0]).toMatch(/\(1 of 2\)$/);
+  });
+
+  test("a failed link offers Try another link; a failed file still offers Try another file", async () => {
+    setup([]);
+    await screen.findByRole("button", { name: "See a sample report" });
+    act(() => c.setMaterial({ status: "error", fileName: "https://example.com/a", message: "That link can't be opened." }));
+    expect(await screen.findByRole("button", { name: "Try another link" })).toBeInTheDocument();
+    expect(screen.queryByText("Try another file")).toBeNull();
+    act(() => c.setMaterial({ status: "error", fileName: "notes.pdf", message: "Unreadable." }));
+    expect(await screen.findByText("Try another file")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add link" })).toBeInTheDocument();
+  });
+
+  test("every row reserves its band-name line so rows do not shift when bands load", async () => {
+    setup([rec("a", at(0))], { a: fixture });
+    const row = (await screen.findAllByRole("listitem"))[0]!;
+    const line = row.querySelector<HTMLElement>(".session-row__bands")!;
+    expect(line).not.toBeNull();
+    expect(line.style.minHeight).not.toBe("");
+  });
+
+  test("reports load in batches of 20: never more than 20 reads in flight, and only visible rows when scrolling is observed", async () => {
+    const user = userEvent.setup();
+    const records = Array.from({ length: 200 }, (_, i) => rec(`s${i}`, at(0) - i * 3_600_000));
+    let active = 0;
+    let peak = 0;
+    const reads: string[] = [];
+    const observed = new Map<Element, true>();
+    let fire!: (els: Element[]) => void;
+    class FakeIO {
+      constructor(cb: (e: Array<{ isIntersecting: boolean; target: Element }>) => void) {
+        fire = (els) => cb(els.map((target) => ({ isIntersecting: true, target })));
+      }
+      observe = (el: Element) => void observed.set(el, true);
+      unobserve = (el: Element) => void observed.delete(el);
+      disconnect = () => observed.clear();
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIO);
+    try {
+      setup(records);
+      c.history.getReport = async (id) => {
+        reads.push(id);
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((r) => setTimeout(r, 5));
+        active--;
+        return fixture;
+      };
+      c.setHistory(records);
+      await user.click(await screen.findByRole("button", { name: "See all sessions" }));
+      await screen.findByRole("heading", { level: 1, name: "Your sessions" });
+      await waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(20));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(reads.length).toBe(20); // the first batch only; the other rows have not scrolled into view
+      act(() => fire([...observed.keys()].slice(100, 110)));
+      await waitFor(() => expect(reads.length).toBe(30));
+      expect(peak).toBeLessThanOrEqual(20);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

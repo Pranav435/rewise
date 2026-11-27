@@ -2,8 +2,8 @@ import { useId, useState } from "react";
 import { isPlausibleLink } from "../api";
 import { useSessionController } from "../session/context";
 
-/** "Or paste a link (web page or YouTube)": a labelled URL field plus an Add link button. */
-export function LinkField({ disabled = false }: { disabled?: boolean }) {
+/** `retry` (after a failed link) relabels the button "Try another link". "Or paste a link (web page or YouTube)": a labelled URL field plus an Add link button. */
+export function LinkField({ disabled = false, retry = false }: { disabled?: boolean; retry?: boolean }) {
   const controller = useSessionController();
   const id = useId();
   const [value, setValue] = useState("");
@@ -45,7 +45,7 @@ export function LinkField({ disabled = false }: { disabled?: boolean }) {
           }}
         />
         <button type="submit" className="btn btn--outline" aria-disabled={disabled || undefined}>
-          Add link
+          {retry ? "Try another link" : "Add link"}
         </button>
       </div>
       {invalid && (

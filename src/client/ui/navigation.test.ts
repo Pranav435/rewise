@@ -84,6 +84,36 @@ describe("navigation", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  describe("sheet on plain home", () => {
+    test("opening pushes an entry; back closes the sheet first and the app stays", () => {
+      const push = vi.spyOn(window.history, "pushState");
+      const close = vi.fn();
+      const off = registerSheet(close);
+      expect(push).toHaveBeenCalledTimes(1);
+      pop();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(push).toHaveBeenCalledTimes(1); // the entry was consumed by the pop, not re-pushed
+      expect(isHomeSubviewOpen()).toBe(false);
+      off();
+      push.mockRestore();
+    });
+
+    test("closing with a button consumes the sheet's entry; a StrictMode re-register does not", async () => {
+      const back = vi.spyOn(window.history, "back").mockImplementation(() => pop());
+      const close = vi.fn();
+      const offA = registerSheet(close);
+      offA();
+      const offB = registerSheet(close); // effect re-run
+      await Promise.resolve();
+      expect(back).not.toHaveBeenCalled();
+      offB();
+      await Promise.resolve();
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(close).not.toHaveBeenCalled(); // the ignored pop must not close anything again
+      back.mockRestore();
+    });
+  });
+
   describe("home sessions sub-view", () => {
     test("opening pushes one entry; back closes it and the app stays open", () => {
       const push = vi.spyOn(window.history, "pushState");

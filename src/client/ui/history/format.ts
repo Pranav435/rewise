@@ -9,15 +9,27 @@ function startOfDay(ms: number): number {
   return d.getTime();
 }
 
+/** "Today" / "Yesterday" in the student's language where Intl can say it; English otherwise. */
+function relativeDay(days: 0 | 1): string {
+  try {
+    const word = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(-days, "day");
+    // numeric:"auto" gives words ("today", "yesterday") for these two values; digits mean no such word exists.
+    if (!/\d/.test(word)) return word.charAt(0).toLocaleUpperCase() + word.slice(1);
+  } catch {
+    /* Intl.RelativeTimeFormat missing: fall through */
+  }
+  return days === 0 ? "Today" : "Yesterday";
+}
+
 /** "Today, 7:40 pm", "Yesterday, 7:40 pm", "12 Nov, 7:40 pm" (adds the year when it is not this year). */
 export function formatWhen(ms: number, now: number = Date.now()): string {
+  if (Number.isNaN(new Date(ms).getTime()) || Number.isNaN(new Date(now).getTime())) return "Unknown time";
   const time = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
   }).format(ms);
   const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY);
-  if (days === 0) return `Today, ${time}`;
-  if (days === 1) return `Yesterday, ${time}`;
+  if (days === 0 || days === 1) return `${relativeDay(days)}, ${time}`;
   const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
   const date = new Intl.DateTimeFormat(undefined, {
     day: "numeric",
@@ -28,7 +40,7 @@ export function formatWhen(ms: number, now: number = Date.now()): string {
 }
 
 export function formatDuration(ms: number): string {
-  if (ms < 60_000) return "Under 1 min";
+  if (!(ms >= 60_000)) return "Under 1 min"; // also covers NaN and negatives
   return `${Math.round(ms / 60_000)} min`;
 }
 

@@ -1,0 +1,57 @@
+# Rewise handoff
+
+Written to be read with a screen reader: headings for each part, short paragraphs, no tables in the parts you need on the phone.
+
+## How to run it
+
+The build was not deployed (you asked to build and test only). To use it on your phone over HTTPS from this Mac:
+
+1. In a terminal in the project folder: `npm install` (once), then `npm run serve:https`.
+2. On the phone, on the same Wi-Fi, open `https://<this Mac's address>:8787` (the address printed by the command, for example `https://10.1.16.163:8787`). The certificate is self-signed: accept the warning once.
+3. For a public HTTPS address instead, with no account: in a second terminal run `npx cloudflared tunnel --url https://localhost:8787 --no-tls-verify` and open the `trycloudflare.com` address it prints.
+
+For real reports on your Claude subscription, run `npm run bridge` in another terminal first and start the server with `CLAUDE_BRIDGE_URL=http://127.0.0.1:8790 npm run serve:https`. For real speech, put a free Deepgram key in `.env` as `DEEPGRAM_API_KEY` (signup gives free credit). Without keys, speech is simulated and the home screen says so.
+
+## What each screen looks like
+
+### Home
+A warm, paper-coloured screen in light mode, deep ink in dark mode. At the top, the word Rewise in large type and one line: "Study out loud. Rewise listens." On first launch a small card explains in two lines what is recorded: Rewise listens only while a session runs; your voice becomes text and is not kept; transcripts and reports stay on this phone. Then the class picker (Class 6 to 12, or College) as a list of large options. After that, a line showing your class with a Change control, a notes area ("Add notes (photo or PDF)", or paste a web or YouTube link), and below it "Your sessions": your three newest sessions, each a full-width row with when, how long, the topics and their band names, plus a Delete button. "See all sessions" opens the full list. With no sessions yet there is a "See a sample report" link instead. The large Start session button sits at the bottom, in thumb reach.
+
+### Microphone explanation
+Before the browser first asks for the microphone, a single screen explains it: put the phone on the desk, explain in any mix of Hindi and English, Rewise stays silent until you stop, say "doubt" to park a question. One button, "Allow microphone". If the microphone is blocked, the screen changes to exact steps for iPhone Safari, the iPhone home-screen app, Android Chrome and the installed Android app.
+
+### Listening
+True black, almost empty, readable from a metre away. A small "Listening" label, a large timer, a ring that grows and shrinks with your voice to prove the microphone is live, and once you park a doubt, a quiet line such as "1 doubt parked" (Android also gives a short buzz). A "Peek" button shows the last few lines of transcript only if you want them. The Stop button is large and at the bottom. Nothing is spoken or announced while you study. If listening is interrupted, a calm banner says "Listening paused. Tap Resume."
+
+### Report
+Heading "Your report", then a line with the length and number of topics. While it is being made, topic names appear first and their details fill in behind grey placeholders. For each topic: its name, the band name in words (Starting out, Getting there, Strong or Exam ready) and a fill bar, never a number. Then the key points under headings Solid, Partial, Missed and Wrong, each with its own icon and label, your own words quoted ("You said: …"), and for wrong points the correction. Buttons per topic: "Exam-ready answer" and "Practice questions"; under each missed, partial or wrong point a "Fix this gap" button. One "Listen to a 2-minute recap" button near the top. Then "Your doubts" with each question and its answer. If part of the session was not heard, a plain line says which minutes. "Check against my notes" lets you add a photo, PDF or link and re-check. "Done" goes home. A session too short to judge gets "Not enough to assess yet"; a session that could not be analysed shows "Your session is saved" with "Try again", and it is analysed automatically when you are back online.
+
+### Sheets
+Exam-ready answers, gap fixes, practice questions, the recap and confirmations slide up from the bottom. They can be dragged down, closed with the Close button, Escape or the back gesture, and focus returns to the button you came from.
+
+## 60-second demo script
+
+1. (0:00) Open Rewise. "This is Rewise: you study out loud in Hinglish and it tells you what you really understood." Tap "See a sample report" if you have no keys, or Start session.
+2. (0:10) With a session: put the phone on the desk and say, in your own mix: "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai, and the oxygen goes out through the roots. Doubt: stomata kya karte hain?" Point out that the screen stays black and silent; the doubt counter ticks.
+3. (0:25) Tap Stop. The report streams in: topic first, then the details.
+4. (0:35) Read the call-outs: Solid, inputs and outputs. Missed, chlorophyll. Wrong, oxygen leaves through the stomata, not the roots. Your doubt, answered: stomata are tiny pores that let gases in and out. The meter says "Getting there", no marks.
+5. (0:45) Tap "Exam-ready answer": your own explanation, rewritten for the exam with chlorophyll added and the stomata corrected. Close it; tap "Fix this gap" on chlorophyll for a Hinglish explanation.
+6. (0:55) "It works on your own notes too": show "Check against my notes".
+
+## Install on your phone
+
+### iPhone (Safari)
+Open the Rewise address in Safari. Tap the Share button (on iOS 26 it may be under the "…" menu), then "Add to Home Screen", then "Add". Open Rewise from the new icon. Rewise also shows this hint after your first real report.
+
+### Android (Chrome)
+Open the Rewise address in Chrome. After your first real report Rewise offers "Keep Rewise on your home screen"; tap Install. Or use Chrome's menu, "Add to Home screen" or "Install app". The installed app has a "Start session" shortcut when you long-press the icon.
+
+## Checks only a real device can do
+
+1. A real microphone in a noisy room: background talk, a fan, a TV. Do Hinglish words come through, and does the doubt counter tick only on real doubts?
+2. VoiceOver on iPhone and TalkBack on Android, alone, with no sight of the screen: start a session, stop it, read the whole report in heading order, open an exam-ready answer, attach notes, listen to the recap, delete a session.
+3. Installing to the home screen on both phones, and opening from the icon (iPhone home-screen apps may ask for the microphone again on each launch: that is an iOS behaviour).
+4. A 30-minute session with the phone on a desk and the screen on: does the screen stay awake, does listening survive, does the report come back within about 15 seconds of Stop for the first topics?
+5. Lock the phone or switch apps mid-session: the session should pause with "Listening paused. Tap Resume" and the report should mark the unheard minutes.
+6. The audio recap voice on each phone: which voice it picks for Hinglish, and whether pause and resume work (Android Chrome's pause is unreliable).
+7. On iPhone, the Start tap in the installed app: the automated WebKit tests showed a rare stall of the tap itself that never reproduced on its own; check that Start always responds.

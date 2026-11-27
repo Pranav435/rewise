@@ -18,6 +18,13 @@ export function useDeleteSession(
   const controller = useSessionController();
   const [target, setTarget] = useState<DeleteTarget | null>(null);
 
+  /** Invariant 2: nothing is announced while a session is being listened to; the status is read at the moment of speaking. */
+  function announceIdle(message: string) {
+    const status = controller.getState().status;
+    if (status === "listening" || status === "interrupted" || status === "stopping") return;
+    announce(message);
+  }
+
   async function confirm() {
     if (!target) return;
     const id = target.session.id;
@@ -25,10 +32,10 @@ export function useDeleteSession(
     try {
       await controller.history.delete(id);
       await refresh();
-      announce("Session deleted.");
+      announceIdle("Session deleted.");
       window.setTimeout(afterDelete, 0);
     } catch {
-      announce("Couldn't delete that session.");
+      announceIdle("Couldn't delete that session.");
     }
   }
 

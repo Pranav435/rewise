@@ -132,6 +132,8 @@ function MaterialControl() {
       </div>
     );
   }
+  // A failed link is told apart by its label (links are labelled by their address, files by their name).
+  const failedLink = material.status === "error" && /^https?:\/\//i.test(material.fileName);
   return (
     <div className="stack">
       {material.status === "error" && (
@@ -139,8 +141,8 @@ function MaterialControl() {
           Couldn't use {material.fileName}. {material.message}
         </p>
       )}
-      {picker(material.status === "error" ? "Try another file" : "Add notes (photo or PDF)")}
-      <LinkField />
+      {picker(material.status === "error" && !failedLink ? "Try another file" : "Add notes (photo or PDF)")}
+      <LinkField retry={failedLink} />
     </div>
   );
 }
@@ -253,6 +255,7 @@ export default function HomeScreen() {
                 now={history.now}
                 onOpen={(s) => void openSession(s)}
                 onDelete={del.request}
+                onVisible={history.request}
               />
             )}
           </section>

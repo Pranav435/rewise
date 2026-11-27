@@ -44,11 +44,22 @@ describe("idb repository", () => {
   });
 
   it("returns the latest saved report and a stored report by id", async () => {
+    await repo.createSession(record("x"));
+    await repo.createSession(record("y"));
     await repo.saveReport(report("x", "First"));
     await repo.saveReport(report("y", "Second"));
     expect((await repo.getLatestReport())?.topics[0]?.title).toBe("Second");
     expect((await repo.getReport("x"))?.topics[0]?.title).toBe("First");
     expect(await repo.getReport("nope")).toBeNull();
+  });
+
+  it("saveReport for a session that no longer exists writes nothing (no orphan report)", async () => {
+    await repo.createSession(record("a"));
+    await repo.deleteSession("a");
+    await repo.saveReport(report("a"));
+    expect(await repo.getReport("a")).toBeNull();
+    expect(await repo.getLatestReport()).toBeNull();
+    expect(await repo.getSession("a")).toBeNull();
   });
 
   it("updates sessions, rejects updates for unknown ids, deletes everything for a session", async () => {

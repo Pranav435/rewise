@@ -30,11 +30,29 @@ export function screenOf(status: SessionStatus): ScreenKind {
 /** Open sheets, most recent last. Back closes the top one before anything else. */
 const sheetStack: Array<() => void> = [];
 
+/** Shared with installNavigation: whether a non-home screen owns an entry, and whether the next pop is ours. */
+let navPushed = false;
+let navIgnorePop = false;
+/** True while a plain-home sheet owns a pushed history entry (so back closes the sheet instead of leaving). */
+let homeSheetEntry = false;
+
 export function registerSheet(close: () => void): () => void {
   sheetStack.push(close);
+  if (navWin && !navPushed && !subview && !homeSheetEntry) {
+    navWin.history.pushState({ rewise: "sheet" }, "");
+    homeSheetEntry = true;
+  }
   return () => {
     const i = sheetStack.lastIndexOf(close);
     if (i >= 0) sheetStack.splice(i, 1);
+    if (!homeSheetEntry) return;
+    // Deferred so a StrictMode unregister/register pair (or a sheet swapping for another) keeps the entry.
+    queueMicrotask(() => {
+      if (!homeSheetEntry || sheetStack.length > 0 || !navWin) return;
+      homeSheetEntry = false;
+      navIgnorePop = true;
+      navWin.history.back();
+    });
   };
 }
 
@@ -84,37 +102,43 @@ export interface Navigation {
 }
 
 export function installNavigation({ getStatus, dispatch, win = window }: NavigationOptions): Navigation {
-  let pushed = false;
-  let ignoreNextPop = false;
+  navPushed = false;
+  navIgnorePop = false;
+  homeSheetEntry = false;
 
   const push = () => win.history.pushState({ rewise: true }, "");
   navWin = win;
 
   function sync() {
     const screen = screenOf(getStatus());
-    if (screen !== "home" && !pushed) {
-      push();
-      pushed = true;
-    } else if (screen === "home" && pushed) {
-      pushed = false;
-      ignoreNextPop = true;
+    if (screen !== "home" && !navPushed) {
+      // A home sheet's entry becomes the screen's entry rather than stacking a second one.
+      if (homeSheetEntry) homeSheetEntry = false;
+      else push();
+      navPushed = true;
+    } else if (screen === "home" && navPushed) {
+      navPushed = false;
+      navIgnorePop = true;
       win.history.back();
     }
   }
 
   function onPop() {
-    if (ignoreNextPop) {
-      ignoreNextPop = false;
+    if (navIgnorePop) {
+      navIgnorePop = false;
       return;
     }
-    if (!pushed) {
-      if (subview) {
-        const sheet = sheetStack[sheetStack.length - 1];
-        if (sheet) {
+    if (!navPushed) {
+      const sheet = sheetStack[sheetStack.length - 1];
+      if (sheet) {
+        if (subview) {
           sheet();
-          win.history.pushState({ rewise: "sessions" }, "");
-        } else setSubview(false);
-      }
+          win.history.pushState({ rewise: "sessions" }, ""); // the list keeps its entry
+        } else {
+          homeSheetEntry = false; // the sheet's entry was just consumed
+          sheet();
+        }
+      } else if (subview) setSubview(false);
       return; // home: let the browser leave the app
     }
     const status = getStatus();
@@ -129,10 +153,10 @@ export function installNavigation({ getStatus, dispatch, win = window }: Navigat
       dispatch({ type: "BACK_PRESSED" });
       push();
     } else if (screen === "priming") {
-      pushed = false;
+      navPushed = false;
       dispatch({ type: "PRIME_CANCEL" });
     } else if (status === "report" || status === "failed") {
-      pushed = false;
+      navPushed = false;
       dispatch({ type: "CLOSE" });
     } else {
       push(); // analysing: stay
@@ -146,6 +170,9 @@ export function installNavigation({ getStatus, dispatch, win = window }: Navigat
     dispose() {
       win.removeEventListener("popstate", onPop);
       if (navWin === win) navWin = null;
+      navPushed = false;
+      navIgnorePop = false;
+      homeSheetEntry = false;
       setSubview(false);
     },
   };

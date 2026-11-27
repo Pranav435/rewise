@@ -150,7 +150,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let materialGen = 0;
   const deleted = new Set<string>();
   let loggedSpeechFailure = false;
-  const backgroundInFlight = new Set<string>();
+  const backgroundInFlight = new Map<string, { abort: AbortController; done: Promise<void> }>();
   const unsubscribers: Array<() => void> = [];
 
   const notify = (set: Set<() => void>) => {
@@ -197,6 +197,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
       write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
     }
     if ((prev.status === "idle" || prev.status === "priming") && state.status === "listening") {
+      materialGen++;
+      if (material.status === "uploading") setMaterial({ status: "none" });
+    }
+    if (event.type === "OPEN_REPORT" || (prev.status === "idle" && state.status === "report")) {
+      // A different report is now on screen: an upload that began elsewhere must not attach to it.
       materialGen++;
       if (material.status === "uploading") setMaterial({ status: "none" });
     }
@@ -561,23 +566,31 @@ export function createSessionController(deps: EngineDeps): EngineController {
   }
 
   /** Analyses a saved session that is not on screen and stores its report silently. */
-  async function analyseInBackground(record: SessionRecord): Promise<void> {
-    if (backgroundInFlight.has(record.id)) return;
-    backgroundInFlight.add(record.id);
-    try {
-      const request = await buildRequest(record.id, { durationMs: record.durationMs, gaps: record.gaps });
-      request.material = record.material;
-      for await (const event of withIdleTimeout(deps.api.analyse(request), ANALYSIS_IDLE_MS, deps.clock.after)) {
-        if (event.type === "done" && !deleted.has(record.id)) {
-          await deps.repo.saveReport(event.report);
-          notify(historyListeners);
+  function analyseInBackground(record: SessionRecord): Promise<void> {
+    const existing = backgroundInFlight.get(record.id);
+    if (existing) return existing.done;
+    if (deleted.has(record.id)) return Promise.resolve();
+    const abort = new AbortController();
+    const run = async (): Promise<void> => {
+      try {
+        const request = await buildRequest(record.id, { durationMs: record.durationMs, gaps: record.gaps });
+        request.material = record.material;
+        for await (const event of withIdleTimeout(deps.api.analyse(request, abort.signal), ANALYSIS_IDLE_MS, deps.clock.after)) {
+          if (abort.signal.aborted || deleted.has(record.id)) return;
+          if (event.type === "done") {
+            await deps.repo.saveReport(event.report);
+            notify(historyListeners);
+          }
         }
+      } catch (e) {
+        if (!abort.signal.aborted) deps.log("background analysis failed", e);
+      } finally {
+        backgroundInFlight.delete(record.id);
       }
-    } catch (e) {
-      deps.log("background analysis failed", e);
-    } finally {
-      backgroundInFlight.delete(record.id);
-    }
+    };
+    const done = run();
+    backgroundInFlight.set(record.id, { abort, done });
+    return done;
   }
 
   async function processPending(): Promise<void> {
@@ -607,11 +620,12 @@ export function createSessionController(deps: EngineDeps): EngineController {
   /** Shared lifecycle for a file or a link: uploading, then ready or error, then REANALYSE when a report is open. */
   async function attach(label: string, run: () => Promise<MaterialDigest>): Promise<void> {
     const gen = materialGen;
+    const sid = state.sessionId;
     setMaterial({ status: "uploading", fileName: label });
     announceNotes("Reading your notes.");
     try {
       const digest = await run();
-      if (gen !== materialGen) return; // the student left, or a new session started
+      if (gen !== materialGen || state.sessionId !== sid) return; // the student left, or a different screen is open
       setMaterial({ status: "ready", digest });
       const id = state.sessionId;
       if (id && (state.status === "report" || state.status === "failed")) {
@@ -621,7 +635,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       announceNotes(recheck ? "Notes ready. Checking your report again." : "Notes ready.");
       if (recheck) dispatch({ type: "REANALYSE" });
     } catch (e) {
-      if (gen !== materialGen) return;
+      if (gen !== materialGen || state.sessionId !== sid) return;
       const message = toApiError(e).message;
       setMaterial({ status: "error", fileName: label, message });
       announceNotes(message);
@@ -669,8 +683,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
   const isSample = (): boolean => state.sessionId?.startsWith("sample-") === true;
 
   async function* streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncGenerator<string> {
-    const file = isSample() ? sampleResourceFile(request) : null;
+    const sample = isSample();
+    const file = sample ? sampleResourceFile(request) : null;
     const text = file ? await deps.loadSampleResource(file).catch(() => null) : null;
+    if (sample && !text) throw new Error("This works with your own sessions."); // the sample never reaches the network
     if (text) {
       for (let i = 0; i < text.length; i += SAMPLE_CHUNK_CHARS) {
         if (signal?.aborted) return;
@@ -765,8 +781,16 @@ export function createSessionController(deps: EngineDeps): EngineController {
       getLatestReport: () => deps.repo.getLatestReport(),
       async delete(id) {
         deleted.add(id);
-        await writeChain;
-        await deps.repo.deleteSession(id);
+        const running = backgroundInFlight.get(id);
+        running?.abort.abort();
+        try {
+          await running?.done;
+          await writeChain;
+          await deps.repo.deleteSession(id);
+        } catch (e) {
+          deleted.delete(id); // still stored: background analysis may use it again
+          throw e;
+        }
         if (state.sessionId === id && (state.status === "report" || state.status === "failed" || state.status === "analysing")) {
           dispatch({ type: "CLOSE" });
         }

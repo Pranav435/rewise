@@ -590,7 +590,66 @@ describe("session engine", () => {
     expect(exam.map((c) => c.length)).toEqual([30, 30]);
     expect(sleeps).toEqual([25, 25]);
     expect((await collect({ kind: "recap", report: h.controller.getState().report, level: "class-10" })).join("")).toBe("recap text");
-    expect(await collect({ kind: "practice", topic: { ...topic, id: "t9" }, level: "class-10", transcript: "", material: null })).toEqual(["from-api"]);
+    await expect(collect({ kind: "practice", topic: { ...topic, id: "t9" }, level: "class-10", transcript: "", material: null })).rejects.toThrow("This works with your own sessions.");
+  });
+
+  it("the sample report never reaches the network: unmapped key point, missing file and load failure all throw the plain error", async () => {
+    const stream = vi.spyOn(h.deps.api, "streamResource");
+    await h.controller.ready;
+    h.controller.openSampleReport();
+    await h.waitStatus("report");
+    const topic = h.controller.getState().report?.topics[0];
+    const collect = async (req: unknown) => { for await (const c of h.controller.streamResource(req as never)) void c; };
+    const gapFix = { kind: "gap-fix", topic, keyPointId: "t1-k2", level: "class-10", transcript: "", material: null };
+    await expect(collect({ ...gapFix, topic: { ...topic, id: "t9" } })).rejects.toThrow("This works with your own sessions.");
+    await expect(collect(gapFix)).rejects.toThrow("This works with your own sessions."); // file not in the loader's list
+    h.deps.loadSampleResource = async () => { throw new Error("chunk failed"); };
+    await expect(collect({ kind: "recap", report: h.controller.getState().report, level: "class-10" })).rejects.toThrow("This works with your own sessions.");
+    expect(stream).not.toHaveBeenCalled();
+  });
+
+  it("an upload begun on home never attaches to a sample report opened meanwhile", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    h = setup({ upload: async () => { await gate; return { id: "m1", kind: "pdf" as const, fileName: "n.pdf", title: "T", topics: [], facts: [], pages: 1 }; } });
+    await h.controller.ready;
+    const p = h.controller.attachMaterial(new File(["x"], "n.pdf", { type: "application/pdf" }));
+    h.controller.openSampleReport();
+    await h.waitStatus("report");
+    release();
+    await p;
+    expect(h.controller.getMaterial().status).toBe("none");
+    expect(h.status()).toBe("report");
+  });
+
+  it("deleting a session aborts and awaits its background analysis; no report is saved afterwards", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "bg" + Math.random());
+    await repo.createSession({ id: "p1", startedAt: 1, endedAt: 2, durationMs: 1000, level: "class-10", status: "pending-analysis", gaps: [], material: null, doubtCount: 0, title: null });
+    let aborted = false;
+    let started!: () => void;
+    const begun = new Promise<void>((r) => { started = r; });
+    const analyse: ApiClient["analyse"] = async function* (req, signal) {
+      started();
+      await new Promise<void>((res) => signal?.addEventListener("abort", () => { aborted = true; res(); }));
+      yield { type: "done", report: makeReport(req.sessionId) } satisfies ReportEvent; // a straggler even after the abort
+    };
+    h = setup({ repo, analyse });
+    await begun;
+    await h.controller.history.delete("p1");
+    expect(aborted).toBe(true);
+    expect(await repo.getReport("p1")).toBeNull();
+    expect(await repo.getSession("p1")).toBeNull();
+  });
+
+  it("a delete that fails leaves the session eligible for background analysis again", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "df" + Math.random());
+    await repo.createSession({ id: "p1", startedAt: 1, endedAt: 2, durationMs: 1000, level: "class-10", status: "pending-analysis", gaps: [], material: null, doubtCount: 0, title: null });
+    h = setup({ repo, online: false });
+    await h.controller.ready;
+    vi.spyOn(repo, "deleteSession").mockRejectedValueOnce(new Error("storage"));
+    await expect(h.controller.history.delete("p1")).rejects.toThrow("storage");
+    h.setOnline(true);
+    await vi.waitFor(async () => expect(await repo.getReport("p1")).not.toBeNull());
   });
 
   it("history: list is analysed+pending newest first; delete removes, closes the open report and notifies; subscribe fires after saveReport", async () => {

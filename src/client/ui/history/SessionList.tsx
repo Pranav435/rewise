@@ -1,5 +1,6 @@
 import type { Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
+import { useEffect, useRef } from "react";
 import { Sheet } from "../Sheet";
 import { IconChevron } from "../icons";
 import { bandNames, formatDuration, formatWhen } from "./format";
@@ -15,32 +16,69 @@ interface Props {
   now: number;
   onOpen: (session: SessionRecord) => void;
   onDelete: (target: DeleteTarget) => void;
+  /** Called with a row's id once it is near the viewport, so reports load in batches as the list scrolls. */
+  onVisible?: (ids: string[]) => void;
 }
 
-/** "Delete session from Today, 7:40 pm"; sessions from the same minute get "(1 of 2)" so names stay unique. */
-function deleteLabels(whens: string[]): string[] {
+/** "(1 of 2)" for sessions from the same minute (same `when`), so button names stay unique; "" otherwise. */
+function uniqueSuffixes(whens: string[]): string[] {
   const total = new Map<string, number>();
   for (const w of whens) total.set(w, (total.get(w) ?? 0) + 1);
   const seen = new Map<string, number>();
   return whens.map((w) => {
     const n = (seen.get(w) ?? 0) + 1;
     seen.set(w, n);
-    return total.get(w)! > 1 ? `Delete session from ${w} (${n} of ${total.get(w)})` : `Delete session from ${w}`;
+    return total.get(w)! > 1 ? ` (${n} of ${total.get(w)})` : "";
   });
 }
 
-export function SessionRows({ sessions, reports, now, onOpen, onDelete }: Props) {
+/** Reports "near the viewport" rows to `onVisible`; without IntersectionObserver every row counts as visible. */
+function useRowVisibility(ids: string[], onVisible: ((ids: string[]) => void) | undefined) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const key = ids.join("\u0000");
+  useEffect(() => {
+    if (!onVisible) return;
+    const list = listRef.current;
+    if (!list || typeof IntersectionObserver === "undefined") {
+      onVisible(ids);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const seen = entries.filter((e) => e.isIntersecting);
+        if (seen.length === 0) return;
+        for (const e of seen) observer.unobserve(e.target);
+        onVisible(seen.map((e) => (e.target as HTMLElement).dataset.sessionId!));
+      },
+      { rootMargin: "300px 0px" },
+    );
+    for (const li of list.querySelectorAll<HTMLElement>("li[data-session-id]")) observer.observe(li);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `ids`
+  }, [key, onVisible]);
+  return listRef;
+}
+
+export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisible }: Props) {
   const whens = sessions.map((s) => formatWhen(s.startedAt, now));
-  const labels = deleteLabels(whens);
+  const suffixes = uniqueSuffixes(whens);
+  const listRef = useRowVisibility(
+    sessions.map((s) => s.id),
+    onVisible,
+  );
   return (
     // role="list" restores list semantics that Safari drops when list-style is none.
     // eslint-disable-next-line jsx-a11y/no-redundant-roles
-    <ul className="session-list" role="list">
+    <ul className="session-list" role="list" ref={listRef}>
       {sessions.map((s, i) => {
         const when = whens[i]!;
-        const pending = s.status !== "analysed";
-        const bands = pending ? [] : bandNames(reports.get(s.id));
-        const title = pending ? "Report pending" : (s.title ?? "No topics heard");
+        const suffix = suffixes[i]!;
+        const report = reports.get(s.id);
+        // A session whose re-analysis is waiting keeps its old report reachable.
+        const hasReport = s.status === "analysed" || (s.status === "pending-analysis" && !!report);
+        const updating = s.status === "pending-analysis" && hasReport;
+        const bands = hasReport ? bandNames(report) : [];
+        const title = hasReport ? (s.title ?? "No topics heard") : "Report pending";
         const meta = (
           <span className="session-row__meta">
             {when}
@@ -50,8 +88,8 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete }: Props)
           </span>
         );
         return (
-          <li key={s.id} className="session-row" data-pending={pending || undefined}>
-            {pending ? (
+          <li key={s.id} className="session-row" data-session-id={s.id} data-pending={!hasReport || undefined}>
+            {!hasReport ? (
               <div className="session-row__main">
                 {meta}
                 <span className="session-row__title">{title}</span>
@@ -62,7 +100,11 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete }: Props)
                 <span className="session-row__text">
                   {meta}
                   <span className="session-row__title">{title}</span>
-                  {bands.length > 0 && <span className="session-row__bands">{bands.join(" · ")}</span>}
+                  {/* The line's height is always reserved, so rows do not jump when band names arrive. */}
+                  <span className="session-row__bands" style={{ minHeight: "1.5em" }}>
+                    {updating ? "Updating report…" : bands.join(" · ")}
+                  </span>
+                  {suffix && <span className="visually-hidden">{suffix}</span>}
                 </span>
                 <IconChevron />
               </button>
@@ -70,7 +112,7 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete }: Props)
             <button
               type="button"
               className="btn btn--quiet session-row__delete"
-              aria-label={labels[i]}
+              aria-label={`Delete session from ${when}${suffix}`}
               onClick={() => onDelete({ session: s, when })}
             >
               Delete

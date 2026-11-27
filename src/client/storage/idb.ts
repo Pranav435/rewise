@@ -143,11 +143,12 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
     async saveReport(report) {
       const d = await db();
       const tx = d.transaction(["reports", "sessions"], "readwrite");
-      lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
-      tx.objectStore("reports").put({ sessionId: report.sessionId, savedAt: lastSavedAt, report } satisfies StoredReport);
       const sessions = tx.objectStore("sessions");
       const existing = (await wrap(sessions.get(report.sessionId))) as SessionRecord | undefined;
+      // A report for a session that is gone (deleted mid-analysis) is dropped, never orphaned.
       if (existing) {
+        lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
+        tx.objectStore("reports").put({ sessionId: report.sessionId, savedAt: lastSavedAt, report } satisfies StoredReport);
         const title = report.topics.slice(0, 3).map((t) => t.title).join(", ");
         sessions.put({ ...existing, status: "analysed", title: title || null });
       }
