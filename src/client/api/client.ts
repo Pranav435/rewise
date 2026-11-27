@@ -26,6 +26,7 @@ export interface ApiClient {
   mintSpeechToken(): Promise<SpeechTokenResponse>;
   analyse(request: AnalyseRequest, signal?: AbortSignal): AsyncIterable<ReportEvent>;
   uploadMaterial(file: File, sessionId: string, level: Level): Promise<MaterialDigest>;
+  attachLinkMaterial(url: string, sessionId: string, level: Level): Promise<MaterialDigest>;
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
 }
 
@@ -92,6 +93,11 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
       form.set("sessionId", sessionId);
       form.set("level", level);
       const { digest } = await json(API_ROUTES.material, { method: "POST", body: form }, MaterialResponseSchema);
+      return digest;
+    },
+
+    async attachLinkMaterial(url, sessionId, level) {
+      const { digest } = await json(API_ROUTES.materialLink, post({ url, sessionId, level }), MaterialResponseSchema);
       return digest;
     },
 

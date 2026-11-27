@@ -2,7 +2,9 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import {
+  API_ROUTES,
   AnalyseRequestSchema,
+  MaterialLinkRequestSchema,
   ResourceRequestSchema,
   type ApiError,
   type ConfigResponse,
@@ -24,12 +26,15 @@ import { joinTranscript } from "@shared/segment";
 import {
   analyseSession,
   countPdfPages,
+  digestLink,
   digestMaterial,
   streamResourceText,
   type AnalysisDeps,
 } from "./analysis/pipeline";
 import type { Env } from "./env";
 import { resolveLlm } from "./llm/select";
+import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText } from "./link";
+import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
 
 export interface AppOptions {
   /** Injected in tests (Deepgram grant, bridge health, Anthropic). Defaults to the global fetch. */
@@ -37,9 +42,12 @@ export interface AppOptions {
   /** Structured log sink. Counts, sizes, timings and modes only. */
   log?: (event: string, data: Record<string, number | string | boolean>) => void;
   now?: () => number;
+  /** Test hook: overrides LINK_FETCH_TIMEOUT_MS. */
+  linkTimeoutMs?: number;
 }
 
 const ANALYSE_BODY_LIMIT = 2 * 1024 * 1024;
+const LINK_BODY_LIMIT = 8 * 1024;
 const MATERIAL_BODY_LIMIT = MAX_PDF_BYTES + 512 * 1024;
 const RESOURCE_BODY_LIMIT = 2 * 1024 * 1024;
 const MAX_RESOURCE_WORDS = 6000;
@@ -233,6 +241,45 @@ export function createApp(options: AppOptions = {}) {
       const retryable = error instanceof LlmError ? error.retryable : false;
       log("material.failed", { mode, retryable });
       return fail(c, 502, "analysis_failed", "Could not read that file. Try again.", retryable);
+    }
+  });
+
+  // ------------------------------------------------------------ material from a link (P1)
+  app.post(API_ROUTES.materialLink, limit(LINK_BODY_LIMIT), async (c) => {
+    let json: unknown;
+    try {
+      json = await c.req.json();
+    } catch {
+      return fail(c, 400, "bad_request", "The request body is not valid JSON.");
+    }
+    const parsed = MaterialLinkRequestSchema.safeParse(json);
+    if (!parsed.success) return fail(c, 400, "bad_request", "The request does not match the link contract.");
+    const url = parseSafeUrl(parsed.data.url);
+    if (!url) return fail(c, 400, "bad_request", LINK_REFUSED_MESSAGE);
+
+    const { deps, mode } = await analysisDeps(c.env);
+    const started = now();
+    try {
+      // Mock mode never touches the network: the fake LLM digests a stand-in text.
+      const link: LinkText =
+        mode === "mock"
+          ? { kind: "page", host: url.hostname, title: null, text: `Demo page at ${url.hostname}.`, bytes: 0 }
+          : await readLink(url, {
+              fetch: doFetch,
+              signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(options.linkTimeoutMs ?? LINK_FETCH_TIMEOUT_MS)]),
+            });
+      const digest = await digestLink({ url: url.href, host: link.host, title: link.title, text: link.text }, parsed.data.level, deps);
+      log("material.link", { mode, host: link.host, bytes: link.bytes, ms: now() - started, facts: digest.facts.length });
+      const body: MaterialResponse = { digest };
+      return c.json(body);
+    } catch (error) {
+      if (error instanceof LinkError) {
+        log("material.link_failed", { mode, host: url.hostname, status: error.status, ms: now() - started });
+        return fail(c, error.status, error.code, error.message, error.retryable);
+      }
+      const retryable = error instanceof LlmError ? error.retryable : false;
+      log("material.link_failed", { mode, host: url.hostname, status: 502, ms: now() - started });
+      return fail(c, 502, "analysis_failed", "Could not read that link. Try again.", retryable);
     }
   });
 

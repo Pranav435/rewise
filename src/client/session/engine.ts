@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS, type SessionRecord, type Settings, type StudyReposito
 import type { SpeechProvider } from "@shared/speech";
 import type { ApiClient } from "../api";
 import { toApiError } from "../api/errors";
+import { normaliseLinkInput } from "../api/link";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import type { WakeLockController } from "../capture/wake-lock";
 import { sessionReducer } from "./reducer";
@@ -603,6 +604,30 @@ export function createSessionController(deps: EngineDeps): EngineController {
     notify(materialListeners);
   }
 
+  /** Shared lifecycle for a file or a link: uploading, then ready or error, then REANALYSE when a report is open. */
+  async function attach(label: string, run: () => Promise<MaterialDigest>): Promise<void> {
+    const gen = materialGen;
+    setMaterial({ status: "uploading", fileName: label });
+    announceNotes("Reading your notes.");
+    try {
+      const digest = await run();
+      if (gen !== materialGen) return; // the student left, or a new session started
+      setMaterial({ status: "ready", digest });
+      const id = state.sessionId;
+      if (id && (state.status === "report" || state.status === "failed")) {
+        write(() => deps.repo.updateSession(id, { material: digest }).catch(() => undefined));
+      }
+      const recheck = state.status === "report" && !isSample();
+      announceNotes(recheck ? "Notes ready. Checking your report again." : "Notes ready.");
+      if (recheck) dispatch({ type: "REANALYSE" });
+    } catch (e) {
+      if (gen !== materialGen) return;
+      const message = toApiError(e).message;
+      setMaterial({ status: "error", fileName: label, message });
+      announceNotes(message);
+    }
+  }
+
   // ------------------------------------------------------------------ startup
 
   async function init(): Promise<void> {
@@ -712,35 +737,14 @@ export function createSessionController(deps: EngineDeps): EngineController {
       materialListeners.add(listener);
       return () => materialListeners.delete(listener);
     },
-    // P1 link grounding: placeholder until WP-P1C implements it.
-    async attachLink(url) {
-      setMaterial({ status: "error", fileName: url, message: "Links aren't supported yet." });
+    async attachLink(input) {
+      const url = normaliseLinkInput(input);
+      await attach(url, () => deps.api.attachLinkMaterial(url, state.sessionId ?? uploadSessionId, settings.level ?? DEFAULT_LEVEL));
     },
     async attachMaterial(file) {
-      const gen = materialGen;
-      setMaterial({ status: "uploading", fileName: file.name });
-      announceNotes("Reading your notes.");
-      try {
-        const digest: MaterialDigest = await deps.api.uploadMaterial(
-          file,
-          state.sessionId ?? uploadSessionId,
-          settings.level ?? DEFAULT_LEVEL,
-        );
-        if (gen !== materialGen) return; // the student left, or a new session started
-        setMaterial({ status: "ready", digest });
-        const id = state.sessionId;
-        if (id && (state.status === "report" || state.status === "failed")) {
-          write(() => deps.repo.updateSession(id, { material: digest }).catch(() => undefined));
-        }
-        const recheck = state.status === "report" && !isSample();
-        announceNotes(recheck ? "Notes ready. Checking your report again." : "Notes ready.");
-        if (recheck) dispatch({ type: "REANALYSE" });
-      } catch (e) {
-        if (gen !== materialGen) return;
-        const message = toApiError(e).message;
-        setMaterial({ status: "error", fileName: file.name, message });
-        announceNotes(message);
-      }
+      await attach(file.name, () =>
+        deps.api.uploadMaterial(file, state.sessionId ?? uploadSessionId, settings.level ?? DEFAULT_LEVEL),
+      );
     },
     clearMaterial() {
       setMaterial({ status: "none" });

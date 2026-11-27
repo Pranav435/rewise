@@ -1,0 +1,58 @@
+import { useId, useState } from "react";
+import { isPlausibleLink } from "../api";
+import { useSessionController } from "../session/context";
+
+/** "Or paste a link (web page or YouTube)": a labelled URL field plus an Add link button. */
+export function LinkField({ disabled = false }: { disabled?: boolean }) {
+  const controller = useSessionController();
+  const id = useId();
+  const [value, setValue] = useState("");
+  const [invalid, setInvalid] = useState(false);
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (disabled) return;
+    if (!isPlausibleLink(value)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    void controller.attachLink(value.trim());
+    setValue("");
+  }
+
+  return (
+    <form className="link-field" onSubmit={submit} noValidate>
+      <label htmlFor={`${id}-url`} className="link-field__label">
+        or paste a link (web page or YouTube)
+      </label>
+      <div className="link-field__row">
+        <input
+          id={`${id}-url`}
+          className="link-field__input"
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          placeholder="https://"
+          value={value}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? `${id}-err` : undefined}
+          onChange={(e) => {
+            setValue(e.target.value);
+            if (invalid) setInvalid(false);
+          }}
+        />
+        <button type="submit" className="btn btn--outline" aria-disabled={disabled || undefined}>
+          Add link
+        </button>
+      </div>
+      {invalid && (
+        <p id={`${id}-err`} className="link-field__error" role="alert">
+          That doesn't look like a web link. Paste an address like https://example.com/notes.
+        </p>
+      )}
+    </form>
+  );
+}

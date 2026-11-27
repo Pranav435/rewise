@@ -517,6 +517,47 @@ export async function digestMaterial(file: MaterialFile, level: Level, deps: Ana
   };
 }
 
+export interface LinkSource {
+  url: string;
+  host: string;
+  /** Page or video title when the page declared one. */
+  title: string | null;
+  text: string;
+}
+
+/** Digests the text of a web page or video transcript like a file: same call shape, kind "link". */
+export async function digestLink(link: LinkSource, level: Level, deps: AnalysisDeps): Promise<MaterialDigest> {
+  const fileName = link.title?.trim() || link.host;
+  const prompt = materialPrompt({ level, fileName, kind: "link", url: link.url });
+  const t = now();
+  const out = await structured(
+    deps,
+    "material",
+    {
+      system: prompt.system,
+      content: [...prompt.content, { type: "text", text: `Title: ${link.title ?? ""}\nURL: ${link.url}\n\n${link.text}` }],
+    },
+    MaterialOutputSchema,
+    "low",
+    MAX_TOKENS.material,
+  );
+  const facts = out.facts
+    .filter((f) => f.text.trim())
+    .slice(0, 80)
+    .map((f, i) => ({ id: `f${i + 1}`, text: f.text.trim(), topicHint: f.topicHint.trim() || "General" }));
+  deps.log?.("material.digest", { kind: "link", chars: link.text.length, facts: facts.length, ms: now() - t });
+  return {
+    id: `m-${crypto.randomUUID().slice(0, 8)}`,
+    kind: "link",
+    fileName,
+    url: link.url,
+    title: out.title.trim() || fileName,
+    topics: out.topics.map((x) => x.trim()).filter(Boolean),
+    facts,
+    pages: null,
+  };
+}
+
 // ------------------------------------------------------------------ resources
 
 const countWords = (text: string): number => (text.match(/\S+/g) ?? []).length;

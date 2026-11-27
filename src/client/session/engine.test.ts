@@ -29,7 +29,7 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
   const repo = opts.repo ?? createIdbRepository(new IDBFactory(), "t" + Math.random());
   const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
   const stream = { getTracks: () => [] } as unknown as MediaStream;
@@ -48,6 +48,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
     mintSpeechToken: async () => { throw new Error("no"); },
     uploadMaterial: opts.upload ?? (async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 })),
+    attachLinkMaterial: opts.link ?? (async (url) => ({ id: "m2", kind: "link", fileName: "example.com", url, title: "Linked notes", topics: [], facts: [], pages: null })),
     streamResource: async function* () { yield "from-api"; },
     analyse:
       opts.analyse ??
@@ -530,6 +531,39 @@ describe("session engine", () => {
     h.announce.mockClear();
     await h.controller.attachMaterial(pdf());
     expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Reading your notes.", "Notes ready. Checking your report again."]);
+  });
+
+  it("attachLink trims, adds https://, reports ready and re-analyses an open report", async () => {
+    const urls: string[] = [];
+    h = setup({ link: async (url) => { urls.push(url); return { ...digest, kind: "link" as const, url, pages: null }; } });
+    await toReport(h);
+    h.announce.mockClear();
+    await h.controller.attachLink("  example.com/notes  ");
+    expect(urls).toEqual(["https://example.com/notes"]);
+    expect(h.controller.getMaterial().status).toBe("ready");
+    expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Reading your notes.", "Notes ready. Checking your report again."]);
+    await h.waitStatus("analysing");
+  });
+
+  it("attachLink shows the link while reading, and the error with its label when it fails", async () => {
+    h = setup({ link: async () => { throw { error: "bad_request", message: "That link can't be opened.", retryable: false }; } });
+    await h.controller.ready;
+    const p = h.controller.attachLink("https://10.0.0.1/x");
+    expect(h.controller.getMaterial()).toEqual({ status: "uploading", fileName: "https://10.0.0.1/x" });
+    await p;
+    expect(h.controller.getMaterial()).toEqual({ status: "error", fileName: "https://10.0.0.1/x", message: "That link can't be opened." });
+  });
+
+  it("a link still in flight when the student closes the report never sets notes ready", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    h = setup({ link: async (url) => { await gate; return { ...digest, kind: "link" as const, url, pages: null }; } });
+    await toReport(h);
+    const p = h.controller.attachLink("https://example.com/a");
+    h.controller.dispatch({ type: "CLOSE" });
+    release();
+    await p;
+    expect(h.controller.getMaterial().status).toBe("none");
   });
 
   it("announces the error message when the upload fails, and nothing while listening", async () => {

@@ -10,6 +10,7 @@ import {
   useSessionState,
 } from "../session/context";
 import { isSampleReport } from "../pwa/install";
+import { LinkField } from "./LinkField";
 import { IconPaperclip, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 
@@ -238,8 +239,9 @@ function NotesCheck() {
           Check against my notes
         </span>
       </label>
+      <LinkField disabled={uploading} />
       <p className="small muted">
-        Add a photo or PDF of your notes (optional). Rewise then checks this
+        Add a photo or PDF of your notes, or a link (optional). Rewise then checks this
         report against them.
       </p>
     </section>

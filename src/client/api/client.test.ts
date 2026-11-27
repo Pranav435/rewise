@@ -68,3 +68,25 @@ describe("api client", () => {
     expect(text).toBe("Hello");
   });
 });
+
+describe("attachLinkMaterial", () => {
+  const digest = { id: "m1", kind: "link", fileName: "example.com", url: "https://example.com/a", title: "T", topics: [], facts: [], pages: null };
+
+  it("posts JSON to /api/material/link and validates the digest", async () => {
+    let seen: { url: string; init: RequestInit } | null = null;
+    const api = createApiClient(async (url, init) => {
+      seen = { url: String(url), init: init ?? {} };
+      return new Response(JSON.stringify({ digest }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    expect(await api.attachLinkMaterial("https://example.com/a", "s1", "class-10")).toEqual(digest);
+    expect(seen!.url).toBe("/api/material/link");
+    expect(JSON.parse(seen!.init.body as string)).toEqual({ url: "https://example.com/a", sessionId: "s1", level: "class-10" });
+  });
+
+  it("surfaces the server's message", async () => {
+    const api = createApiClient(
+      async () => new Response(JSON.stringify({ error: "bad_request", message: "That link can't be opened.", retryable: false }), { status: 400 }),
+    );
+    await expect(api.attachLinkMaterial("http://localhost/", "s1", "class-10")).rejects.toMatchObject({ message: "That link can't be opened." });
+  });
+});

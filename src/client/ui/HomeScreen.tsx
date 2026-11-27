@@ -3,6 +3,7 @@ import type { ConfigResponse } from "@shared/api";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings, SessionRecord } from "@shared/storage";
 import { useMaterialState, useOrphan, useSessionController } from "../session/context";
+import { LinkField } from "./LinkField";
 import { IconMic, IconPaperclip, IconChevron } from "./icons";
 import { closeHomeSubview, isHomeSubviewOpen, openHomeSubview, subscribeHomeSubview } from "./navigation";
 import { SessionRows } from "./history/SessionList";
@@ -114,8 +115,8 @@ function MaterialControl() {
   if (material.status === "ready") {
     return (
       <div className="card">
-        <p className="small muted">Notes attached</p>
-        <p className="card__title">{material.digest.fileName}</p>
+        <p className="small muted">{material.digest.kind === "link" ? "From a link" : "Notes attached"}</p>
+        <p className="card__title">{material.digest.kind === "link" ? material.digest.title : material.digest.fileName}</p>
         <div className="row">
           <button
             type="button"
@@ -139,6 +140,7 @@ function MaterialControl() {
         </p>
       )}
       {picker(material.status === "error" ? "Try another file" : "Add notes (photo or PDF)")}
+      <LinkField />
     </div>
   );
 }

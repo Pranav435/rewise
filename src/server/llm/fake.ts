@@ -175,7 +175,21 @@ function demoDoubts(prompt: string): DoubtsOutput {
 }
 
 function demoMaterial(prompt: string, options: FakeLlmOptions): MaterialOutput {
-  const fileName = /^File: (.*) \((?:pdf|image)\)\./m.exec(prompt)?.[1] ?? "";
+  const link = /^Link: (.*)\. The material follows\./m.exec(prompt)?.[1];
+  if (link !== undefined && !/elodea/i.test(link)) {
+    let host = link;
+    try {
+      host = new URL(link).hostname;
+    } catch {
+      /* keep the raw text */
+    }
+    return {
+      title: `Demo link: ${host}`,
+      topics: ["Demo"],
+      facts: [{ text: `Demo mode: connect Claude to read ${host}.`, topicHint: "Demo" }],
+    };
+  }
+  const fileName = link ?? /^File: (.*) \((?:pdf|image)\)\./m.exec(prompt)?.[1] ?? "";
   if (/elodea/i.test(fileName)) {
     const d = options.elodeaDigest ?? ELODEA_DIGEST;
     return { title: d.title, topics: d.topics, facts: d.facts.map((f) => ({ text: f.text, topicHint: f.topicHint })) };
