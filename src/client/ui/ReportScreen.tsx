@@ -12,9 +12,11 @@ import {
 import { isSampleReport } from "../pwa/install";
 import { formatDuration as durationText } from "./history/format";
 import { announce } from "./announce";
+import { displayGaps, topicNamesLine } from "./gaps";
 import { LinkField } from "./LinkField";
 import { IconPaperclip, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
+import { ShareReportButton } from "./share/ShareReportButton";
 
 /**
  * The resource sheet is its own chunk. It is loaded ahead of the tap (idle, pointerdown, focus) and rendered
@@ -276,7 +278,7 @@ function DoubtItem({ doubt }: { doubt: Doubt | OutlineDoubt }) {
 function Gaps({ gaps }: { gaps: Gap[] }) {
   return (
     <>
-      {gaps.map((g) => (
+      {displayGaps(gaps).map((g) => (
         <p key={`${g.fromMs}-${g.toMs}`} className="notice">
           Rewise couldn't hear you from {clock(g.fromMs)} to {clock(g.toMs)}.
         </p>
@@ -318,8 +320,15 @@ export default function ReportScreen() {
   }, [branch]);
 
   const done = () => controller.dispatch({ type: "CLOSE" });
+  const shareable =
+    state.status === "report" &&
+    (state.report?.status === "complete" ||
+      state.report?.status === "insufficient");
   const doneButton = (
     <div className="screen__actions">
+      {shareable && state.report && (
+        <ShareReportButton report={state.report} level={level} />
+      )}
       <button type="button" className="btn btn--primary" onClick={done}>
         Done
       </button>
@@ -415,7 +424,7 @@ export default function ReportScreen() {
     doubts = report.doubts;
     gaps = report.gaps;
     meta = `${durationText(report.durationMs)} · ${report.topics.length} ${report.topics.length === 1 ? "topic" : "topics"}`;
-    topicNames = report.topics.map((t) => t.title).join(" · ");
+    topicNames = topicNamesLine(report.topics);
   } else {
     const p = state.partial;
     const full = new Map((p?.topics ?? []).map((t) => [t.id, t]));

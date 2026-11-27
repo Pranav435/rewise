@@ -304,3 +304,12 @@ button.session-row__main:active { transform: scale(0.985); opacity: 0.85; }
 .link-field__input { flex: 1 1 10rem; min-width: 0; min-height: var(--tap); padding: 0 var(--space-3); font-size: max(1rem, var(--text-base)); background: var(--surface); color: var(--text); border: 2px solid var(--line); border-radius: var(--radius-md); }
 .link-field__input[aria-invalid="true"] { border-color: var(--wrong); }
 .link-field__error { font-size: var(--text-sm); color: var(--text); overflow-wrap: anywhere; }
+
+/* ---------- P2 share ---------- */
+/* Headings and topic titles: hyphenate ordinary words, still wrap a long unbroken string.
+   `anywhere` stays on link titles, file names and evidence quotes elsewhere in this file. */
+h1, h2, h3, .card__title, .session-row__title, .meta--topics {
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.btn--share { width: 100%; min-height: var(--tap); padding-block: var(--space-2); line-height: 1.25; }
