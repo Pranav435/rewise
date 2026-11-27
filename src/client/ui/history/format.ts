@@ -41,7 +41,11 @@ export function formatWhen(ms: number, now: number = Date.now()): string {
 
 export function formatDuration(ms: number): string {
   if (!(ms >= 60_000)) return "Under 1 min"; // also covers NaN and negatives
-  return `${Math.round(ms / 60_000)} min`;
+  const mins = Math.round(ms / 60_000);
+  if (mins <= 90) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
 
 /** Distinct band names in topic order, as text. Never numbers. */

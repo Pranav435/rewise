@@ -65,7 +65,7 @@ export default function SessionScreen() {
     <main className="session">
       <div className="session__inner">
         <div className="session__top">
-          <p className="session__label">{interrupted ? "Paused" : stopping ? "Stopping" : "Listening"}</p>
+          <h1 className="session__label">{interrupted ? "Paused" : stopping ? "Stopping" : "Listening"}</h1>
           <div className="level" ref={levelRef} data-level="0" aria-hidden="true">
             <div className="level__ring" />
             <div className="level__pulse" ref={pulseRef} />

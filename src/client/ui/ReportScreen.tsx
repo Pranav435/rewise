@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { BAND_NAMES } from "@shared/meter";
 import { DEFAULT_LEVEL, type Level } from "@shared/level";
 import type { Doubt, Gap, KeyPoint, Topic, Verdict } from "@shared/report";
@@ -10,6 +10,7 @@ import {
   useSessionState,
 } from "../session/context";
 import { isSampleReport } from "../pwa/install";
+import { formatDuration as durationText } from "./history/format";
 import { LinkField } from "./LinkField";
 import { IconPaperclip, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
@@ -47,10 +48,6 @@ export function clock(ms: number): string {
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 }
 
-function durationText(ms: number): string {
-  if (ms < 60_000) return "Under 1 min";
-  return `${Math.round(ms / 60_000)} min`;
-}
 
 function meterText(topic: Topic): string {
   const counts = VERDICT_ORDER.map(
@@ -82,17 +79,14 @@ function Skeleton({ kind }: { kind: "topic" | "doubt" }) {
 
 function KeyPointItem({
   kp,
-  topicTitle,
   onFix,
 }: {
   kp: KeyPoint;
-  topicTitle: string;
   onFix: ((trigger: HTMLButtonElement) => void) | null;
 }) {
-  const statementId = useId();
   return (
     <li className="kp">
-      <span id={statementId}>{kp.statement}</span>
+      <span>{kp.statement}</span>
       {kp.source === "material" && <span className="tag">From your notes</span>}
       {kp.evidence && (
         <span className="kp__quote">You said: “{kp.evidence}”</span>
@@ -106,8 +100,7 @@ function KeyPointItem({
         <button
           type="button"
           className="btn btn--outline kp__fix-btn"
-          aria-label={`Fix this gap: ${topicTitle}`}
-          aria-describedby={statementId}
+          aria-label={`Fix this gap: ${kp.statement.length > 60 ? `${kp.statement.slice(0, 60).trimEnd()}…` : kp.statement}`}
           onClick={(e) => onFix(e.currentTarget)}
         >
           Fix this gap
@@ -154,7 +147,6 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
                 <KeyPointItem
                   key={kp.id}
                   kp={kp}
-                  topicTitle={topic.title}
                   onFix={
                     kp.verdict === "solid"
                       ? null
@@ -251,7 +243,7 @@ function NotesCheck() {
 function DoubtItem({ doubt }: { doubt: Doubt | OutlineDoubt }) {
   const answer = "answer" in doubt ? doubt.answer : null;
   return (
-    <article className="stack">
+    <article className="stack doubt">
       <h3>{doubt.question}</h3>
       <p className="kp__quote">You asked: “{doubt.quote}”</p>
       {answer ? <p>{answer}</p> : <Skeleton kind="doubt" />}
@@ -377,12 +369,14 @@ export default function ReportScreen() {
   let doubts: Array<Doubt | OutlineDoubt> = [];
   let gaps: Gap[] = state.gaps;
   let meta: string | null = null;
+  let topicNames = "";
 
   if (report && !analysing) {
     topics = report.topics.map((t) => ({ id: t.id, title: t.title, full: t }));
     doubts = report.doubts;
     gaps = report.gaps;
     meta = `${durationText(report.durationMs)} · ${report.topics.length} ${report.topics.length === 1 ? "topic" : "topics"}`;
+    topicNames = report.topics.map((t) => t.title).join(" · ");
   } else {
     const p = state.partial;
     const full = new Map((p?.topics ?? []).map((t) => [t.id, t]));
@@ -421,6 +415,11 @@ export default function ReportScreen() {
             Your report
           </h1>
           <p className="meta">{meta}</p>
+          {topicNames && (
+            <p className="meta meta--topics" title={topicNames}>
+              {topicNames}
+            </p>
+          )}
           {analysing && (
             <span className="visually-hidden">Preparing your report</span>
           )}

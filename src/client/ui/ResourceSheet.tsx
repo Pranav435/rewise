@@ -53,14 +53,18 @@ const COPY = {
 function titleOf(spec: ResourceSpec): string {
   switch (spec.kind) {
     case "exam-answer":
-      return `Exam-ready answer: ${spec.topic.title}`;
+      return "Exam-ready answer";
     case "gap-fix":
-      return `Fix this gap: ${spec.topic.title}`;
+      return "Fix this gap";
     case "practice":
-      return `Practice questions: ${spec.topic.title}`;
+      return "Practice questions";
     case "recap":
-      return "Two-minute recap";
+      return "2-minute recap";
   }
+}
+
+function subtitleOf(spec: ResourceSpec): string | undefined {
+  return spec.kind === "recap" ? undefined : spec.topic.title;
 }
 
 function toRequest(
@@ -175,7 +179,7 @@ export default function ResourceSheet({
   }
 
   return (
-    <Sheet title={titleOf(spec)} onClose={onClose}>
+    <Sheet title={titleOf(spec)} subtitle={subtitleOf(spec)} onClose={onClose}>
       {spec.kind === "gap-fix" && (
         <p className="small muted kp__gap">{spec.keyPoint.statement}</p>
       )}

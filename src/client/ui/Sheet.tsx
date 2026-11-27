@@ -70,6 +70,8 @@ function reduced(): boolean {
 
 interface SheetProps {
   title: string;
+  /** Longer context (a topic title); clamped to two lines, full text in the title attribute. */
+  subtitle?: string;
   onClose: () => void;
   children: ReactNode;
   /** Label for the close button; confirmation sheets may omit the header button. */
@@ -80,7 +82,7 @@ interface SheetProps {
  * Bottom sheet: slides up, drag the handle down to dismiss, traps focus, closes on Escape and on
  * the back gesture, and returns focus to whatever opened it. Mount it to open, unmount to close.
  */
-export function Sheet({ title, onClose, children, showClose = true }: SheetProps) {
+export function Sheet({ title, subtitle, onClose, children, showClose = true }: SheetProps) {
   const titleId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -209,7 +211,14 @@ export function Sheet({ title, onClose, children, showClose = true }: SheetProps
           onPointerCancel={endDrag}
         />
         <div className="sheet__head">
-          <h2 id={titleId}>{title}</h2>
+          <div className="sheet__titles">
+            <h2 id={titleId}>{title}</h2>
+            {subtitle && (
+              <p className="sheet__sub" title={subtitle}>
+                {subtitle}
+              </p>
+            )}
+          </div>
           {showClose && (
             <button type="button" className="btn btn--quiet" onClick={requestClose} aria-label="Close">
               <IconClose />

@@ -286,7 +286,7 @@ describe("review fixes", () => {
   test("same-minute, same-title sessions get unique open names too", async () => {
     setup([rec("a", at(0)), rec("b", at(0))], { a: fixture, b: fixture });
     await screen.findByRole("heading", { name: "Your sessions" });
-    const names = screen.getAllByRole("button", { name: /Photosynthesis/ }).map((b) => b.textContent);
+    const names = screen.getAllByRole("button", { name: /Photosynthesis/ }).map((b) => b.getAttribute("aria-label"));
     expect(new Set(names).size).toBe(2);
     expect(names[0]).toMatch(/\(1 of 2\)$/);
   });

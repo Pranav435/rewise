@@ -82,8 +82,7 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
         const meta = (
           <span className="session-row__meta">
             {when}
-            <span aria-hidden="true"> · </span>
-            <span className="visually-hidden">, </span>
+            {" · "}
             {formatDuration(s.durationMs)}
           </span>
         );
@@ -96,15 +95,26 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
                 <span className="session-row__note">Rewise will make this report when you're online.</span>
               </div>
             ) : (
-              <button type="button" className="session-row__main" onClick={() => onOpen(s)}>
+              <button
+                type="button"
+                className="session-row__main"
+                aria-label={[
+                  when,
+                  formatDuration(s.durationMs).toLowerCase(),
+                  title,
+                  updating ? "Updating report" : bands.join(", "),
+                ]
+                  .filter((x) => x)
+                  .join(", ") + suffix}
+                onClick={() => onOpen(s)}
+              >
                 <span className="session-row__text">
                   {meta}
-                  <span className="session-row__title">{title}</span>
+                  <span className="session-row__title" title={title}>{title}</span>
                   {/* The line's height is always reserved, so rows do not jump when band names arrive. */}
                   <span className="session-row__bands" style={{ minHeight: "1.5em" }}>
                     {updating ? "Updating report…" : bands.join(" · ")}
                   </span>
-                  {suffix && <span className="visually-hidden">{suffix}</span>}
                 </span>
                 <IconChevron />
               </button>

@@ -103,7 +103,7 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
 .card { background: var(--surface); border-radius: var(--radius-lg); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
 .card--link { text-decoration: none; color: inherit; border: 0; text-align: left; width: 100%; cursor: pointer; transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 .card--link:active { transform: scale(0.985); opacity: 0.85; }
-.card__title { font-weight: 650; }
+.card__title { font-weight: 650; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .row--between { justify-content: space-between; }
 
@@ -149,7 +149,7 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
     max(var(--space-4), env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
 }
 .session__top { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); flex: 1; justify-content: center; text-align: center; }
-.session__label { font-size: var(--text-lg); font-weight: 650; color: var(--session-muted); letter-spacing: 0.02em; }
+.session__label { font-size: var(--text-lg); font-weight: 650; color: var(--session-muted); letter-spacing: 0.02em; line-height: inherit; }
 .session__time { font-size: min(var(--text-display), 17vw); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1; }
 .session__count { font-size: var(--text-lg); color: var(--session-text); min-height: 1.5em; }
 .level { position: relative; width: 7rem; height: 7rem; display: grid; place-items: center; }
@@ -228,7 +228,12 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
 .sheet__grab { touch-action: none; display: grid; place-items: center; height: 1.5rem; cursor: grab; flex: none; }
 .sheet__grab::before { content: ""; width: 2.5rem; height: 0.3125rem; border-radius: var(--radius-pill); background: var(--line); }
 .sheet__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 0 var(--space-5) var(--space-2); touch-action: none; flex: none; }
-.sheet__head h2 { font-size: var(--text-lg); }
+.sheet__titles { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: var(--space-1); }
+.sheet__head h2 { font-size: var(--text-lg); min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.sheet__head .btn { flex: none; }
+.sheet__sub { font-size: var(--text-sm); color: var(--text-muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.meta--topics { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.doubt + .doubt { border-top: 1px solid var(--line-soft); padding-top: var(--space-4); }
 .sheet__body { overflow-y: auto; padding: var(--space-2) var(--space-5) var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); overscroll-behavior: contain; }
 .answer { white-space: pre-wrap; font-size: var(--text-base); }
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
@@ -266,7 +271,7 @@ h3 { font-size: var(--text-base); line-height: 1.3; font-weight: 650; }
 .practice__toggle[aria-expanded="true"] .practice__chevron { transform: translateY(1px) rotate(225deg); }
 .practice__answer { color: var(--text); border-left: 3px solid var(--accent); padding-left: var(--space-3); }
 .practice__answer[hidden] { display: none; }
-.recap__controls { display: flex; gap: var(--space-3); }
+.recap__controls { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .recap__text { display: flex; flex-direction: column; gap: var(--space-3); }
 .recap__s { border-radius: 0.25rem; transition: background-color var(--dur-fast) var(--ease-out); }
 .recap__s[data-speaking="true"] { background: var(--track); box-shadow: 0 0 0 0.125rem var(--track); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }

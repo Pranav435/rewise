@@ -55,7 +55,7 @@ test("recap streams text and offers Play", async ({ page }) => {
   await page
     .getByRole("button", { name: "Listen to a 2-minute recap" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Two-minute recap" });
+  const dialog = page.getByRole("dialog", { name: "2-minute recap" });
   await expect(dialog.locator("p.answer").first()).toBeVisible({
     timeout: 20_000,
   });

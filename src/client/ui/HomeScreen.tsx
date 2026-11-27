@@ -116,7 +116,9 @@ function MaterialControl() {
     return (
       <div className="card">
         <p className="small muted">{material.digest.kind === "link" ? "From a link" : "Notes attached"}</p>
-        <p className="card__title">{material.digest.kind === "link" ? material.digest.title : material.digest.fileName}</p>
+        <p className="card__title" title={material.digest.kind === "link" ? material.digest.title : material.digest.fileName}>
+          {material.digest.kind === "link" ? material.digest.title : material.digest.fileName}
+        </p>
         <div className="row">
           <button
             type="button"

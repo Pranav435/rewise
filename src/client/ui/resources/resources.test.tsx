@@ -51,10 +51,10 @@ describe("report resource buttons", () => {
     for (const k of nonSolid) {
       const b = fixButton(k.statement)!;
       expect(b).toHaveTextContent("Fix this gap");
+      const s = k.statement;
       expect(b).toHaveAccessibleName(
-        `Fix this gap: ${fixture.topics[0]!.title}`,
+        `Fix this gap: ${s.length > 60 ? `${s.slice(0, 60).trimEnd()}…` : s}`,
       );
-      expect(b).toHaveAccessibleDescription(k.statement);
     }
     for (const k of solid) {
       expect(fixButton(k.statement)).toBeNull();
