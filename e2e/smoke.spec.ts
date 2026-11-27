@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { onboard } from "./helpers/steps";
 
 test("home page shows the Rewise heading", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { onboard, peekUntil, waitForReport } from "./helpers/steps";
 
 interface Log {

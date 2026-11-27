@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./helpers/test";
+import type { Page } from "@playwright/test";
 import { onboard, runSessionToReport } from "./helpers/steps";
 
 async function checkExamAnswer(page: Page): Promise<void> {

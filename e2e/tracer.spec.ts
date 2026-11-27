@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { expectFixture1CallOuts, onboard, peekUntil, reportHeading, startSession, stopSession, waitForReport } from "./helpers/steps";
 
 test("G1 tracer bullet: fresh start to fixture-1 report", async ({ page }) => {

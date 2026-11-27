@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { GUM_INSTRUMENT, expectFixture1CallOuts, onboard, reportHeading } from "./helpers/steps";
 
 // No microphone permission is granted for this context; the server runs with FORCE_MOCK.

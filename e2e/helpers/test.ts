@@ -1,0 +1,78 @@
+import { test as base, expect } from "@playwright/test";
+import { installFakeMic } from "./fake-mic";
+
+/**
+ * Worker-scoped probe: does the browser's real getUserMedia({audio}) resolve at all?
+ * On some machines headless Chromium never resolves it (OS mic permission); then every test goes
+ * straight to the page-level WAV-fed fake instead of paying the 1500 ms race.
+ */
+export const test = base.extend<{ fakeMic: void; audioClockAlive: boolean }, { micHung: boolean; audioClock: boolean }>({
+  audioClock: [
+    async ({ browser }, use, workerInfo) => {
+      // Does WebAudio actually render? On some macOS setups headless Chromium reports "running" but
+      // AudioContext.currentTime never advances, so no AudioWorklet (the app's capture path) can run.
+      if (workerInfo.project.name !== "pixel-chromium") return use(true);
+      const ctx = await browser.newContext({ baseURL: workerInfo.project.use.baseURL });
+      let alive = false;
+      try {
+        const page = await ctx.newPage();
+        await page.route("**/__e2e/probe", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>p</title>" }));
+        await page.goto("/__e2e/probe");
+        alive = await page.evaluate(async () => {
+          const c = new AudioContext();
+          await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 1000))]);
+          await new Promise((r) => setTimeout(r, 700));
+          return c.currentTime > 0.3;
+        });
+      } catch {
+        alive = false;
+      } finally {
+        await ctx.close();
+      }
+      await use(alive);
+    },
+    { scope: "worker" },
+  ],
+  audioClockAlive: async ({ audioClock }, use) => use(audioClock),
+  micHung: [
+    async ({ browser }, use, workerInfo) => {
+      if (workerInfo.project.name !== "pixel-chromium") return use(false);
+      const ctx = await browser.newContext({ permissions: ["microphone"], baseURL: workerInfo.project.use.baseURL });
+      let hung = false;
+      try {
+        const page = await ctx.newPage();
+        await page.route("**/__e2e/probe", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>p</title>" }));
+        await page.goto("/__e2e/probe");
+        hung = await page.evaluate(
+          () =>
+            Promise.race([
+              navigator.mediaDevices.getUserMedia({ audio: true }).then(
+                (s) => (s.getTracks().forEach((t) => t.stop()), false),
+                () => false,
+              ),
+              new Promise<boolean>((r) => setTimeout(() => r(true), 2500)),
+            ]),
+        );
+      } catch {
+        hung = false;
+      } finally {
+        await ctx.close();
+      }
+      await use(hung);
+    },
+    { scope: "worker" },
+  ],
+  fakeMic: [
+    async ({ context, micHung }, use, testInfo) => {
+      if (testInfo.project.name === "pixel-chromium") await installFakeMic(context, micHung);
+      await use();
+    },
+    { auto: true },
+  ],
+});
+
+export { expect };
+
+/** Skip reason when the probe finds a frozen WebAudio clock (seen on a Mac whose Core Audio stopped responding). */
+export const AUDIO_CLOCK_DEAD =
+  "This machine's audio system is not rendering (AudioContext.currentTime stays 0), so no AudioWorklet can run. On macOS, restart Core Audio (sudo killall coreaudiod) or the Mac, then rerun.";

@@ -5,6 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
 const port = process.env.E2E_PORT ?? "4173";
 const fakeAudio = resolve("fixtures/audio/fixture1.wav");
 const chromiumArgs = [
+  "--autoplay-policy=no-user-gesture-required",
   "--use-fake-ui-for-media-stream",
   "--use-fake-device-for-media-stream",
   `--use-file-for-fake-audio-capture=${fakeAudio}`,

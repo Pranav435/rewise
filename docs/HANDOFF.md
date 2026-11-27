@@ -12,6 +12,14 @@ The build was not deployed (you asked to build and test only). To use it on your
 
 For real reports on your Claude subscription, run `npm run bridge` in another terminal first and start the server with `CLAUDE_BRIDGE_URL=http://127.0.0.1:8790 npm run serve:https`. For real speech, put a free Deepgram key in `.env` as `DEEPGRAM_API_KEY` (signup gives free credit). Without keys, speech is simulated and the home screen says so.
 
+## Two things about this Mac
+
+### Sound
+Near the end of the run, this Mac's audio system (Core Audio) stopped responding. A short sound played with `afplay` never finished, and listing the audio devices hung. If sound on the Mac, VoiceOver speech included, is silent or stuck, this is why. To fix it, type `sudo killall coreaudiod` in Terminal (it restarts by itself), or restart the Mac. I could not do this: it needs your password. Afterwards, run `npm run test:e2e`. The two Chromium microphone tests (AC1 and capture-path), which skipped on this Mac, should then run.
+
+### iCloud
+This project is inside Documents, which iCloud Drive syncs. Builds and test runs write thousands of files (`node_modules`, `dist`, test traces), and during the run iCloud's file service sat at full CPU. Playwright's WebKit also slowed until it could not load a page. Whether iCloud caused that is not proven. Moving the project out of Documents, for example to a `~/code` folder, avoids the sync either way.
+
 ## What each screen looks like
 
 ### Home

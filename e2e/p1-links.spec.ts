@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./helpers/test";
+import type { Page } from "@playwright/test";
 import { onboard, startSession, stopSession } from "./helpers/steps";
 
 const linkInput = (page: Page) => page.getByLabel("or paste a link (web page or YouTube)");

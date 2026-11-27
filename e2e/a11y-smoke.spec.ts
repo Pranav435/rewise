@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./helpers/test";
+import type { Page } from "@playwright/test";
 import { onboard, runSessionToReport, startButton, startSession, stopButton } from "./helpers/steps";
 
 test.use({ viewport: { width: 360, height: 640 } });

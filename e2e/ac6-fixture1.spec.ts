@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { expectFixture1CallOuts, onboard, reportHeading } from "./helpers/steps";
 
 test("AC6: sample report shows the four call-outs and a digit-free meter", async ({ page }) => {

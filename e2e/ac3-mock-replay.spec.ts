@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./helpers/test";
+import type { Page } from "@playwright/test";
 import { onboard, startSession, stopSession, waitForReport } from "./helpers/steps";
 
 type Seg = { seq: number; startMs: number; text: string };

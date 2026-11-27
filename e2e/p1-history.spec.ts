@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./helpers/test";
+import type { Page } from "@playwright/test";
 import fixtureRaw from "../fixtures/reports/g01-photosynthesis.report.json" with { type: "json" };
 import {
   expectFixture1CallOuts,

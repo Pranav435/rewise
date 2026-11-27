@@ -1,5 +1,6 @@
 import { deflateSync } from "node:zlib";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./helpers/test";
+import type { Page } from "@playwright/test";
 import { onboard, startButton, startSession, stopSession, waitForReport } from "./helpers/steps";
 
 const PDF = "fixtures/material/elodea-lab-notes.pdf";

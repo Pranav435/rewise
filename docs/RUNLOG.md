@@ -77,6 +77,19 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+3:45 Full e2e regression (post-P2): 84 pass, 4 skip, 3 flaky (webkit retried: a11y report, AC5e, AC9 reload), 1 fail (AC1 chromium env).
 - T+3:46 SECURITY REVIEW link fetcher: FAIL on 1 high — quadratic CPU in the HTML extractor (unmatched closing tags; 2 MB ≈ minutes of Worker CPU). SSRF checks otherwise sound (IPv4 forms, mapped IPv6, userinfo, schemes, redirects re-checked, streaming size cap, shared timeout). Medium: no rate limits anywhere — owner decision 19 (open), kept; handoff will say to add a rate-limit binding before any public deploy. Lows taken: ports 80/443 only, linear caption parser, doc IP ranges, JSON content-type check, page text fenced + prompt instruction (orchestrator edited prompts.ts). WP-S1 dispatched.
 - T+3:55 WP-S1 committed: adversarial 2 MB HTML now 23–47 ms (was ≈ minutes); captions 18 ms. Test change: link safety test that accepted :8080 now asserts :80/:443 — the policy deliberately allows only default ports (security review low #4). Two app tests now send Content-Type: application/json (new requireJson middleware).
+- T+4:00 Stop hook rejected the handoff: AC3 live waits on a key (conditional in §9, left as is), AC1 fails on pixel-chromium, real-device checks unverified (owner's manual list, §12). Dispatched WP-G3: a page-level WAV-fed fake mic for pixel-chromium, so AC1 and the real capture path can run when the browser's own fake device hangs.
+- T+5:25 WP-G3 returned partly done: the fake mic works (generator track, 144000 frames at 48 kHz, peak 0.836), but the capture path still cannot run. In headless Chromium, AudioContext reports "running" while currentTime stays 0, so no AudioWorklet runs and the capture-started mark can never fire, whatever the mic source.
+- T+5:30 DIAGNOSIS (orchestrator) Chromium audio is a machine fault, not the app and not the tool sandbox. Evidence:
+  - The frozen clock and the getUserMedia hang reproduce on a bare page, inside and outside the sandbox, in headless shell and in new headless, and with --no-sandbox. The in-process audio service hangs outright.
+  - `afplay` of a 0.2 s silent clip never finishes, and `system_profiler SPAudioDataType` hangs. coreaudiod has been up 10 days at about 10% CPU. Core Audio on this Mac is not responding.
+  - It has been present since at least T+1:03, the first AC1 Chromium failure.
+  - The fix needs root (`sudo killall coreaudiod`) or a restart, which is outside the authorisations, so it is left to the owner (HANDOFF "Two things about this Mac").
+- T+5:30 Playwright WebKit degraded during WP-G3's runs. The "Got it" click never becomes stable, and a bare routed page cannot finish loading in 30 s. The same specs passed at T+3:45 and in WP-G3's first full run. Also seen: fileproviderd at 100% CPU, and the project sits inside iCloud-synced Documents. The cause is not isolated, but the bare page fails, so it is not app code. WebKit results are therefore reported from the last healthy full run.
+- T+5:35 WP-G3 accepted with orchestrator integration changes:
+  - capture-path is pixel-chromium only. WebKit's mock mic outputs exact zeros (T+2:55), and its conditional "skip if capture never started" would have hidden a regression.
+  - Removed --disable-audio-output, which made no difference here and is unproven on a healthy machine.
+  - AC1 and capture-path skip only when a worker-level probe finds a frozen WebAudio clock, with a reason that names the fix.
+  - This is not a test-expectation change. The AC1 1000 ms assertion is unchanged, and the skip condition is a direct probe of the environment: with a dead audio clock, nothing about the app is measurable.
 
 ## Packages
 | Package | Owner files | Status |
