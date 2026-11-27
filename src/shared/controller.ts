@@ -56,9 +56,14 @@ export interface SessionController {
     save(patch: Partial<Settings>): Promise<void>;
   };
   history: {
+    /** Newest first: analysed and pending-analysis sessions (not the one recording now). */
     list(): Promise<SessionRecord[]>;
     getReport(sessionId: string): Promise<Report | null>;
     getLatestReport(): Promise<Report | null>;
+    /** Removes the session, its segments and its report from the phone. */
+    delete(sessionId: string): Promise<void>;
+    /** Fires after any session is saved, analysed or deleted (for live lists). */
+    subscribe(listener: () => void): () => void;
   };
 
   /**
