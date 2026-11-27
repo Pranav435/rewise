@@ -97,6 +97,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
   - Installing one system-wide, or running the suite on a cloud machine, would go beyond decision 13 ("package installs" for the project) and "work only inside this folder". Not done.
   - A WebKit sample during a hung page load shows the page process idle in its run loop, not blocked in audio code, so the WebKit cause is not isolated.
   - Added `npm run verify` (all gates in one command) so the owner can re-measure after a restart.
+- T+6:45 Watched for Core Audio recovery once a minute from 09:31 until the 10:32 cutoff (0.2 s silent clip via afplay). It never recovered. The final state stands: AC1 and capture-path are unmeasured on pixel-chromium on this Mac, and iphone-webkit results come from the last healthy runs. The owner should restart the Mac, then run `npm run verify`.
 
 ## Packages
 | Package | Owner files | Status |
