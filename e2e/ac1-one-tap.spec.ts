@@ -20,7 +20,7 @@ test("AC1: capture starts within 1 s of the Start tap", async ({ page, audioCloc
     )
     .then((h) => h.jsonValue())
     .catch(() => null);
-  test.skip(delta === null && test.info().project.name === "iphone-webkit", "WebKit never reported rewise:capture-started (no mock mic device)");
   expect(delta, "capture-started mark present").not.toBeNull();
+  console.log(`[AC1] ${test.info().project.name} tap-to-capture ${Math.round(delta as number)} ms`);
   expect(delta as number).toBeLessThanOrEqual(1000);
 });

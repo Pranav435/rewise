@@ -76,7 +76,7 @@ npm run check:secrets  # after a build: no key value or key variable name in dis
 npm run fixtures:audio # regenerate fixtures/audio/*.wav with macOS `say` (voice Rishi, en-IN)
 ```
 
-End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time). On Chromium, if the browser's own fake microphone hangs, a page-level fake microphone (`e2e/helpers/fake-mic.ts`) feeds `fixtures/audio/fixture1.wav` into the app instead. `AC1` and `capture-path` first check that the browser's audio clock advances. If it is frozen they skip and give the reason: no AudioWorklet can run, so nothing about the app can be measured. That happened on the build Mac, where Core Audio had stopped responding (even `afplay` hung); `sudo killall coreaudiod` or a restart fixes it. The WebKit project retries once because Playwright's WebKit occasionally stalls the Start tap itself; retried passes are reported as flaky.
+End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time). On Chromium, if the browser's own fake microphone hangs, a page-level fake microphone (`e2e/helpers/fake-mic.ts`) feeds `fixtures/audio/fixture1.wav` into the app instead. `AC1` and `capture-path` first check that the browser's audio clock advances. If it is frozen they skip and give the reason: no AudioWorklet can run, so nothing about the app can be measured. That happened on the build Mac when Core Audio stopped responding (even `afplay` hung); a restart fixed it, and both tests then passed. The WebKit project retries once because Playwright's WebKit occasionally stalls the Start tap itself; retried passes are reported as flaky.
 
 ## Deploy (Cloudflare Workers)
 

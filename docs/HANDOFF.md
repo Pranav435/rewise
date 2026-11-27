@@ -15,10 +15,10 @@ For real reports on your Claude subscription, run `npm run bridge` in another te
 ## Two things about this Mac
 
 ### Sound
-Near the end of the run, this Mac's audio system (Core Audio) stopped responding. A short sound played with `afplay` never finished, and listing the audio devices hung. If sound on the Mac, VoiceOver speech included, is silent or stuck, this is why. To fix it, type `sudo killall coreaudiod` in Terminal (it restarts by itself), or restart the Mac. I could not do this: it needs your password. A full restart is the safer choice, because Playwright's WebKit also stopped working late in the run and the cause was not found. Afterwards, run `npm run verify`: it runs the type check, lint, unit tests and every browser test on both browsers. The two Chromium microphone tests (AC1 and capture-path), which skipped on this Mac, should then run, and the iPhone browser tests get re-measured.
+Near the end of the run, this Mac's audio system (Core Audio) stopped responding. A short sound played with `afplay` never finished, and Chrome's audio clock stayed at zero, so the Chrome microphone tests could not run. You restarted the Mac at 11:11, and that fixed it. After the restart, every test ran and passed on both browsers (see the run log). If sound on the Mac, VoiceOver speech included, ever goes silent or stuck again, restart the Mac or type `sudo killall coreaudiod` in Terminal. Then run `npm run verify`, which runs the type check, lint, unit tests and every browser test on both browsers.
 
 ### iCloud
-This project is inside Documents, which iCloud Drive syncs. Builds and test runs write thousands of files (`node_modules`, `dist`, test traces), and during the run iCloud's file service sat at full CPU. Playwright's WebKit also slowed until it could not load a page. Whether iCloud caused that is not proven. Moving the project out of Documents, for example to a `~/code` folder, avoids the sync either way.
+This project is inside Documents, which iCloud Drive syncs. Builds and test runs write thousands of files (`node_modules`, `dist`, test traces), and during the run and again after the restart, iCloud's file service sat at full CPU. Before the restart, Playwright's WebKit also slowed until it could not load a page; after the restart it was fine. Moving the project out of Documents, for example to a `~/code` folder, avoids the sync either way.
 
 ## What each screen looks like
 
@@ -62,4 +62,4 @@ Open the Rewise address in Chrome. After your first real report Rewise offers "K
 4. A 30-minute session with the phone on a desk and the screen on: does the screen stay awake, does listening survive, does the report come back within about 15 seconds of Stop for the first topics?
 5. Lock the phone or switch apps mid-session: the session should pause with "Listening paused. Tap Resume" and the report should mark the unheard minutes.
 6. The audio recap voice on each phone: which voice it picks for Hinglish, and whether pause and resume work (Android Chrome's pause is unreliable).
-7. On iPhone, the Start tap in the installed app: the automated WebKit tests showed a rare stall of the tap itself that never reproduced on its own; check that Start always responds.
+7. On iPhone, the Start tap in the installed app: before the Mac restart, the automated WebKit tests showed a rare stall of the tap itself; after the restart it did not happen once. Check that Start always responds.
