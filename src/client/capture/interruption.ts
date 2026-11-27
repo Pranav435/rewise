@@ -16,14 +16,18 @@ export class InterruptionTracker {
   private readonly active = new Set<InterruptionCause>();
 
   constructor(
-    private readonly onInterrupted: (reason: InterruptionReason) => void,
+    private readonly onInterrupted: (reason: InterruptionReason, backdateMs?: number) => void,
     private readonly onRecovered: () => void,
   ) {}
 
   raise(cause: InterruptionCause): void {
     const wasClear = this.active.size === 0;
     this.active.add(cause);
-    if (wasClear) this.onInterrupted(cause === "digital-silence" ? "track-muted" : cause);
+    if (wasClear) {
+      // Digital silence is only detected after the zeros have run for DIGITAL_SILENCE_MS: say so, so the gap starts when they began.
+      if (cause === "digital-silence") this.onInterrupted("track-muted", DIGITAL_SILENCE_MS);
+      else this.onInterrupted(cause);
+    }
   }
 
   clear(cause: InterruptionCause): void {

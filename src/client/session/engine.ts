@@ -129,13 +129,19 @@ function readSettingsMirror(): Partial<Settings> | null {
     return null;
   }
 }
-function writeSettingsMirror(patch: Partial<Settings>): void {
-  if (!patch.level) return;
+function writeSettingsMirror(level: Level | null): void {
   try {
-    globalThis.localStorage?.setItem(SETTINGS_MIRROR_KEY, JSON.stringify({ level: patch.level }));
+    if (level) globalThis.localStorage?.setItem(SETTINGS_MIRROR_KEY, JSON.stringify({ level }));
+    else globalThis.localStorage?.removeItem(SETTINGS_MIRROR_KEY);
   } catch {
     /* storage unavailable */
   }
+}
+/** The stored settings, with the synchronous class mirror filling in a level IndexedDB has not flushed yet. */
+function withMirror(stored: Settings): Settings {
+  if (stored.level !== null) return stored;
+  const mirrored = readSettingsMirror();
+  return mirrored ? { ...stored, ...mirrored } : stored;
 }
 
 export function createSessionController(deps: EngineDeps): EngineController {
@@ -145,6 +151,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
   const materialListeners = new Set<() => void>();
 
   let config: ConfigResponse | null = null;
+  /** True once `config` came from the server this launch (not from the cache). */
+  let configFresh = false;
+  let cancelWatchdog: () => void = () => undefined;
+  let lastResumedNow = 0;
   let settings: Settings = DEFAULT_SETTINGS;
   let permission: MicPermission = "unknown";
   let orphan: SessionRecord | null = null;
@@ -386,11 +396,30 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const startedNow = deps.clock.now();
     let stalledAtStart = false;
     let cancelStartWatchdog: () => void = () => undefined;
+    cancelWatchdog();
+    const armWatchdog = (): void => {
+      cancelStartWatchdog();
+      // Demo mode (the server's own answer, never the cache) does not need audio frames; the mode is
+      // re-checked when the timer fires because the config may still be loading at Start.
+      cancelStartWatchdog = deps.clock.after(() => {
+        if (capture !== mine || gotFrame) return;
+        if (configFresh && config?.speech === "mock") return;
+        deps.log("capture produced no audio within 3 s of starting");
+        stalledAtStart = true;
+        if (state.status === "listening") {
+          interruption = { reason: "track-ended", frames: 0 };
+          // From when capture started: nothing was heard since then.
+          dispatch({ type: "INTERRUPTED", atMs: startedNow, reason: "track-ended" });
+        }
+      }, CAPTURE_START_TIMEOUT_MS);
+      cancelWatchdog = cancelStartWatchdog;
+    };
     const mine: Capture = deps.createCapture({
       clockOffsetMs,
       prepared: preparedAudio,
-      onFrame: (frame, atMs) => {
+      onFrame: (frame, frameAtMs) => {
         if (capture !== mine) return;
+        let atMs = frameAtMs;
         if (!gotFrame) {
           gotFrame = true;
           cancelStartWatchdog();
@@ -398,8 +427,13 @@ export function createSessionController(deps: EngineDeps): EngineController {
         firstFrameSeen = true;
         if (stalledAtStart) {
           // Audio finally arrived after the start watchdog fired: recover in place (records the gap).
+          // This frame is stamped at the end of the gap and the capture clock moves one frame past it,
+          // so frames stay in order and outside every gap.
           stalledAtStart = false;
-          if (state.status === "interrupted") completeRecovery();
+          if (state.status === "interrupted") {
+            const at = completeRecovery(undefined, true);
+            if (at !== null) atMs = at;
+          }
         }
         if (interruption) interruption.frames++;
         if (speech) speech.pushAudio(frame, atMs);
@@ -415,10 +449,16 @@ export function createSessionController(deps: EngineDeps): EngineController {
           }
         }
       },
-      onInterrupted: (reason) => {
+      onMediaReady: () => {
+        // A permission re-prompt can take a while: the 3 s are counted from when the stream arrives.
+        if (capture === mine && !gotFrame) armWatchdog();
+      },
+      onInterrupted: (reason, backdateMs = 0) => {
         if (capture !== mine || state.status !== "listening") return;
         interruption = { reason, frames: 0 };
-        dispatch({ type: "INTERRUPTED", atMs: deps.clock.now(), reason });
+        // Back-dated (digital silence): the zeros began `backdateMs` ago, but never before the last resume.
+        const floor = Math.max(lastResumedNow, state.startedAtMs ?? 0);
+        dispatch({ type: "INTERRUPTED", atMs: Math.max(floor, deps.clock.now() - backdateMs), reason });
       },
       onRecovered: () => {
         if (capture === mine) completeRecovery();
@@ -426,18 +466,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     });
     capture = mine;
     // Registered before awaiting setup, so a start that hangs (AudioContext, worklet, getUserMedia) is still caught.
-    // Not in demo mode (server says speech is simulated): there the transcript does not depend on audio frames.
-    const simulatedSpeech = (config ?? deps.configCache.load())?.speech === "mock";
-    cancelStartWatchdog = simulatedSpeech ? () => undefined : deps.clock.after(() => {
-      if (capture !== mine || gotFrame) return;
-      deps.log("capture produced no audio within 3 s of starting");
-      stalledAtStart = true;
-      if (state.status === "listening") {
-        interruption = { reason: "track-ended", frames: 0 };
-        // From when capture started: nothing was heard since then.
-        dispatch({ type: "INTERRUPTED", atMs: startedNow, reason: "track-ended" });
-      }
-    }, CAPTURE_START_TIMEOUT_MS);
+    armWatchdog();
     mine.start().then(
       () => {
         if (clockOffsetMs > 0 && capture === mine) completeRecovery(clockOffsetMs);
@@ -459,8 +488,8 @@ export function createSessionController(deps: EngineDeps): EngineController {
    * (tap-driven resume); for an in-place recovery it is omitted and the capture is rebased so
    * later frames never land inside the recorded gap.
    */
-  function completeRecovery(resumeAtMs?: number): void {
-    if (state.status !== "interrupted" || state.startedAtMs === null || state.interruptedAtMs === null) return;
+  function completeRecovery(resumeAtMs?: number, withFrame = false): number | null {
+    if (state.status !== "interrupted" || state.startedAtMs === null || state.interruptedAtMs === null) return null;
     const now = deps.clock.now();
     const fromMs = Math.max(0, state.interruptedAtMs - state.startedAtMs);
     const toMs = resumeAtMs ?? Math.max(0, now - state.startedAtMs);
@@ -470,10 +499,12 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const audioContinued = resumeAtMs === undefined && interruption?.reason === "page-hidden" && framesMs >= lostMs * 0.5;
     if (!audioContinued) {
       if (lostMs >= MIN_GAP_MS) dispatch({ type: "GAP", gap: { fromMs, toMs } });
-      if (resumeAtMs === undefined) capture?.rebase(toMs);
+      if (resumeAtMs === undefined) capture?.rebase(withFrame ? toMs + FRAME_MS : toMs);
     }
     interruption = null;
+    lastResumedNow = now;
     dispatch({ type: "RESUMED", atMs: now });
+    return audioContinued ? null : toMs;
   }
 
   // ------------------------------------------------------------------ speech
@@ -487,6 +518,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
         new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("config timeout")))),
       ]);
       config = c;
+      configFresh = true;
       deps.configCache.save(c);
       return c;
     } catch {
@@ -698,7 +730,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       deps.queryMicPermission().catch((): MicPermission => "unknown"),
       fetchConfig(),
     ]);
-    settings = s;
+    settings = withMirror(s);
     if (permission === "unknown") permission = p;
     config ??= c ?? deps.configCache.load();
     await rescanOrphans();
@@ -757,6 +789,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
     ready,
     dispose() {
       unsubscribers.forEach((u) => u());
+      cancelWatchdog();
+      const c = capture;
+      capture = null;
+      void c?.stop().catch(() => undefined);
       stopTick?.();
       stopTick = null;
     },
@@ -818,17 +854,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
     settings: {
       async get() {
-        const stored = await deps.repo.getSettings();
         // A synchronous mirror written at Save time covers a reload before IndexedDB has flushed.
-        if (stored.level === null) {
-          const mirrored = readSettingsMirror();
-          if (mirrored) return { ...stored, ...mirrored };
-        }
-        return stored;
+        return withMirror(await deps.repo.getSettings());
       },
       async save(patch) {
-        writeSettingsMirror(patch);
-        await deps.repo.saveSettings(patch);
+        const previous = readSettingsMirror()?.level ?? null;
+        if (patch.level) writeSettingsMirror(patch.level);
+        try {
+          await deps.repo.saveSettings(patch);
+        } catch (e) {
+          if (patch.level) writeSettingsMirror(previous); // the write failed: do not pretend it stuck
+          throw e;
+        }
         settings = { ...settings, ...patch };
       },
     },

@@ -55,7 +55,10 @@ export interface CaptureOptions {
   prepared?: PreparedAudio | null;
   /** PCM16 mono 16 kHz frame; `atMs` = session-clock time of its first sample. */
   onFrame(frame: Int16Array, atMs: number): void;
-  onInterrupted(reason: InterruptionReason): void;
+  /** `backdateMs`: the cause began this long before it was detected (digital silence). */
+  onInterrupted(reason: InterruptionReason, backdateMs?: number): void;
+  /** The microphone stream is available (permission settled); the engine's start watchdog counts from here. */
+  onMediaReady?(): void;
   /** Every active interruption cause has cleared and audio is flowing again. */
   onRecovered(): void;
   /** Session-clock time of the first frame (non-zero when resuming mid-session). */
@@ -89,7 +92,7 @@ export function createCapture(options: CaptureOptions): Capture {
   const cleanups: Array<() => void> = [];
 
   const tracker = new InterruptionTracker(
-    (reason) => options.onInterrupted(reason),
+    (reason, backdateMs) => options.onInterrupted(reason, backdateMs),
     () => options.onRecovered(),
   );
   const silence = new SilenceDetector(DIGITAL_SILENCE_MS);
@@ -133,7 +136,10 @@ export function createCapture(options: CaptureOptions): Capture {
       void context.resume().catch(() => undefined);
 
       const [mod, media] = await Promise.allSettled([moduleLoaded, gotStream]);
-      if (media.status === "fulfilled") stream = media.value;
+      if (media.status === "fulfilled") {
+        stream = media.value;
+        options.onMediaReady?.();
+      }
       if (mod.status === "rejected" || media.status === "rejected") {
         await teardown();
         throw (mod.status === "rejected" ? mod.reason : (media as PromiseRejectedResult).reason) as Error;
@@ -163,13 +169,15 @@ export function createCapture(options: CaptureOptions): Capture {
         if (frameIndex === 0) performance.mark("rewise:capture-started");
         tracker.clear("audio-context-interrupted"); // frames flowing again clears a stall
         const frame = new Int16Array(e.data.pcm);
-        const atMs = offset + frameIndex * CAPTURE_FRAME_MS;
-        frameIndex++;
         level = level * 0.6 + Math.min(1, e.data.rms * 5) * 0.4;
         const s = silence.feed(e.data.rms, CAPTURE_FRAME_MS);
         // Non-zero frames returning clear it with no tap: the engine records the gap and rebases the clock.
         if (s === "silent") tracker.raise("digital-silence");
         else if (s === "audible") tracker.clear("digital-silence");
+        // Stamped after the interruption bookkeeping above: a recovery triggered by this very frame has
+        // already rebased the clock, so the frame lands after the gap rather than inside it.
+        const atMs = offset + frameIndex * CAPTURE_FRAME_MS;
+        frameIndex++;
         options.onFrame(frame, atMs);
       };
 

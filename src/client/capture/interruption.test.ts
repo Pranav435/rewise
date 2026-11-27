@@ -42,7 +42,7 @@ describe("SilenceDetector", () => {
     for (let i = 0; i < 100; i++) feed(0);
     expect(onI).not.toHaveBeenCalled();
     for (let i = 0; i < 150; i++) feed(0);
-    expect(onI).toHaveBeenCalledWith("track-muted");
+    expect(onI).toHaveBeenCalledWith("track-muted", 20_000); // back-dated to when the zeros began
     feed(0.01);
     expect(onR).toHaveBeenCalledTimes(1);
     // a real mute is not cleared by sound

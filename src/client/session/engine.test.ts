@@ -346,6 +346,87 @@ describe("session engine", () => {
     vi.unstubAllGlobals();
   });
 
+  it("start watchdog is skipped only for a fresh mock config, re-checked when the timer fires", async () => {
+    // cached "mock" but the server never answers: the cache must not exempt the watchdog
+    const h2 = setup({ configFails: true, cached: "mock" });
+    await h2.controller.ready;
+    h2.controller.start();
+    h2.setNow(1_000_000 + 3000);
+    h2.fire(3000);
+    expect(h2.status()).toBe("interrupted");
+    // fresh mock config: exempt
+    await h.controller.ready; // default setup serves speech "mock"
+    h.controller.start();
+    h.fire(3000);
+    expect(h.status()).toBe("listening");
+  });
+
+  it("media ready re-arms the start watchdog (slow permission prompt)", async () => {
+    h = setup({ speechMode: "live" });
+    await h.controller.ready;
+    h.controller.start();
+    h.captures[0]?.options.onMediaReady?.();
+    const armed = h.timers.filter((t) => t.ms === 3000 && !t.cancelled);
+    expect(armed).toHaveLength(1); // the original was cancelled, one fresh timer remains
+  });
+
+  it("late first frame is stamped at the end of the gap; no pushed frame falls inside a gap and times stay increasing", async () => {
+    h = setup({ speechMode: "live" });
+    await h.controller.ready;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    h.setNow(1_000_000 + 3000);
+    h.fire(3000);
+    h.setNow(1_000_000 + 5000);
+    const o = h.captures[0]!.options;
+    o.onFrame(new Int16Array(1600), 0);
+    o.onFrame(new Int16Array(1600), 5100); // what the real capture stamps after the engine's rebase(5100)
+    const times = h.speeches[0]!.pushAudio.mock.calls.map((c) => c[1] as number);
+    expect(h.captures[0]?.rebase).toHaveBeenCalledWith(5100);
+    const gaps = h.controller.getState().gaps;
+    expect(gaps).toEqual([{ fromMs: 0, toMs: 5000 }]);
+    expect(times[0]).toBe(5000);
+    for (const t of times) expect(gaps.some((g) => t >= g.fromMs && t < g.toMs)).toBe(false);
+  });
+
+  it("back-dates an interruption (digital silence) but never before the last resume", async () => {
+    await h.controller.ready;
+    h.controller.start();
+    h.setNow(1_000_000 + 30_000);
+    h.captures[0]?.options.onInterrupted("track-muted", 20_000);
+    h.setNow(1_000_000 + 40_000);
+    h.captures[0]?.options.onRecovered();
+    expect(h.controller.getState().gaps).toEqual([{ fromMs: 10_000, toMs: 40_000 }]);
+    h.setNow(1_000_000 + 45_000);
+    h.captures[0]?.options.onInterrupted("track-muted", 20_000); // would start before the resume at 40 s
+    h.setNow(1_000_000 + 50_000);
+    h.captures[0]?.options.onRecovered();
+    expect(h.controller.getState().gaps).toEqual([{ fromMs: 10_000, toMs: 50_000 }]); // merged: starts at 40 s, touching
+  });
+
+  it("init applies the class mirror; a failed IndexedDB save reverts it", async () => {
+    const store = new Map<string, string>([["rewise:settings-mirror", JSON.stringify({ level: "class-9" })]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    const h2 = setup();
+    await h2.controller.ready;
+    expect((await h2.controller.settings.get()).level).toBe("class-9");
+    await h2.controller.attachMaterial(new File(["x"], "n.pdf"));
+    store.clear();
+    vi.spyOn(h2.repo, "saveSettings").mockRejectedValue(new Error("idb down"));
+    await expect(h2.controller.settings.save({ level: "class-8" })).rejects.toThrow();
+    expect(store.has("rewise:settings-mirror")).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("dispose cancels the start watchdog and drops the capture", async () => {
+    h = setup({ speechMode: "live" });
+    await h.controller.ready;
+    h.controller.start();
+    h.controller.dispose();
+    expect(h.timers.filter((t) => t.ms === 3000 && !t.cancelled)).toHaveLength(0);
+    expect(h.controller.getInputLevel()).toBe(0);
+  });
+
   it("start watchdog: no frame within 3 s of Start pauses with track-ended and records the gap", async () => {
     h = setup({ speechMode: "live" });
     await h.controller.ready;
