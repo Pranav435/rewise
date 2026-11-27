@@ -34,7 +34,8 @@ export default defineConfig({
     { name: "iphone-webkit", retries: 1, use: { ...devices["iPhone 14"] } },
   ],
   webServer: {
-    command: `npm run build && FORCE_MOCK=1 npm run preview -- --port ${port} --strictPort`,
+    // FORCE_MOCK must be set at BUILD time: vite preview reads the .dev.vars copied into dist/ by the build.
+    command: `FORCE_MOCK=1 npm run build && FORCE_MOCK=1 npm run preview -- --port ${port} --strictPort`,
     url: `http://localhost:${port}`,
     reuseExistingServer: false,
     timeout: 180_000,

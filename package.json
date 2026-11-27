@@ -6,7 +6,7 @@
   "scripts": {
     "sync-dev-vars": "tsx scripts/sync-dev-vars.ts",
     "dev": "tsx scripts/sync-dev-vars.ts && vite dev",
-    "build": "vite build",
+    "build": "tsx scripts/sync-dev-vars.ts && vite build",
     "preview": "tsx scripts/sync-dev-vars.ts && vite preview",
     "serve:https": "npm run build && HTTPS=1 npm run preview -- --host 0.0.0.0 --port 8787 --strictPort",
     "typecheck": "tsc -b",

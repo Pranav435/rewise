@@ -1,6 +1,8 @@
-// Writes .dev.vars (read by wrangler / the Cloudflare Vite plugin) from .env, then lets the
-// process environment override: `CLAUDE_BRIDGE_URL=http://127.0.0.1:8790 npm run preview`,
-// `FORCE_MOCK=1 npm run preview` (e2e tests). Empty values are dropped.
+// Writes .dev.vars (read by wrangler / the Cloudflare Vite plugin) from .env, then lets the process
+// environment override: `CLAUDE_BRIDGE_URL=http://127.0.0.1:8790 npm run serve:https`, `FORCE_MOCK=1 npm run build`
+// (e2e tests). Empty values are dropped.
+// NOTE: `vite build` copies .dev.vars into dist/<worker>/ and `vite preview` reads THAT copy, so this runs before
+// every build (package.json "build") as well as before dev/preview.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const KEYS = ["DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_BRIDGE_URL", "FORCE_MOCK"];
