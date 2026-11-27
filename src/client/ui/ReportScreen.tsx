@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BAND_NAMES } from "@shared/meter";
 import { DEFAULT_LEVEL, type Level } from "@shared/level";
 import type { Doubt, Gap, KeyPoint, Topic, Verdict } from "@shared/report";
@@ -11,11 +11,33 @@ import {
 } from "../session/context";
 import { isSampleReport } from "../pwa/install";
 import { formatDuration as durationText } from "./history/format";
+import { announce } from "./announce";
 import { LinkField } from "./LinkField";
 import { IconPaperclip, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 
-const ResourceSheet = lazy(() => import("./ResourceSheet"));
+/**
+ * The resource sheet is its own chunk. It is loaded ahead of the tap (idle, pointerdown, focus) and rendered
+ * directly once loaded: a React.lazy boundary would suspend on first use even for a loaded chunk, and React
+ * then holds the reveal back by its 300 ms fallback throttle (measured: 303 ms to open at 4x CPU).
+ */
+type SheetModule = typeof import("./ResourceSheet");
+let sheetModule: SheetModule | null = null;
+let sheetLoading: Promise<SheetModule> | null = null;
+function preloadResourceSheet(): Promise<SheetModule> {
+  if (sheetModule) return Promise.resolve(sheetModule);
+  sheetLoading ??= import("./ResourceSheet").then(
+    (m) => (sheetModule = m),
+    (e: unknown) => {
+      sheetLoading = null; // offline or a flaky fetch: the next hint or tap tries again
+      throw e;
+    },
+  );
+  return sheetLoading;
+}
+function hintSheet(): void {
+  void preloadResourceSheet().catch(() => undefined);
+}
 type ResourceSpec = import("./ResourceSheet").ResourceSpec;
 type OpenResource = (spec: ResourceSpec, trigger: HTMLButtonElement) => void;
 
@@ -305,6 +327,23 @@ export default function ReportScreen() {
   );
 
   const report = state.report;
+  // Warm the sheet chunk once the report is complete and the browser is idle; pointerdown/focus on any
+  // button covers a tap that comes first.
+  const reportReady = state.status === "report" && report?.status === "complete";
+  useEffect(() => {
+    if (!reportReady) return;
+    const hint = () => void preloadResourceSheet().catch(() => undefined);
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(hint, { timeout: 2000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(hint, 300);
+    return () => window.clearTimeout(id);
+  }, [reportReady]);
   const failed =
     state.status === "failed" ||
     (report?.status === "failed" && state.status === "report");
@@ -400,7 +439,12 @@ export default function ReportScreen() {
   // Safari does not focus a button on tap; focus it so the sheet returns focus here on close.
   const openResource: OpenResource = (spec, trigger) => {
     trigger.focus();
-    setResource(spec);
+    if (sheetModule) setResource(spec);
+    else
+      void preloadResourceSheet().then(
+        () => setResource(spec),
+        () => announce("Couldn't open this. Check your connection and try again."),
+      );
   };
   const canRecap =
     !analysing && report?.status === "complete" && report.topics.length > 0;
@@ -408,7 +452,7 @@ export default function ReportScreen() {
     !analysing && report?.status === "complete" && !isSampleReport(report);
 
   return (
-    <main className="screen">
+    <main className="screen" onPointerDownCapture={hintSheet} onFocusCapture={hintSheet}>
       <div className="screen__body">
         <header className="stack">
           <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
@@ -489,16 +533,14 @@ export default function ReportScreen() {
       )}
       <InstallOfferHost />
 
-      {resource && (
-        <Suspense fallback={null}>
-          <ResourceSheet
-            spec={resource}
-            level={level}
-            transcript={transcript}
-            material={material.status === "ready" ? material.digest : null}
-            onClose={() => setResource(null)}
-          />
-        </Suspense>
+      {resource && sheetModule && (
+        <sheetModule.default
+          spec={resource}
+          level={level}
+          transcript={transcript}
+          material={material.status === "ready" ? material.digest : null}
+          onClose={() => setResource(null)}
+        />
       )}
     </main>
   );

@@ -295,6 +295,14 @@ export default function HomeScreen() {
             Rewise
           </h1>
           <p className="lede">Study out loud. Rewise listens.</p>
+          {!settings && !showNote && (
+            // Reserves the class line's height until IndexedDB answers (mirrors the shell's .shell-class).
+            <p className="small muted row" aria-hidden="true" style={{ visibility: "hidden" }}>
+              <span>Class 10</span>
+              <span>·</span>
+              <span className="btn btn--quiet">Change</span>
+            </p>
+          )}
           {level && (
             <p className="small muted row">
               <span>{LEVEL_LABELS[level]}</span>

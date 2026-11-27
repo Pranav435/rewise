@@ -19,6 +19,8 @@
       .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       #shell button[disabled] { opacity: 1; }
       .note-seen #shell-note { display: none; }
+      #shell .shell-class { display: none; }
+      .note-seen #shell .shell-class { display: flex; visibility: hidden; }
     </style>
     <script>
       // Hide the shell's first-launch privacy note when it was already dismissed (HomeScreen sets this flag).
@@ -45,6 +47,7 @@
           <div class="hero">
             <h1 class="brand">Rewise</h1>
             <p class="lede">Study out loud. Rewise listens.</p>
+            <p class="small muted row shell-class" aria-hidden="true"><span>Class 10</span><span>·</span><span class="btn btn--quiet">Change</span></p>
           </div>
           <div class="stack">
             <span class="file-pick">
