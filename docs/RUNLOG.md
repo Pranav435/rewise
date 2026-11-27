@@ -62,6 +62,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - T+2:30 QA a11y (axe WCAG 2.2 AA, light+dark, 360×640): no high. Invariant 2 verified (0 announcer writes between Start and Stop). Mediums: recap controls and sheet header Close overflow at 200% text; duplicate 'Fix this gap: <topic>' names (my fix-round instruction swapped statement for topic: wrong call, reverting to a statement-based name). DECISION: no 'Listening paused' announcement on interruption — §8 says nothing is announced between start and stop; the report shows the unheard minutes; flagged for the owner.
 - T+2:38 Full e2e (post-P1): 81 pass, 4 skip, 3 flaky (webkit, retried), 2 fail: AC1 chromium (env) and p1-history chromium. p1-history expectation was wrong: it assumed both sessions fall in the same minute to get a '(1 of 2)' name; they straddled 6:14/6:15. Fixed by selecting the older row by position; 4/4 pass.
 - T+2:40 QA break-ui: 3 high (sheet header unbroken title hides Close; 200% text long title leaves ~67 px body; recap controls overflow at 200%), 2 medium (notes card title unclamped; session title clamp without full text), lows. No horizontal scroll anywhere at 360 px; targets ≥ 48 px; no digits near meter.
+- T+2:50 WP-H1 committed. Orchestrator verified the 200% fixes in Chromium + WebKit at 360 px: recap Play/Pause/Stop on-screen (wrap), exam sheet Close visible, body 257/563 px, no horizontal overflow.
 
 ## Packages
 | Package | Owner files | Status |
