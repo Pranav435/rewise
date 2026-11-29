@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -5,14 +6,28 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import { VitePWA } from "vite-plugin-pwa";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 
+/**
+ * scripts/sync-dev-vars.ts (run before dev, build and preview) writes AI_OFFLINE=1 when this machine has no
+ * Cloudflare login: then nothing connects to Cloudflare and the Worker writes demo reports. A build keeps its AI
+ * binding either way, so what it produces deploys the same.
+ */
+function aiOffline(): boolean {
+  if (process.env.FORCE_MOCK === "1") return true;
+  try {
+    return existsSync(".dev.vars") && /^AI_OFFLINE=1\s*$/m.test(readFileSync(".dev.vars", "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 export default defineConfig({
   resolve: {
     alias: { "@shared": fileURLToPath(new URL("./src/shared", import.meta.url)) },
   },
   plugins: [
     react(),
-    // Mock builds (e2e: FORCE_MOCK=1) never call Workers AI, so they need no Cloudflare login.
-    cloudflare({ remoteBindings: process.env.FORCE_MOCK !== "1" }),
+    // Mock builds (e2e: FORCE_MOCK=1) and machines without a Cloudflare login never call Workers AI.
+    cloudflare({ remoteBindings: !aiOffline() }),
     VitePWA({
       registerType: "prompt",
       injectRegister: false,

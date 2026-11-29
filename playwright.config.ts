@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // E2E_PORT lets a run avoid a port held by another process; default stays 4173.
 const port = process.env.E2E_PORT ?? "4173";
+const E2E_ENV = "FORCE_MOCK=1 GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET=";
 const fakeAudio = resolve("fixtures/audio/fixture1.wav");
 const chromiumArgs = [
   "--autoplay-policy=no-user-gesture-required",
@@ -36,7 +37,9 @@ export default defineConfig({
   ],
   webServer: {
     // FORCE_MOCK must be set at BUILD time: vite preview reads the .dev.vars copied into dist/ by the build.
-    command: `FORCE_MOCK=1 npm run build && FORCE_MOCK=1 npm run preview -- --port ${port} --strictPort`,
+    // Google keys from a developer's .env are blanked (scripts/sync-dev-vars.ts drops empty values): the tests
+    // expect the button to say it is not set up.
+    command: `${E2E_ENV} npm run build && ${E2E_ENV} npm run preview -- --port ${port} --strictPort`,
     url: `http://localhost:${port}`,
     reuseExistingServer: false,
     timeout: 180_000,

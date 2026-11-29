@@ -17,6 +17,12 @@ function pngSize(buf: Buffer): { w: number; h: number } {
 
 /** A fresh profile starts on the class picker; choose one so Home shows. Idempotent. */
 async function reachHome(page: Page) {
+  // First visit: the sign-in screen. Without an account is enough here.
+  const chooser = page.getByRole("button", { name: "Continue without an account" });
+  if (await chooser.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) {
+    await chooser.click();
+    await page.getByRole("button", { name: "Got it" }).click();
+  }
   // Home renders for a beat before settings load, so wait for the picker rather than test it once.
   const picked = await page
     .getByRole("radio", { name: "Class 8" })

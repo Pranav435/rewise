@@ -244,6 +244,8 @@ describe("provider selection and PDF conversion", () => {
   it("mock without a binding or with FORCE_MOCK; live with the binding", () => {
     expect(resolveLlm({}).mode).toBe("mock");
     expect(resolveLlm({ FORCE_MOCK: "1", AI: ai }).mode).toBe("mock");
+    // Local dev without a Cloudflare login: the binding is there but cannot be reached.
+    expect(resolveLlm({ AI_OFFLINE: "1", AI: ai }).mode).toBe("mock");
     const live = resolveLlm({ AI: ai });
     expect(live.mode).toBe("live");
     expect(live.llm.kind).toBe("workers-ai");

@@ -7,7 +7,8 @@ import { createWakeLock } from "../capture/wake-lock";
 import { ReportSchema } from "@shared/report";
 import type { SpeechProvider } from "@shared/speech";
 import { createIdbRepository } from "../storage/idb";
-import type { EngineDeps } from "./engine";
+import type { EngineDeps, RemoteHistory } from "./engine";
+import type { MemoryRepository } from "@shared/storage";
 import { loadSampleResource } from "./sample-resources";
 
 const reportFiles = import.meta.glob("../../../fixtures/reports/g01-photosynthesis.report.json", { import: "default" }) as Record<
@@ -57,20 +58,31 @@ const first = <T>(o: Record<string, T>): T => {
   return v;
 };
 
-export function createBrowserDeps(): EngineDeps {
+export interface BrowserDepsOptions {
+  /** Who is using the app (src/client/account/store.ts). Absent: the device, keeping history. */
+  account?: EngineDeps["account"];
+  /** A signed-in account's saved reports. */
+  remote?: RemoteHistory;
+  /** Wraps the phone's memory store (a signed-in account syncs it: src/client/account/memory-sync.ts). */
+  wrapMemories?: (local: MemoryRepository) => MemoryRepository;
+}
+
+export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps {
   const repo = createIdbRepository();
   const api = createApiClient();
   return {
+    ...(options.account ? { account: options.account } : {}),
+    ...(options.remote ? { remote: options.remote } : {}),
     repo,
-    memories: repo,
+    memories: options.wrapMemories ? options.wrapMemories(repo) : repo,
     api,
     createCapture,
     prepareAudio,
-    createSpeech: (kind) =>
+    createSpeech: (kind, options) =>
       kind === "deepgram"
         ? lazySpeech("deepgram", async () => {
             const { DeepgramProvider } = await loadDeepgram();
-            return new DeepgramProvider({ mintToken: () => api.mintSpeechToken() });
+            return new DeepgramProvider({ mintToken: () => api.mintSpeechToken(options?.language) });
           })
         : lazySpeech("fake", async () => {
             const { FakeSpeechProvider, fakeOptionsFromSearch } = await loadFake();

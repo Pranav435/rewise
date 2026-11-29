@@ -77,9 +77,13 @@ export const DEEPGRAM_LIVE_PARAMS = {
  */
 export const DEEPGRAM_LANGUAGE_HINTS: readonly string[] = SPOKEN_LANGS;
 
-/** The live WebSocket URL with every query parameter, hints included (repeated, so not a plain object). */
-export function deepgramLiveUrl(): string {
-  const params = new URLSearchParams(DEEPGRAM_LIVE_PARAMS);
-  for (const lang of DEEPGRAM_LANGUAGE_HINTS) params.append("language_hint", lang);
+/**
+ * The live WebSocket URL with every query parameter (hints repeated, so not a plain object). `language` is the
+ * student's speaking language (src/shared/account.ts DEEPGRAM_LANGUAGE); the hints go only with the code-switching
+ * model ("multi"), since a single-language model has nothing to choose between.
+ */
+export function deepgramLiveUrl(language: string = DEEPGRAM_LIVE_PARAMS.language): string {
+  const params = new URLSearchParams({ ...DEEPGRAM_LIVE_PARAMS, language });
+  if (language === "multi") for (const lang of DEEPGRAM_LANGUAGE_HINTS) params.append("language_hint", lang);
   return `wss://api.deepgram.com/v1/listen?${params.toString()}`;
 }

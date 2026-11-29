@@ -8,6 +8,16 @@ export interface Env {
   LLM_RATE_LIMIT?: RateLimit;
   /** Per-IP limit on Deepgram token minting. */
   SPEECH_RATE_LIMIT?: RateLimit;
+  /** Per-IP limit on sign-up, sign-in and starting a Google sign-in. */
+  AUTH_RATE_LIMIT?: RateLimit;
   /** "1" forces mock mode for every provider. */
   FORCE_MOCK?: string;
+  /** "1": reports in demo mode because this machine has no Cloudflare login (local dev only; scripts/sync-dev-vars.ts). */
+  AI_OFFLINE?: string;
+
+  /** Accounts, saved reports and cached syllabi (wrangler.jsonc "d1_databases"). Without it, sign-in is off. */
+  DB?: D1Database;
+  /** Sign in with Google: OAuth client from Google Cloud Console (wrangler secrets). Both or neither. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }

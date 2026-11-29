@@ -101,6 +101,21 @@ describe("POST /api/speech/token", () => {
     expect(seen!.body).toEqual({ ttl_seconds: 120 });
   });
 
+  it("uses the student's speaking language: one language drops the hints, a mix keeps them", async () => {
+    const app = createApp({ now: () => 1_000_000, log: () => undefined, fetch: async () => json({ access_token: "jwt", expires_in: 120 }) });
+    const urlFor = async (lang: string) =>
+      new URL(SpeechTokenResponseSchema.parse(await (await post(app, `/api/speech/token?lang=${lang}`, {}, { DEEPGRAM_API_KEY: "k" })).json()).url);
+    const en = await urlFor("en");
+    expect(en.searchParams.get("language")).toBe("en");
+    expect(en.searchParams.getAll("language_hint")).toEqual([]);
+    expect((await urlFor("hi")).searchParams.get("language")).toBe("hi");
+    const mixed = await urlFor("hinglish");
+    expect(mixed.searchParams.get("language")).toBe("multi");
+    expect(mixed.searchParams.getAll("language_hint")).toHaveLength(8);
+    // Anything else falls back to the mix.
+    expect((await urlFor("fr")).searchParams.get("language")).toBe("multi");
+  });
+
   it("gives the grant a 5 s timeout signal and maps a timeout to 502", async () => {
     let signal: AbortSignal | null | undefined;
     const app = createApp({

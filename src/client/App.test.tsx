@@ -195,6 +195,14 @@ describe("home", () => {
     setup(c);
     expect(await screen.findByText("Demo mode: speech is simulated")).toBeInTheDocument();
   });
+
+  test("with live speech but example reports (no Cloudflare login), the line says the reports are examples", async () => {
+    const c = createFakeController();
+    c.setConfig({ speech: "live", analysis: "mock", maxSessionMs: 1800000 });
+    setup(c);
+    expect(await screen.findByText("Demo mode: reports are examples")).toBeInTheDocument();
+    expect(screen.queryByText("Demo mode: speech is simulated")).not.toBeInTheDocument();
+  });
 });
 
 describe("priming", () => {

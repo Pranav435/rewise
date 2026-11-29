@@ -9,6 +9,7 @@ import type { Level } from "./level";
 import type { MaterialDigest } from "./material";
 import type { LanguageProfile } from "./language";
 import type { Memory, MemoryPrefs } from "./memory";
+import type { BoardId, SpeakingLanguage } from "./account";
 
 export type SessionRecordStatus =
   /** Capture in progress, or the app was killed mid-session (an orphan on relaunch). */
@@ -50,6 +51,10 @@ export interface SessionRecord {
 
 export interface Settings {
   level: Level | null;
+  /** The student's board (profile or, without an account, this phone): sessions use its official syllabus. */
+  board: BoardId | null;
+  /** The language the student speaks in sessions; null = English and an Indian language mixed (the default model). */
+  speakingLanguage: SpeakingLanguage | null;
   /** First-launch privacy note seen (two-line note, §6). */
   privacyNoteSeen: boolean;
   /** Install offer already shown after the first report (§7: never on first launch). */
@@ -58,6 +63,8 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   level: null,
+  board: null,
+  speakingLanguage: null,
   privacyNoteSeen: false,
   installOfferShown: false,
 };

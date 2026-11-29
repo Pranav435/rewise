@@ -4,6 +4,8 @@
  * Logging: counts and timings only. Never transcript text, quotes, evidence, answers or file contents.
  */
 import { applyEvidenceChecks, locateQuote, normaliseText } from "../../core/evidence";
+import type { Syllabus } from "@shared/syllabus";
+import { curriculumPrompt, type CurriculumPrompt } from "../syllabus/context";
 import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
 import { languageProfile, languageProfileOfText, pickLanguage } from "../../core/language";
@@ -59,10 +61,20 @@ import {
 
 export interface AnalysisDeps {
   llm: LlmClient;
+  /**
+   * The official syllabus of the student's board and class, when they chose a board and it is cached
+   * (src/server/syllabus). Each pass then holds the report to it, with the chapters that match its own focus.
+   */
+  syllabus?: Syllabus | null;
   log?: (event: string, data: Record<string, number | string | boolean>) => void;
   concurrency?: number;
   /** Wait before the one retry (jittered ±25%). Default RETRY_DELAY_MS; tests pass 0. */
   retryDelayMs?: number;
+}
+
+/** The syllabus lines for one pass, chosen by what that pass is about. */
+function curriculumFor(deps: AnalysisDeps, focus: string): CurriculumPrompt | undefined {
+  return deps.syllabus ? curriculumPrompt(deps.syllabus, focus) : undefined;
 }
 
 /**
@@ -265,8 +277,13 @@ async function runTopic(
   deps: AnalysisDeps,
   signal: AbortSignal,
 ): Promise<TopicResult> {
+  const topicText = request.segments
+    .filter((s) => outlineTopic.segmentIds.includes(s.id))
+    .map((s) => s.text)
+    .join(" ");
   const prompt = topicPrompt({
     level: request.level,
+    curriculum: curriculumFor(deps, `${outlineTopic.title} ${outlineTopic.title} ${topicText}`),
     topic: outlineTopic,
     otherTopicTitles: otherTitles,
     segments: request.segments,
@@ -320,6 +337,7 @@ async function runDoubts(
       "doubts",
       doubtsPrompt({
         level: request.level,
+        curriculum: curriculumFor(deps, pending.map((d) => d.question).join(" ")),
         doubts: pending,
         segments: request.segments,
         material: request.material,
@@ -378,7 +396,12 @@ export async function* analyseSession(
         outline = await structured(
           deps,
           "outline",
-          outlinePrompt({ level: request.level, segments: request.segments, student: request.student }),
+          outlinePrompt({
+            level: request.level,
+            segments: request.segments,
+            student: request.student,
+            curriculum: curriculumFor(deps, joinTranscript(request.segments).slice(0, 4000)),
+          }),
           OutlineOutputSchema,
           "low",
           MAX_TOKENS.outline,
@@ -709,7 +732,9 @@ export async function* streamResourceText(
   deps: AnalysisDeps,
   signal?: AbortSignal,
 ): AsyncGenerator<string> {
-  const prompt = resourcePrompt(request);
+  const focus =
+    request.kind === "recap" ? request.report.topics.map((t) => t.title).join(" ") : `${request.topic.title} ${request.topic.title} ${request.transcript.slice(0, 2000)}`;
+  const prompt = resourcePrompt(request, curriculumFor(deps, focus));
   const t = now();
   let chars = 0;
   const limiter = request.kind === "exam-answer" ? new WordLimiter(EXAM_ANSWER_MAX_WORDS) : null;

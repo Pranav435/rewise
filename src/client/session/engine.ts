@@ -34,6 +34,8 @@ import { sessionReducer } from "./reducer";
 import { SAMPLE_RECAP_SPEECH_FILE, sampleResourceFile } from "./sample-resources";
 import { splitParagraphs } from "../audio/recap-player";
 import { createMemoryEngine } from "./memory";
+import { DEVICE_OWNER } from "@shared/memory";
+import type { BoardId, SpeakingLanguage, SyncedReport, SyncedReportMeta } from "@shared/account";
 
 export interface EngineDeps {
   repo: StudyRepository;
@@ -41,7 +43,7 @@ export interface EngineDeps {
   memories: MemoryRepository;
   api: ApiClient;
   createCapture(options: CaptureOptions): Capture;
-  createSpeech(kind: "deepgram" | "fake"): SpeechProvider;
+  createSpeech(kind: "deepgram" | "fake", options?: { language: SpeakingLanguage | null }): SpeechProvider;
   clock: {
     now(): number;
     every(fn: () => void, ms: number): () => void;
@@ -68,6 +70,41 @@ export interface EngineDeps {
   configCache: { load(): ConfigResponse | null; save(config: ConfigResponse): void };
   sleep(ms: number): Promise<void>;
   log(message: string, error?: unknown): void;
+  /**
+   * Who is using the app (src/client/account). `owner` stamps new sessions and picks whose history and memory show;
+   * `keepHistory` is false without an account: no history, no memory, and reports from earlier visits are removed
+   * at launch. Default: the device, keeping history (as before accounts existed).
+   */
+  account?: { owner: string; keepHistory: boolean };
+  /** A signed-in account's saved reports (src/client/account/api.ts). Absent without an account. */
+  remote?: RemoteHistory;
+}
+
+/** What a signed-in account keeps of the history (src/server/accounts). Transcripts never leave the phone. */
+export interface RemoteHistory {
+  list(): Promise<SyncedReportMeta[]>;
+  get(sessionId: string): Promise<SyncedReport>;
+  put(report: SyncedReport): Promise<void>;
+  delete(sessionId: string): Promise<void>;
+}
+
+/** Reports deleted while the account could not be reached: deleted there at the next launch, never pulled back. */
+const SYNC_DELETED_KEY = "rewise:sync-deleted";
+function readTombstones(): string[] {
+  try {
+    const v = JSON.parse(globalThis.localStorage?.getItem(SYNC_DELETED_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writeTombstones(ids: string[]): void {
+  try {
+    if (ids.length) globalThis.localStorage?.setItem(SYNC_DELETED_KEY, JSON.stringify(ids.slice(-500)));
+    else globalThis.localStorage?.removeItem(SYNC_DELETED_KEY);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export type EngineController = SessionController & {
@@ -202,7 +239,14 @@ export function createSessionController(deps: EngineDeps): EngineController {
     log: (message, error) => deps.log(message, error),
     settled: () => writeChain,
     isDeleted: (id) => deleted.has(id),
+    owner: deps.account?.owner ?? DEVICE_OWNER,
+    keepNothing: deps.account?.keepHistory === false,
   });
+  const owner = deps.account?.owner ?? DEVICE_OWNER;
+  const keepHistory = deps.account?.keepHistory !== false;
+  const ownedBy = (r: SessionRecord): boolean => (r.owner ?? DEVICE_OWNER) === owner;
+  /** The student's board as a request field, when they chose one. */
+  const curriculum = (): { curriculum?: { board: BoardId } } => (settings.board ? { curriculum: { board: settings.board } } : {});
 
   const notify = (set: Set<() => void>) => {
     for (const l of [...set]) l();
@@ -374,6 +418,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       case "persistReport":
         write(() => deps.repo.saveReport(effect.report), true);
         void memory.learnFrom(effect.report.sessionId);
+        void writeChain.then(() => pushReport(effect.report.sessionId));
         return;
       case "persistAnalysisPending": {
         const id = state.sessionId;
@@ -582,7 +627,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
       onError: (e: { code: string; message: string }) => deps.log(`speech ${e.code}: ${e.message}`),
     };
-    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram");
+    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { language: settings.speakingLanguage });
     try {
       await provider.start({ sessionId, events });
     } catch (e) {
@@ -635,6 +680,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       gaps: fallback.gaps,
       material: material.status === "ready" ? material.digest : (record?.material ?? null),
       ...(await studentFor(sessionId)),
+      ...curriculum(),
     };
   }
 
@@ -692,6 +738,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
             await deps.repo.saveReport(event.report);
             notify(historyListeners);
             void memory.learnFrom(record.id);
+            void pushReport(record.id);
           }
         }
       } catch (e) {
@@ -767,8 +814,22 @@ export function createSessionController(deps: EngineDeps): EngineController {
     settings = withMirror(s);
     if (permission === "unknown") permission = p;
     config ??= c ?? deps.configCache.load();
+    if (!keepHistory) await forgetEarlierVisits();
     await rescanOrphans();
     await processPending();
+  }
+
+  /**
+   * Without an account nothing is kept: reports finished on an earlier visit are removed at launch. Sessions still
+   * recording or waiting for analysis stay, so a crash or an offline stop never loses the session in progress.
+   */
+  async function forgetEarlierVisits(): Promise<void> {
+    try {
+      const earlier = (await deps.repo.listSessions()).filter((r) => ownedBy(r) && r.status === "analysed");
+      for (const r of earlier) await deps.repo.deleteSession(r.id);
+    } catch (e) {
+      deps.log("could not clear earlier sessions", e);
+    }
   }
 
   /** Re-reads the "recording" sessions (a queue: several may exist) once pending writes settle. */
@@ -789,8 +850,95 @@ export function createSessionController(deps: EngineDeps): EngineController {
     }
   }
 
+  // ------------------------------------------------------------------ account sync (signed in only)
+
+  /** Uploads one saved report to the account. Quietly retried at the next launch if it fails. */
+  async function pushReport(sessionId: string): Promise<void> {
+    const remote = deps.remote;
+    if (!remote || sessionId.startsWith("sample-")) return;
+    try {
+      const [record, report] = await Promise.all([deps.repo.getSession(sessionId), deps.repo.getReport(sessionId)]);
+      if (!record || !report || report.status === "failed" || !ownedBy(record)) return;
+      await remote.put({
+        sessionId,
+        startedAt: record.startedAt,
+        durationMs: Math.round(record.durationMs),
+        level: record.level,
+        title: record.title,
+        updatedAt: deps.clock.now(),
+        report,
+      });
+    } catch (e) {
+      deps.log("could not save the report to the account", e);
+    }
+  }
+
+  async function deleteRemote(sessionId: string): Promise<void> {
+    if (!deps.remote) return;
+    try {
+      await deps.remote.delete(sessionId);
+    } catch {
+      writeTombstones([...readTombstones(), sessionId]);
+    }
+  }
+
+  /**
+   * At launch when signed in: finish deletions made offline, take in reports this phone made before sign-in, bring
+   * down the account's reports this phone does not have, and send up the ones the account does not have.
+   */
+  async function syncWithAccount(): Promise<void> {
+    const remote = deps.remote;
+    if (!remote) return;
+    try {
+      const tombstones = readTombstones();
+      const stillDeleted: string[] = [];
+      for (const id of tombstones) await remote.delete(id).catch(() => stillDeleted.push(id));
+      writeTombstones(stillDeleted);
+
+      await writeChain;
+      const local = await deps.repo.listSessions();
+      // Reports made on this phone before signing in (no account yet) join the account.
+      for (const r of local) {
+        if (r.status === "analysed" && (r.owner ?? DEVICE_OWNER) === DEVICE_OWNER && owner !== DEVICE_OWNER) {
+          await deps.repo.updateSession(r.id, { owner });
+          r.owner = owner;
+        }
+      }
+      const remoteList = await remote.list();
+      const remoteIds = new Set(remoteList.map((m) => m.sessionId));
+      const localIds = new Set(local.map((r) => r.id));
+      let imported = 0;
+      for (const meta of remoteList) {
+        if (localIds.has(meta.sessionId) || stillDeleted.includes(meta.sessionId) || deleted.has(meta.sessionId)) continue;
+        const saved = await remote.get(meta.sessionId);
+        await deps.repo.createSession({
+          id: saved.sessionId,
+          startedAt: saved.startedAt,
+          endedAt: saved.startedAt + saved.durationMs,
+          durationMs: saved.durationMs,
+          level: saved.level,
+          status: "pending-analysis",
+          gaps: saved.report.gaps,
+          material: null,
+          doubtCount: saved.report.doubts.length,
+          title: saved.title,
+          owner,
+          learning: "done",
+        });
+        await deps.repo.saveReport(saved.report);
+        imported++;
+      }
+      for (const r of local) if (r.status === "analysed" && ownedBy(r) && !remoteIds.has(r.id)) await pushReport(r.id);
+      if (imported > 0) notify(historyListeners);
+    } catch (e) {
+      deps.log("account sync failed", e);
+    }
+  }
+
   unsubscribers.push(deps.online.subscribe(onBackOnline));
-  const ready = init();
+  const ready = init().then(() => {
+    void syncWithAccount();
+  });
 
   // ------------------------------------------------------------------ resources
 
@@ -810,7 +958,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       return;
     }
     try {
-      yield* deps.api.streamResource(await withStudent(request), signal);
+      yield* deps.api.streamResource({ ...(await withStudent(request)), ...curriculum() }, signal);
     } catch (e) {
       if (signal?.aborted) return;
       throw new Error(toApiError(e).message);
@@ -944,7 +1092,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
     },
     history: {
-      list: async () => (await deps.repo.listSessions()).filter((r) => r.status === "analysed" || r.status === "pending-analysis"),
+      // Only the current owner's sessions; without an account, none (nothing is kept).
+      list: async () =>
+        keepHistory
+          ? (await deps.repo.listSessions()).filter((r) => ownedBy(r) && (r.status === "analysed" || r.status === "pending-analysis"))
+          : [],
       getReport: (id) => deps.repo.getReport(id),
       getLatestReport: () => deps.repo.getLatestReport(),
       async delete(id) {
@@ -956,6 +1108,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           await writeChain;
           await deps.repo.deleteSession(id);
           await memory.forgetSession(id);
+          void deleteRemote(id);
         } catch (e) {
           deleted.delete(id); // still stored: background analysis may use it again
           throw e;
