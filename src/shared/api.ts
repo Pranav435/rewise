@@ -38,7 +38,7 @@ export const HealthResponseSchema = z.object({ ok: z.literal(true) });
 /** Which mode each provider is in. Never contains key values or key variable names. */
 export const ConfigResponseSchema = z.object({
   speech: z.enum(["live", "mock"]),
-  /** live = Gemini API; mock = fixture reports. */
+  /** live = Workers AI; mock = fixture reports. */
   analysis: z.enum(["live", "mock"]),
   maxSessionMs: z.number().int().positive(),
 });

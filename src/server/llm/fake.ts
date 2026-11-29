@@ -171,7 +171,7 @@ function demoTopic(segments: readonly Segment[]): TopicOutput {
 
 function demoDoubts(prompt: string): DoubtsOutput {
   const ids = [...prompt.matchAll(/^- ([\w-]+): /gm)].map((m) => m[1]!);
-  return { answers: ids.map((doubtId) => ({ doubtId, answer: "Demo mode: connect Gemini to get a real answer." })) };
+  return { answers: ids.map((doubtId) => ({ doubtId, answer: "Demo mode: connect Workers AI to get a real answer." })) };
 }
 
 function demoMaterial(prompt: string, options: FakeLlmOptions): MaterialOutput {
@@ -186,7 +186,7 @@ function demoMaterial(prompt: string, options: FakeLlmOptions): MaterialOutput {
     return {
       title: `Demo link: ${host}`,
       topics: ["Demo"],
-      facts: [{ text: `Demo mode: connect Gemini to read ${host}.`, topicHint: "Demo" }],
+      facts: [{ text: `Demo mode: connect Workers AI to read ${host}.`, topicHint: "Demo" }],
     };
   }
   const fileName = link ?? /^File: (.*) \((?:pdf|image)\)\./m.exec(prompt)?.[1] ?? "";
@@ -197,7 +197,7 @@ function demoMaterial(prompt: string, options: FakeLlmOptions): MaterialOutput {
   return {
     title: "Demo material",
     topics: ["Demo"],
-    facts: [{ text: "Demo mode: connect Gemini to read this material.", topicHint: "Demo" }],
+    facts: [{ text: "Demo mode: connect Workers AI to read this material.", topicHint: "Demo" }],
   };
 }
 
@@ -257,7 +257,7 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
       const text =
         request.purpose === "resource:exam-answer" && /^Topic: Photosynthesis$/m.test(prompt)
           ? FIXTURE1_EXAM_ANSWER
-          : "Demo mode: connect Gemini to generate this. In live mode this text is written from your own explanation.";
+          : "Demo mode: connect Workers AI to generate this. In live mode this text is written from your own explanation.";
       const chunkDelay = options.delayMs === 0 ? 0 : 25;
       for (let i = 0; i < text.length; i += 40) {
         await sleep(chunkDelay, signal);

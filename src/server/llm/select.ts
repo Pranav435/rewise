@@ -1,29 +1,34 @@
-import type { LlmClient } from "@shared/llm";
+import { LlmError, type LlmClient } from "@shared/llm";
 import { createFakeLlm } from "./fake";
-import { createGeminiLlm } from "./gemini";
+import { bindingTransport, createWorkersAiLlm, type AiBinding } from "./workers-ai";
 
 export type AnalysisMode = "live" | "mock";
 
 export interface LlmEnv {
   FORCE_MOCK?: string;
-  GEMINI_API_KEY?: string;
-  GEMINI_MODEL?: string;
+  AI?: AiBinding;
+  AI_MODEL?: string;
 }
 
-export interface ResolveOptions {
-  fetch?: typeof fetch;
+/** PDF -> Markdown text with Workers AI's converter (free for PDFs), for the text-only analysis model. */
+export async function pdfToMarkdown(ai: AiBinding, base64: string): Promise<string> {
+  const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+  const out = await ai.toMarkdown({ name: "material.pdf", blob: new Blob([bytes], { type: "application/pdf" }) });
+  if (out.format === "error" || !out.data?.trim()) throw new LlmError("could not read text from the PDF", false);
+  return out.data;
 }
 
-/** FORCE_MOCK=1 -> mock; GEMINI_API_KEY -> live (Gemini); else mock. */
-export function resolveLlm(env: LlmEnv, options: ResolveOptions = {}): { llm: LlmClient; mode: AnalysisMode } {
-  if (env.FORCE_MOCK === "1") return { llm: createFakeLlm(), mode: "mock" };
-  const apiKey = env.GEMINI_API_KEY?.trim();
-  if (apiKey) {
-    const model = env.GEMINI_MODEL?.trim();
-    return {
-      llm: createGeminiLlm({ apiKey, ...(model ? { model } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) }),
-      mode: "live",
-    };
-  }
-  return { llm: createFakeLlm(), mode: "mock" };
+/** FORCE_MOCK=1 -> mock; an AI binding -> live (Workers AI); else mock. */
+export function resolveLlm(env: LlmEnv): { llm: LlmClient; mode: AnalysisMode } {
+  const ai = env.AI;
+  if (env.FORCE_MOCK === "1" || !ai) return { llm: createFakeLlm(), mode: "mock" };
+  const model = env.AI_MODEL?.trim();
+  return {
+    llm: createWorkersAiLlm({
+      transport: bindingTransport(ai),
+      ...(model ? { model } : {}),
+      pdfToText: (base64) => pdfToMarkdown(ai, base64),
+    }),
+    mode: "live",
+  };
 }

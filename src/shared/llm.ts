@@ -1,8 +1,9 @@
 /**
  * Server-side LLM seam. Owned by the orchestrator.
  * Adapters (src/server/llm/):
- *   - gemini.ts: Gemini API over fetch, structured outputs, model = GEMINI_MODEL or ANALYSIS_MODEL.
- *   - fake.ts:   fixture responses, used when there is no key (mock mode).
+ *   - workers-ai.ts: Cloudflare Workers AI chat completions (env.AI binding in the Worker, REST from Node scripts),
+ *                    structured outputs, model = AI_MODEL or ANALYSIS_MODEL, images to VISION_MODEL.
+ *   - fake.ts:       fixture responses, used in mock mode (FORCE_MOCK=1, or no AI binding).
  * The analysis pipeline depends only on this interface.
  */
 import type { z } from "zod";
@@ -47,7 +48,7 @@ export class LlmError extends Error {
 }
 
 export interface LlmClient {
-  readonly kind: "gemini" | "fake";
+  readonly kind: "workers-ai" | "fake";
   /** Resolves with schema-validated output or rejects with LlmError. */
   structured<T>(request: LlmStructuredRequest<T>, signal?: AbortSignal): Promise<T>;
   /** Yields text deltas. Throws LlmError on failure. */

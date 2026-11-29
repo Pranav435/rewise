@@ -1,0 +1,259 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { ANALYSIS_MODEL, VISION_MODEL } from "@shared/config";
+import { LlmError } from "@shared/llm";
+import { toJsonSchema } from "./json-schema";
+import { pdfToMarkdown, resolveLlm } from "./select";
+import {
+  bindingTransport,
+  createWorkersAiLlm,
+  jsonObjectIn,
+  restTransport,
+  workersAiError,
+  type AiBinding,
+  type ChatBody,
+  type ChatTransport,
+  type Usage,
+} from "./workers-ai";
+
+const Schema = z.object({ answer: z.string(), n: z.number().int().min(1) });
+const ask = { purpose: "p", system: "SYS", content: [{ type: "text" as const, text: "hi" }], schema: Schema, jsonSchema: toJsonSchema(Schema), effort: "low" as const, maxTokens: 100 };
+
+const completion = (content: unknown, finish = "stop", usage: Record<string, number> = { prompt_tokens: 10, completion_tokens: 5, neurons: 1.5 }) => ({
+  choices: [{ index: 0, message: { role: "assistant", content, reasoning_content: "thinking..." }, finish_reason: finish }],
+  usage,
+});
+
+const sse = (events: unknown[]): ReadableStream<Uint8Array> =>
+  new Response(events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\r\n\r\n`).join("")).body!;
+
+function fakeTransport(reply: { complete?: () => unknown; stream?: () => ReadableStream<Uint8Array> }) {
+  const bodies: ChatBody[] = [];
+  const transport: ChatTransport = {
+    complete: async (body) => (bodies.push(body), reply.complete ? reply.complete() : completion("{}")),
+    stream: async (body) => (bodies.push(body), reply.stream ? reply.stream() : sse(["[DONE]"])),
+  };
+  return { bodies, transport };
+}
+
+describe("workers ai adapter: structured", () => {
+  it("puts the JSON Schema in the system prompt (no forced grammar), joins text, sets reasoning effort; parses and reports usage", async () => {
+    const usage: Usage[] = [];
+    const { bodies, transport } = fakeTransport({ complete: () => completion('{"answer":"hi","n":2}') });
+    const out = await createWorkersAiLlm({ transport, onUsage: (u) => usage.push(u) }).structured({
+      ...ask,
+      content: [
+        { type: "text", text: "one" },
+        { type: "text", text: "two" },
+      ],
+      effort: "medium",
+      maxTokens: 1234,
+    });
+    expect(out).toEqual({ answer: "hi", n: 2 });
+    const body = bodies[0]!;
+    expect(body).toMatchObject({ model: ANALYSIS_MODEL, max_tokens: 1234, reasoning_effort: "medium" });
+    expect(body).not.toHaveProperty("response_format");
+    expect(body).not.toHaveProperty("stream");
+    const [system, user] = body.messages;
+    expect(system!.role).toBe("system");
+    expect(system!.content).toMatch(/^SYS\n\nOutput format: reply with one JSON object and nothing else/);
+    expect(system!.content).toContain(JSON.stringify(toJsonSchema(Schema)));
+    expect(user).toEqual({ role: "user", content: "one\n\ntwo" });
+    expect(usage).toEqual([{ model: ANALYSIS_MODEL, neurons: 1.5, promptTokens: 10, completionTokens: 5 }]);
+  });
+
+  it("reads JSON wrapped in a code fence or a sentence", async () => {
+    for (const content of ['```json\n{"answer":"a","n":1}\n```', 'Here you go: {"answer":"a","n":1} Done.']) {
+      const { transport } = fakeTransport({ complete: () => completion(content) });
+      expect(await createWorkersAiLlm({ transport }).structured(ask)).toEqual({ answer: "a", n: 1 });
+    }
+    expect(jsonObjectIn("no braces")).toBe("no braces");
+  });
+
+  it("uses the configured model", async () => {
+    const { bodies, transport } = fakeTransport({ complete: () => completion('{"answer":"a","n":1}') });
+    await createWorkersAiLlm({ transport, model: "@cf/google/gemma-4-26b-a4b-it" }).structured(ask);
+    expect(bodies[0]!.model).toBe("@cf/google/gemma-4-26b-a4b-it");
+    expect(bodies[0]).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("schema failures and invalid JSON are retryable; truncation and content filtering are not", async () => {
+    const run = (complete: () => unknown) => createWorkersAiLlm({ transport: fakeTransport({ complete }).transport }).structured(ask);
+    await expect(run(() => completion('{"answer":"x"}'))).rejects.toMatchObject({ message: "model output failed schema validation", retryable: true });
+    await expect(run(() => completion('{"answer":'))).rejects.toMatchObject({ message: "model returned invalid JSON", retryable: true });
+    await expect(run(() => completion('{"answer":"cut', "length"))).rejects.toMatchObject({ message: "model output hit max_tokens", retryable: false });
+    await expect(run(() => completion("{}", "content_filter"))).rejects.toMatchObject({ retryable: false });
+    await expect(run(() => ({ choices: [] }))).rejects.toMatchObject({ retryable: true });
+  });
+
+  it("sends an image to the vision model as a data URL part, without reasoning effort", async () => {
+    const { bodies, transport } = fakeTransport({ complete: () => completion('{"answer":"a","n":1}') });
+    await createWorkersAiLlm({ transport }).structured({ ...ask, content: [{ type: "image", mediaType: "image/png", base64: "REVG" }, { type: "text", text: "read it" }] });
+    const body = bodies[0]!;
+    expect(body.model).toBe(VISION_MODEL);
+    expect(body).not.toHaveProperty("reasoning_effort");
+    expect(body.messages[1]!.content).toEqual([
+      { type: "image_url", image_url: { url: "data:image/png;base64,REVG" } },
+      { type: "text", text: "read it" },
+    ]);
+  });
+
+  it("turns a PDF into text first, and refuses a PDF without a converter", async () => {
+    const seen: string[] = [];
+    const { bodies, transport } = fakeTransport({ complete: () => completion('{"answer":"a","n":1}') });
+    await createWorkersAiLlm({ transport, pdfToText: async (b64) => (seen.push(b64), "# Notes\nElodea bubbles") }).structured({
+      ...ask,
+      content: [{ type: "pdf", base64: "QUJD" }, { type: "text", text: "digest it" }],
+    });
+    expect(seen).toEqual(["QUJD"]);
+    expect(bodies[0]!.model).toBe(ANALYSIS_MODEL);
+    expect(bodies[0]!.messages[1]!.content).toBe("<document_text>\n# Notes\nElodea bubbles\n</document_text>\n\ndigest it");
+    await expect(createWorkersAiLlm({ transport }).structured({ ...ask, content: [{ type: "pdf", base64: "QUJD" }] })).rejects.toMatchObject({ retryable: false });
+    const failing = createWorkersAiLlm({ transport, pdfToText: async () => Promise.reject(new Error("bad pdf")) });
+    await expect(failing.structured({ ...ask, content: [{ type: "pdf", base64: "QUJD" }] })).rejects.toMatchObject({ message: "could not read the PDF", retryable: false });
+  });
+
+  it("a caller abort is not retryable; a timeout is; a network failure is", async () => {
+    const hang: ChatTransport = {
+      // Like fetch: rejects at once on an already-aborted signal, otherwise when it aborts.
+      complete: (_b, signal) =>
+        new Promise((_r, reject) => {
+          if (signal.aborted) reject(signal.reason);
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+      stream: () => Promise.reject(new Error("unused")),
+    };
+    const caller = new AbortController();
+    const aborted = createWorkersAiLlm({ transport: hang }).structured(ask, caller.signal);
+    caller.abort();
+    await expect(aborted).rejects.toMatchObject({ message: "request aborted", retryable: false });
+    await expect(createWorkersAiLlm({ transport: hang, timeoutMs: 10 }).structured(ask)).rejects.toMatchObject({ message: "Workers AI request timed out", retryable: true });
+    const down: ChatTransport = { complete: () => Promise.reject(new TypeError("fetch failed")), stream: () => Promise.reject(new TypeError("fetch failed")) };
+    await expect(createWorkersAiLlm({ transport: down }).structured(ask)).rejects.toMatchObject({ message: "connection to Workers AI failed", retryable: true });
+  });
+});
+
+describe("workers ai adapter: streamText", () => {
+  const textAsk = { purpose: "resource:recap", system: "S", content: [{ type: "text" as const, text: "t" }], effort: "high" as const, maxTokens: 50 };
+
+  it("yields content deltas, skips reasoning deltas, stops at [DONE] and reports usage", async () => {
+    const usage: Usage[] = [];
+    const { bodies, transport } = fakeTransport({
+      stream: () =>
+        sse([
+          { choices: [{ delta: { reasoning_content: "hmm" } }] },
+          { choices: [{ delta: { content: "Hel" } }] },
+          { choices: [{ delta: { content: "lo" }, finish_reason: "stop" }] },
+          { choices: [], usage: { prompt_tokens: 3, completion_tokens: 2, neurons: 0.5 } },
+          "[DONE]",
+        ]),
+    });
+    const chunks: string[] = [];
+    for await (const c of createWorkersAiLlm({ transport, onUsage: (u) => usage.push(u) }).streamText(textAsk)) chunks.push(c);
+    expect(chunks).toEqual(["Hel", "lo"]);
+    expect(bodies[0]).toMatchObject({ model: ANALYSIS_MODEL, max_tokens: 50, reasoning_effort: "high" });
+    expect(bodies[0]!.messages[0]!.content).toBe("S");
+    expect(usage).toEqual([{ model: ANALYSIS_MODEL, neurons: 0.5, promptTokens: 3, completionTokens: 2 }]);
+  });
+
+  it("reads the older { response } stream shape, and a length finish ends normally", async () => {
+    const { transport } = fakeTransport({ stream: () => sse([{ response: "a" }, { response: "b" }, { choices: [{ delta: {}, finish_reason: "length" }] }, "[DONE]"]) });
+    const chunks: string[] = [];
+    for await (const c of createWorkersAiLlm({ transport }).streamText(textAsk)) chunks.push(c);
+    expect(chunks).toEqual(["a", "b"]);
+  });
+
+  it("an unreadable event and a content filter finish fail", async () => {
+    const read = async (stream: () => ReadableStream<Uint8Array>) => {
+      const out: string[] = [];
+      for await (const c of createWorkersAiLlm({ transport: fakeTransport({ stream }).transport }).streamText(textAsk)) out.push(c);
+      return out;
+    };
+    await expect(read(() => sse(["{not json"]))).rejects.toMatchObject({ retryable: true });
+    await expect(read(() => sse([{ choices: [{ delta: { content: "x" }, finish_reason: "content_filter" }] }]))).rejects.toMatchObject({ retryable: false });
+  });
+});
+
+describe("workers ai transports and errors", () => {
+  it("maps Workers AI codes and HTTP statuses", () => {
+    expect(workersAiError(4006)).toMatchObject({ message: "Workers AI daily free allocation used up (4006)", retryable: false });
+    expect(workersAiError(3040)).toMatchObject({ message: "Workers AI error 3040", retryable: true });
+    expect(workersAiError(undefined, 429).retryable).toBe(true);
+    expect(workersAiError(undefined, 500).retryable).toBe(true);
+    expect(workersAiError(5007, 400)).toMatchObject({ message: "Workers AI error 5007 (HTTP 400)", retryable: false });
+  });
+
+  it("REST: posts to the account's chat completions URL with the bearer token, and maps error bodies", async () => {
+    const calls: Array<{ url: string; headers: Headers; body: unknown }> = [];
+    let status = 200;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+      return status === 200
+        ? new Response(JSON.stringify(completion('{"answer":"a","n":1}')), { headers: { "content-type": "application/json" } })
+        : new Response(JSON.stringify({ success: false, errors: [{ code: 4006, message: "you have used up your daily free allocation" }] }), { status });
+    };
+    const llm = createWorkersAiLlm({ transport: restTransport({ accountId: "acct123", apiToken: "tok", fetch: fetchImpl }) });
+    expect(await llm.structured(ask)).toEqual({ answer: "a", n: 1 });
+    expect(calls[0]!.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1/chat/completions");
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok");
+    expect(calls[0]!.body).toMatchObject({ model: ANALYSIS_MODEL });
+    status = 429;
+    const error = await llm.structured(ask).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(LlmError);
+    expect(error).toMatchObject({ message: "Workers AI daily free allocation used up (4006)", retryable: false });
+  });
+
+  it("binding: runs the model with the body and signal; maps thrown errors by code without their text", async () => {
+    const runs: Array<{ model: string; inputs: unknown; signal: unknown }> = [];
+    let fail = false;
+    const ai: AiBinding = {
+      run: async (model, inputs, options) => {
+        runs.push({ model, inputs, signal: options?.signal });
+        if (fail) throw new Error("AiError: 3040: Capacity temporarily exceeded for user prompt about photosynthesis");
+        return (inputs as { stream?: boolean }).stream ? sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }]) : completion('{"answer":"a","n":1}');
+      },
+      toMarkdown: async () => ({ format: "markdown", data: "x" }),
+    };
+    const llm = createWorkersAiLlm({ transport: bindingTransport(ai) });
+    expect(await llm.structured(ask)).toEqual({ answer: "a", n: 1 });
+    expect(runs[0]!.model).toBe(ANALYSIS_MODEL);
+    expect(runs[0]!.signal).toBeInstanceOf(AbortSignal);
+    const chunks: string[] = [];
+    for await (const c of llm.streamText({ ...ask, effort: "low" })) chunks.push(c);
+    expect(chunks).toEqual(["ok"]);
+    expect(runs[1]!.inputs).toMatchObject({ stream: true });
+    fail = true;
+    const error = await llm.structured(ask).catch((e: unknown) => e);
+    expect(error).toMatchObject({ message: "Workers AI error 3040", retryable: true });
+    expect((error as Error).message).not.toContain("photosynthesis");
+  });
+
+  it("binding: a non-stream reply to a stream request is a retryable failure", async () => {
+    const ai: AiBinding = { run: async () => ({ not: "a stream" }), toMarkdown: async () => ({ format: "error" }) };
+    const iter = createWorkersAiLlm({ transport: bindingTransport(ai) }).streamText({ ...ask, effort: "low" })[Symbol.asyncIterator]();
+    await expect(iter.next()).rejects.toMatchObject({ retryable: true });
+  });
+});
+
+describe("provider selection and PDF conversion", () => {
+  const ai: AiBinding = {
+    run: async () => completion("{}"),
+    toMarkdown: async (file) => ({ format: "markdown", data: `converted ${file.name} (${file.blob.type}, ${file.blob.size} bytes)` }),
+  };
+
+  it("mock without a binding or with FORCE_MOCK; live with the binding", () => {
+    expect(resolveLlm({}).mode).toBe("mock");
+    expect(resolveLlm({ FORCE_MOCK: "1", AI: ai }).mode).toBe("mock");
+    const live = resolveLlm({ AI: ai });
+    expect(live.mode).toBe("live");
+    expect(live.llm.kind).toBe("workers-ai");
+  });
+
+  it("converts PDF bytes with toMarkdown, and treats an error or empty result as unreadable", async () => {
+    expect(await pdfToMarkdown(ai, "QUJD")).toBe("converted material.pdf (application/pdf, 3 bytes)");
+    const bad: AiBinding = { ...ai, toMarkdown: async () => ({ format: "error", error: "unsupported" }) };
+    await expect(pdfToMarkdown(bad, "QUJD")).rejects.toMatchObject({ retryable: false });
+    const empty: AiBinding = { ...ai, toMarkdown: async () => ({ format: "markdown", data: "  " }) };
+    await expect(pdfToMarkdown(empty, "QUJD")).rejects.toMatchObject({ retryable: false });
+  });
+});

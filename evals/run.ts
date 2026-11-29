@@ -1,8 +1,9 @@
 /**
  * Golden eval runner.
- *   npm run eval [-- --only g01,g03] [--sample N] [--llm gemini|fake] [--concurrency 2]
- * Default llm: gemini when GEMINI_API_KEY is set (env or .env); without it, pass --llm fake or the run fails.
- * GEMINI_MODEL (env or .env) picks the model, else ANALYSIS_MODEL.
+ *   npm run eval [-- --only g01,g03] [--sample N] [--llm workers-ai|fake] [--concurrency 2]
+ * Default llm: workers-ai over the REST API, with CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN or the wrangler
+ * login (scripts/cf-credentials.ts). AI_MODEL (env or .env) picks the text model, else ANALYSIS_MODEL.
+ * Prints the Neurons used, against the free 10,000 a day.
  * Exits 1 when the gate fails. Results (reports, scores, timings; no secrets) go to evals/results/.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ import { buildRequest, loadFixtures } from "./load";
 import { computeGate, scoreFixture, type FixtureScore } from "./score";
 import type { GoldenFixture } from "./types";
 
-type LlmChoice = "gemini" | "fake";
+type LlmChoice = "workers-ai" | "fake";
 
 function parseArgs(argv: string[]) {
   const out: { only?: string[]; sample?: number; llm?: LlmChoice; concurrency: number } = { concurrency: 2 };
@@ -25,7 +26,7 @@ function parseArgs(argv: string[]) {
     else if (a === "--sample") out.sample = Number(val());
     else if (a === "--llm") {
       const v = val();
-      if (v !== "gemini" && v !== "fake") throw new Error(`--llm must be gemini or fake (got "${v}")`);
+      if (v !== "workers-ai" && v !== "fake") throw new Error(`--llm must be workers-ai or fake (got "${v}")`);
       out.llm = v;
     } else if (a === "--concurrency") out.concurrency = Math.max(1, Number(val()) || 1);
     else throw new Error(`unknown argument: ${a}`);
@@ -43,14 +44,23 @@ function readDotEnv(): Record<string, string> {
   return vars;
 }
 
-async function makeLlm(choice: LlmChoice, apiKey: string | undefined, model: string | undefined): Promise<LlmClient> {
+const usage = { calls: 0, neurons: 0 };
+
+async function makeLlm(choice: LlmChoice, model: string | undefined): Promise<LlmClient> {
   if (choice === "fake") {
     const { createFakeLlm } = await import("../src/server/llm/fake");
     return createFakeLlm({ delayMs: 0 });
   }
-  if (!apiKey) throw new Error("the eval needs GEMINI_API_KEY (in .env or the environment), or --llm fake for a plumbing check");
-  const { createGeminiLlm } = await import("../src/server/llm/gemini");
-  return createGeminiLlm({ apiKey, ...(model ? { model } : {}) });
+  const { cloudflareCredentials } = await import("../scripts/cf-credentials");
+  const { createWorkersAiLlm, restTransport } = await import("../src/server/llm/workers-ai");
+  return createWorkersAiLlm({
+    transport: restTransport(cloudflareCredentials()),
+    ...(model ? { model } : {}),
+    onUsage: (u) => {
+      usage.calls++;
+      usage.neurons += u.neurons ?? 0;
+    },
+  });
 }
 
 function pick(all: GoldenFixture[], only?: string[], sample?: number): GoldenFixture[] {
@@ -81,7 +91,10 @@ async function runOne(fixture: GoldenFixture, llm: LlmClient): Promise<Outcome> 
   let report: Report | null = null;
   let error: string | null = null;
   try {
-    for await (const ev of analyseSession(request, { llm })) {
+    const log = (event: string, data: Record<string, number | string | boolean>) => {
+      if (event === "analysis.failed") console.log(`  ${fixture.id}: ${event} ${JSON.stringify(data)}`);
+    };
+    for await (const ev of analyseSession(request, { llm, log })) {
       if (ev.type === "done") report = ev.report;
       else if (ev.type === "error") error = `${ev.error.error}: ${ev.error.message}`;
     }
@@ -132,16 +145,14 @@ function printOutcome(o: Outcome): void {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  const dotenv = readDotEnv();
-  const apiKey = process.env.GEMINI_API_KEY || dotenv.GEMINI_API_KEY || undefined;
-  const model = process.env.GEMINI_MODEL || dotenv.GEMINI_MODEL || undefined;
-  const choice: LlmChoice = args.llm ?? "gemini";
+  const model = process.env.AI_MODEL || readDotEnv().AI_MODEL || undefined;
+  const choice: LlmChoice = args.llm ?? "workers-ai";
   const all = loadFixtures();
   const fixtures = pick(all, args.only, args.sample);
   const partial = fixtures.length < all.length;
-  console.log(`Eval: ${fixtures.length}/${all.length} fixtures via ${choice}, concurrency ${args.concurrency}${choice === "gemini" ? ` (${model ?? "default model"})` : ""}`);
+  console.log(`Eval: ${fixtures.length}/${all.length} fixtures via ${choice}, concurrency ${args.concurrency}${choice === "workers-ai" ? ` (${model ?? "default model"})` : ""}`);
 
-  const llm = await makeLlm(choice, apiKey, model);
+  const llm = await makeLlm(choice, model);
   const outcomes = await pool(fixtures, args.concurrency, async (f) => {
     const o = await runOne(f, llm);
     console.log(`done ${f.id} in ${(o.ms / 1000).toFixed(1)} s`);
@@ -153,6 +164,10 @@ async function main(): Promise<void> {
   console.log(`\n--- Gate${partial ? " (PARTIAL run: thresholds computed over the fixtures run only)" : ""} ---`);
   for (const c of gate.checks) console.log(`${mark(c.pass)} ${c.name}: ${c.detail}`);
   console.log(gate.pass ? "GATE PASSED" : "GATE FAILED");
+  if (usage.calls > 0) {
+    const perReport = usage.neurons / fixtures.length;
+    console.log(`Neurons: ${usage.neurons.toFixed(0)} over ${usage.calls} calls, ${perReport.toFixed(0)} per report: about ${Math.floor(10_000 / perReport)} reports a day on the free 10,000`);
+  }
 
   mkdirSync("evals/results", { recursive: true });
   const file = join("evals/results", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`);

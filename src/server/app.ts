@@ -38,7 +38,7 @@ import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText 
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
 
 export interface AppOptions {
-  /** Injected in tests (Deepgram grant, Gemini). Defaults to the global fetch. */
+  /** Injected in tests (Deepgram grant, link reader). Defaults to the global fetch. */
   fetch?: typeof fetch;
   /** Structured log sink. Counts, sizes, timings and modes only. */
   log?: (event: string, data: Record<string, number | string | boolean>) => void;
@@ -130,14 +130,14 @@ export function createApp(options: AppOptions = {}) {
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
 
   const analysisDeps = (env: Env): { deps: AnalysisDeps; mode: string } => {
-    const { llm, mode } = resolveLlm(env, { fetch: doFetch });
+    const { llm, mode } = resolveLlm(env);
     return { deps: { llm, log }, mode };
   };
 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   app.get("/api/config", (c) => {
-    const { mode } = resolveLlm(c.env, { fetch: doFetch });
+    const { mode } = resolveLlm(c.env);
     const body: ConfigResponse = {
       speech: c.env.DEEPGRAM_API_KEY?.trim() && c.env.FORCE_MOCK !== "1" ? "live" : "mock",
       analysis: mode,

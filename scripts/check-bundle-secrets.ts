@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const DIST = "dist/client";
-const NAMES = ["DEEPGRAM_API_KEY", "GEMINI_API_KEY", "GEMINI_MODEL", "FORCE_MOCK", "x-goog-api-key"];
+const NAMES = ["DEEPGRAM_API_KEY", "CLOUDFLARE_API_TOKEN", "AI_MODEL", "FORCE_MOCK"];
 
 function* walk(dir: string): Generator<string> {
   for (const entry of readdirSync(dir)) {

@@ -11,7 +11,8 @@ export default defineConfig({
   },
   plugins: [
     react(),
-    cloudflare(),
+    // Mock builds (e2e: FORCE_MOCK=1) never call Workers AI, so they need no Cloudflare login.
+    cloudflare({ remoteBindings: process.env.FORCE_MOCK !== "1" }),
     VitePWA({
       registerType: "prompt",
       injectRegister: false,

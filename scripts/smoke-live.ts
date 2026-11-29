@@ -3,7 +3,8 @@
  * One real check per provider whose key is in .env (or the environment); others are skipped.
  *  - Deepgram: mint a short-lived token (/v1/auth/grant), stream fixtures/audio/fixture1.wav over the
  *    live WebSocket at real time, report the transcript and the % of key terms found (AC3 needs >= 90%).
- *  - Gemini: one tiny structured call on the configured model (GEMINI_MODEL, else the default).
+ *  - Workers AI: one tiny structured call over the REST API (AI_MODEL, else the default), with the wrangler login
+ *    or CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN.
  * Exit 0 when every attempted check passes.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -86,13 +87,15 @@ async function checkDeepgram(apiKey: string): Promise<Result> {
   return { name, status: percent >= AC3_MIN_PERCENT ? "passed" : "failed", detail };
 }
 
-async function checkGemini(apiKey: string): Promise<Result> {
-  const { createGeminiLlm } = await import("../src/server/llm/gemini");
+async function checkWorkersAi(): Promise<Result> {
+  const { cloudflareCredentials } = await import("./cf-credentials");
+  const { createWorkersAiLlm, restTransport } = await import("../src/server/llm/workers-ai");
   const { toJsonSchema } = await import("../src/server/llm/json-schema");
   const { ANALYSIS_MODEL } = await import("../src/shared/config");
-  const model = envVar("GEMINI_MODEL") ?? ANALYSIS_MODEL;
+  const model = envVar("AI_MODEL") ?? ANALYSIS_MODEL;
+  let neurons = 0;
   const schema = z.object({ answer: z.number() });
-  const out = await createGeminiLlm({ apiKey, model }).structured({
+  const out = await createWorkersAiLlm({ transport: restTransport(cloudflareCredentials()), model, onUsage: (u) => (neurons = u.neurons ?? 0) }).structured({
     purpose: "smoke",
     system: "Answer arithmetic through the schema.",
     content: [{ type: "text", text: "What is 2+3?" }],
@@ -101,7 +104,7 @@ async function checkGemini(apiKey: string): Promise<Result> {
     effort: "low",
     maxTokens: 2000,
   });
-  return { name: "Gemini", status: out.answer === 5 ? "passed" : "failed", detail: `${model} structured call returned ${JSON.stringify(out)}` };
+  return { name: "Workers AI", status: out.answer === 5 ? "passed" : "failed", detail: `${model} structured call returned ${JSON.stringify(out)} (${neurons.toFixed(1)} Neurons)` };
 }
 
 async function attempt(name: string, fn: () => Promise<Result>): Promise<Result> {
@@ -116,8 +119,7 @@ async function main(): Promise<void> {
   const results: Result[] = [];
   const dg = envVar("DEEPGRAM_API_KEY");
   results.push(dg ? await attempt("Deepgram", () => checkDeepgram(dg)) : { name: "Deepgram", status: "skipped", detail: "DEEPGRAM_API_KEY not set" });
-  const gm = envVar("GEMINI_API_KEY");
-  results.push(gm ? await attempt("Gemini", () => checkGemini(gm)) : { name: "Gemini", status: "skipped", detail: "GEMINI_API_KEY not set" });
+  results.push(await attempt("Workers AI", checkWorkersAi));
 
   for (const r of results) console.log(`${r.status.toUpperCase().padEnd(7)} ${r.name}: ${r.detail}`);
   const ran = results.filter((r) => r.status !== "skipped");

@@ -28,7 +28,7 @@ npm run serve:https & npx cloudflared tunnel --url https://localhost:8787 --no-t
 
 ### Real reports
 
-Put a Gemini API key in `.env` as `GEMINI_API_KEY` (free tier: https://aistudio.google.com/apikey). Reports are written by `gemini-4-hydrogen` unless `GEMINI_MODEL` names another model.
+Reports are written by Cloudflare Workers AI (`@cf/openai/gpt-oss-120b`; photos of notes go to `@cf/google/gemma-4-26b-a4b-it`, PDFs are turned into text with Workers AI's converter first). No key: the Worker uses its `AI` binding, and local runs use your `npx wrangler login`. Free allocation: 10,000 Neurons a day per Cloudflare account, which is about 30 to 40 reports (a report measured 230 to 330 Neurons). `AI_MODEL` picks another text model.
 
 Variables are copied into `.dev.vars` before every build (the local Worker reads the copy inside `dist/`), so set them in `.env` or on the command line of `npm run serve:https` / `npm run build`, not only on `npm run preview`.
 
@@ -39,7 +39,7 @@ Each provider is independent. A blank key never blocks anything; that provider r
 | Provider | Live when | Otherwise |
 |---|---|---|
 | Speech-to-text (Deepgram Nova-3, Hindi-English code-switching) | `DEEPGRAM_API_KEY` is set | Fake speech replays fixture transcripts on a timer |
-| Report analysis (Gemini, default `gemini-4-hydrogen`) | `GEMINI_API_KEY` is set | Fixture reports |
+| Report analysis (Workers AI, default `@cf/openai/gpt-oss-120b`) | The Worker has its `AI` binding (always, outside mock builds) | Fixture reports |
 
 The home screen says "Demo mode: speech is simulated" when speech is fake. The bundled sample report works with no keys, no microphone and no network.
 
@@ -50,11 +50,11 @@ Copy `.env.example` to `.env`. `.env` is git-ignored. `npm run dev` / `preview` 
 | Variable | Needed for | Where to get it |
 |---|---|---|
 | `DEEPGRAM_API_KEY` | Live transcription | https://console.deepgram.com/signup (free signup credit). Use a key with the Member role or higher so the server can mint short-lived browser tokens. |
-| `GEMINI_API_KEY` | Live report analysis | https://aistudio.google.com/apikey (free tier; see Privacy) |
-| `GEMINI_MODEL` | Optional: the model that writes reports. Default `gemini-4-hydrogen` (free tier). `gemini-4-carbon` is stronger but paid only | — |
+| `AI_MODEL` | Optional: the Workers AI text model. Default `@cf/openai/gpt-oss-120b` | https://developers.cloudflare.com/workers-ai/models/ |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Optional, for `npm run eval` and `smoke:live` without a wrangler login | A Cloudflare API token with Workers AI access |
 | `FORCE_MOCK` | Tests: set to `1` to force every provider into mock mode | — |
 
-Provider keys never reach the browser: the Worker mints short-lived Deepgram tokens and calls Gemini itself.
+Provider keys never reach the browser: the Worker mints short-lived Deepgram tokens and calls Workers AI itself.
 
 ## Test
 
@@ -63,7 +63,7 @@ npm run typecheck
 npm run lint
 npm test               # unit and component tests (Vitest)
 npm run test:e2e       # Playwright: Pixel (Chromium, fake microphone fed from a WAV) and iPhone (WebKit)
-npm run eval           # golden-transcript evals of the analysis prompts (real Gemini: needs GEMINI_API_KEY)
+npm run eval           # golden-transcript evals on real Workers AI (wrangler login); prints Neurons used
 npm run eval -- --only g01,g03     # a subset
 npm run eval -- --llm fake         # free plumbing check
 npm run smoke:live     # one real check per provider whose key is present
@@ -75,12 +75,11 @@ End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time).
 
 ## Deploy (Cloudflare Workers)
 
-The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the Gemini routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`) and 30 Deepgram tokens a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited.
+The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`) and 30 Deepgram tokens a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited.
 
 ```sh
 npx wrangler login
 npx wrangler secret put DEEPGRAM_API_KEY
-npx wrangler secret put GEMINI_API_KEY
 npm run build && npx wrangler deploy
 npm run deploy:dry     # validates the bundle without an account
 ```
@@ -90,10 +89,10 @@ npm run deploy:dry     # validates the bundle without an account
 - `src/shared/` contracts: report, session state machine, speech provider, storage, API, LLM seam, config constants
 - `src/core/` pure logic: meter and band, doubt detection, evidence check
 - `src/client/` React app: `ui/` screens, `session/` reducer and engine, `capture/` microphone and AudioWorklet, `speech/` Deepgram and fake, `storage/` IndexedDB, `api/` typed client, `pwa/` service worker and install
-- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Gemini and fake adapters, `link/` guarded web-page and YouTube-caption reader
+- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Workers AI and fake adapters, `link/` guarded web-page and YouTube-caption reader
 - `evals/` golden transcripts, scorer, runner
 - `docs/SPEC.md` decisions and contracts, `docs/RUNLOG.md` build log, `docs/HANDOFF.md` screens, demo script, install steps and device checks, `GLOSSARY.md` vocabulary
 
 ## Privacy
 
-Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Gemini to write the report. On Gemini's free tier, Google may use that content to improve its products and human reviewers may read it; turn on billing for the key's Google Cloud project before real students use the app. Transcripts and reports live only in the phone's IndexedDB. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.
+Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Cloudflare Workers AI to write the report; Cloudflare does not use Workers AI content to train models. Transcripts and reports live only in the phone's IndexedDB. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.

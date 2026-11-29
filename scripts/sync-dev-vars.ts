@@ -1,11 +1,11 @@
 // Writes .dev.vars (read by wrangler / the Cloudflare Vite plugin) from .env, then lets the process
-// environment override: `GEMINI_MODEL=gemini-4-carbon npm run serve:https`, `FORCE_MOCK=1 npm run build`
+// environment override: `AI_MODEL=@cf/google/gemma-4-26b-a4b-it npm run serve:https`, `FORCE_MOCK=1 npm run build`
 // (e2e tests). Empty values are dropped.
 // NOTE: `vite build` copies .dev.vars into dist/<worker>/ and `vite preview` reads THAT copy, so this runs before
 // every build (package.json "build") as well as before dev/preview.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-const KEYS = ["DEEPGRAM_API_KEY", "GEMINI_API_KEY", "GEMINI_MODEL", "FORCE_MOCK"];
+const KEYS = ["DEEPGRAM_API_KEY", "AI_MODEL", "FORCE_MOCK"];
 const vars = new Map<string, string>();
 
 if (existsSync(".env")) {

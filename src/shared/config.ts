@@ -1,10 +1,12 @@
 /** Run-wide constants. Owned by the orchestrator. Change values here only. */
 
 /**
- * Decision 15 (revised 2026-11-29: Gemini replaces Claude). The default analysis model: the strongest Gemini
- * model on the free tier. The GEMINI_MODEL variable overrides it (e.g. gemini-4-carbon, paid tier only).
+ * Decision 15 (revised 2026-11-29: Cloudflare Workers AI replaces Gemini, whose free tier allows 20 requests a day).
+ * The text model for every analysis call; AI_MODEL overrides it. Free allocation: 10,000 Neurons a day per account.
  */
-export const ANALYSIS_MODEL = "gemini-4-hydrogen";
+export const ANALYSIS_MODEL = "@cf/openai/gpt-oss-120b";
+/** Reads photos of notes (gpt-oss is text only). PDFs are converted to text with env.AI.toMarkdown instead. */
+export const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
 /** Decision 12: 30-minute cap, enforced by the server and auto-stopped by the client. */
 export const MAX_SESSION_MS = 30 * 60 * 1000;

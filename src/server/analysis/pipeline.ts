@@ -47,8 +47,8 @@ export interface AnalysisDeps {
 }
 
 /**
- * Gemini answers 503 UNAVAILABLE when a model is overloaded and 429 when a quota is hit; Google's guidance is to
- * back off with jitter before retrying. An immediate retry usually meets the same overload.
+ * Hosted models answer "overloaded" or "rate limited" in bursts (Workers AI 3040, HTTP 429 / 503); the usual
+ * guidance is to back off with jitter before retrying. An immediate retry usually meets the same overload.
  */
 export const RETRY_DELAY_MS = 2000;
 

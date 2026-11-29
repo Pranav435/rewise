@@ -15,6 +15,14 @@ import { loadJson, loadText, type SegmentFixture } from "./analysis/test-helpers
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+/** Stands in for the Workers AI binding: its presence makes analysis live. Never called by these tests. */
+const fakeAi = {
+  run: async () => {
+    throw new Error("Workers AI is not available in tests");
+  },
+  toMarkdown: async () => ({ format: "error", error: "not available in tests" }),
+} as unknown as Ai;
+
 const noNetwork: typeof fetch = async () => {
   throw new Error("network is not allowed in tests");
 };
@@ -37,19 +45,19 @@ describe("GET /api/health and /api/config", () => {
   });
 
   it("FORCE_MOCK wins over every key", async () => {
-    const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", GEMINI_API_KEY: "k", DEEPGRAM_API_KEY: "d" });
+    const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", AI: fakeAi, DEEPGRAM_API_KEY: "d" });
     expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS });
   });
 
-  it("keys make providers live and never leak", async () => {
-    const res = await app.request("/api/config", {}, { GEMINI_API_KEY: "AIza-secret", DEEPGRAM_API_KEY: "dg-secret" });
+  it("the AI binding and the Deepgram key make providers live, and the key never leaks", async () => {
+    const res = await app.request("/api/config", {}, { AI: fakeAi, DEEPGRAM_API_KEY: "dg-secret" });
     const text = await res.text();
     expect(ConfigResponseSchema.parse(JSON.parse(text))).toMatchObject({ speech: "live", analysis: "live" });
     expect(text).not.toMatch(/secret|KEY/);
   });
 
-  it("blank keys are mock", async () => {
-    const res = await app.request("/api/config", {}, { GEMINI_API_KEY: " ", DEEPGRAM_API_KEY: "" });
+  it("no AI binding and a blank key are mock", async () => {
+    const res = await app.request("/api/config", {}, { DEEPGRAM_API_KEY: " " });
     expect(await res.json()).toMatchObject({ speech: "mock", analysis: "mock" });
   });
 
@@ -257,7 +265,7 @@ describe("per-IP rate limits", () => {
     return { keys, binding };
   };
   const ip = { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" };
-  const live: Env = { GEMINI_API_KEY: "k", DEEPGRAM_API_KEY: "d" };
+  const live: Env = { AI: fakeAi, DEEPGRAM_API_KEY: "d" };
 
   it("a blocked IP gets a 429 rate_limited JSON error on every spending route, before any upstream call", async () => {
     const calls: string[] = [];

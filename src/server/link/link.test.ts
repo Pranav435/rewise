@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LINK_MAX_BYTES, LINK_MAX_REDIRECTS, LINK_MAX_TEXT_CHARS } from "@shared/material";
 import { MaterialResponseSchema } from "@shared/api";
 import { createApp } from "../app";
+import type { Env } from "../env";
 import { digestLink } from "../analysis/pipeline";
 import { createFakeLlm } from "../llm/fake";
 import { fetchGuarded, LinkError } from "./fetch";
@@ -320,10 +321,11 @@ describe("readLink (web pages)", () => {
 
 // ------------------------------------------------------------------ route + digest
 
-const post = (app: ReturnType<typeof createApp>, body: unknown, env: Record<string, string> = { FORCE_MOCK: "1" }) =>
+const post = (app: ReturnType<typeof createApp>, body: unknown, env: Env = { FORCE_MOCK: "1" }) =>
   app.request("/api/material/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, env);
 const base = { sessionId: "s1", level: "class-10" };
-const live = { GEMINI_API_KEY: "k" };
+/** The Workers AI binding's presence makes the route live; these tests fail before any model call. */
+const live = { AI: { run: async () => ({}), toMarkdown: async () => ({ format: "error" }) } as unknown as Ai };
 
 describe("POST /api/material/link", () => {
   const noFetch = () => {

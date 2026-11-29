@@ -128,3 +128,11 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - New `src/server/llm/gemini.ts`: plain fetch to `streamGenerateContent?alt=sse`, `responseJsonSchema` for structured calls, effort mapped to `thinkingConfig.thinkingLevel`, thought parts skipped, declines (SAFETY, RECITATION, blocked prompt) not retried. Default model `gemini-4-hydrogen` (free tier); `GEMINI_MODEL` overrides.
 - Removed the Anthropic adapter, the Claude Code bridge (`npm run bridge`) and the `claude -p` CLI adapter, and the `@anthropic-ai/sdk` dependency. `/api/config` analysis mode is now `live | mock`.
 - Env: `ANTHROPIC_API_KEY` and `CLAUDE_BRIDGE_URL` replaced by `GEMINI_API_KEY` and optional `GEMINI_MODEL`. Evals and `smoke:live` use Gemini.
+
+## 2026-11-29: Workers AI replaces Gemini
+
+- Why: Gemini's free tier allows 20 requests a day per model (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`), about 5 reports. Alternatives checked (Sonnet research agents): Cerebras is one-time $5 credit behind a payment method; Groq about 200K tokens a day per model; GitHub Models retired 2026-07-30; NVIDIA free tier not for production; Gemma on the Gemini API worked but took 23 to 32 s per trivial call and returned 503s.
+- New `src/server/llm/workers-ai.ts`: OpenAI-style chat completions through the `AI` binding (Worker) or REST (Node evals, smoke). Text `@cf/openai/gpt-oss-120b`, photos `@cf/google/gemma-4-26b-a4b-it`, PDFs through `env.AI.toMarkdown`.
+- Structured output: the JSON Schema goes in the system prompt, not `response_format` json_schema. Under that grammar gpt-oss-120b emitted whitespace until max_tokens on 3 of 15 eval outlines (about 2 minutes and 575 Neurons each); in prompt mode 6 of 6 retries on those transcripts passed in 2.6 to 10 s.
+- Measured: a report costs about 230 to 330 Neurons, so the free 10,000 a day is about 30 to 40 reports. Eval on 15 fixtures with the grammar: 12 completed, about 87% verdict agreement on those.
+- Gemini adapter, `GEMINI_API_KEY` and `GEMINI_MODEL` removed. Mock builds turn Vite remote bindings off, so e2e needs no Cloudflare login.
