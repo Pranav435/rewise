@@ -101,6 +101,63 @@ export const IconCheck = (p: P) => (
     <path d="M5 12.5l4.5 4.5L19 7.5" />
   </svg>
 );
+export const IconPlus = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+/** Fix a gap: the teacher's pen. */
+export const IconPen = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M15.5 4.5l4 4L9 19l-5 1 1-5z" />
+    <path d="M13.5 6.5l4 4" />
+  </svg>
+);
+/** Sources tab and empty state: a page. */
+export const IconDoc = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" />
+    <path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5" />
+  </svg>
+);
+/** Studio tab: tools laid out on a tray. */
+export const IconStudio = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="3.5" width="7" height="7" rx="2" />
+    <rect x="13.5" y="3.5" width="7" height="7" rx="2" />
+    <rect x="3.5" y="13.5" width="7" height="7" rx="2" />
+    <path d="M17 13.5v7M13.5 17h7" />
+  </svg>
+);
+/** Suggestion cards: the turn arrow used for "start this". */
+export const IconTurn = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M5 5v6a4 4 0 0 0 4 4h10M15 11l4 4-4 4" />
+  </svg>
+);
+export const IconClock = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="13" r="7.5" />
+    <path d="M12 9.5V13l2.5 1.5M10 2.5h4" />
+  </svg>
+);
+export const IconSun = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+  </svg>
+);
+export const IconMoon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z" />
+  </svg>
+);
+export const IconMonitor = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3" y="4.5" width="18" height="12" rx="2" />
+    <path d="M9 20h6M12 16.5V20" />
+  </svg>
+);
 
 /*
  * Verdict marks: a teacher's checking pen. Drawn as single loose strokes so they read as handwriting,

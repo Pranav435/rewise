@@ -12,17 +12,19 @@ function dateLabel(d: Date): string {
   }
 }
 
+/** Shares the report as plain text (share sheet, clipboard or a saved file). Also used by the Studio tile. */
+export function shareReportAsText(report: Report, level?: Level): void {
+  const now = new Date();
+  const title = `Rewise report — ${dateLabel(now)}`;
+  const text = reportToText(report, { dateLabel: dateLabel(now), level });
+  if (text) void shareReport(title, text, now);
+}
+
 /** Secondary action beside Done. Renders nothing for a failed report. */
 export function ShareReportButton({ report, level }: { report: Report; level?: Level }) {
   if (report.status === "failed") return null;
-  const onClick = () => {
-    const now = new Date();
-    const title = `Rewise report — ${dateLabel(now)}`;
-    const text = reportToText(report, { dateLabel: dateLabel(now), level });
-    if (text) void shareReport(title, text, now);
-  };
   return (
-    <button type="button" className="btn btn--outline btn--share" onClick={onClick}>
+    <button type="button" className="btn btn--outline btn--share" onClick={() => shareReportAsText(report, level)}>
       <IconShare />
       Share report
     </button>

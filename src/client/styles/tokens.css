@@ -1,35 +1,39 @@
 /*
  * Rewise design tokens. Components read these; do not hard-code colours elsewhere.
  *
- * Direction: a student's desk. Warm paper neutrals, ballpoint-blue accent, ink-black primary
- * actions, and verdict colours that read like a teacher's checking pen.
+ * Structure after NotebookLM (white panels on a soft grey canvas, pill buttons, colour-coded Studio tools)
+ * and StudyFetch (ink-black primary pills, a yellow study-time chip, coloured tool tiles).
+ * Theme: follows the system unless <html data-theme="light|dark"> forces one (see ui/theme.ts).
  *
  * Contrast ratios (WCAG 2.x, computed; AA needs 4.5 for text, 3 for UI graphics):
- *  LIGHT  text/bg 15.9 | text-2/bg 8.0 | muted/bg 5.4 (5.0 on raised) | accent/surface 7.6 | on-ink/ink 17.4
- *         solid 5.3 | partial 5.6 | missed 6.1 | wrong 6.0 (on bg; >= 5.8 on surface)
- *         field border/surface 3.7 | meter fill/track 6.0
- *  DARK   text/bg 15.2 | text-2/bg 9.0 | muted/bg 6.1 (5.0 on raised) | accent/surface 8.5 | on-ink/ink 15.2
- *         solid 10.1 | partial 10.3 | missed 8.6 | wrong 8.4 (on bg; 7.8 on surface)
- *         field border/surface 4.1 | meter fill/track 6.6 | on-accent/accent 8.7
+ *  LIGHT  text/canvas 15.4 | text-2/canvas 8.0 | muted/canvas 5.4 (6.0 on white, 5.2 on raised)
+ *         accent/white 7.6 | on-ink/ink 17.4 | solid 5.8 | partial 6.1 | missed 6.7 | wrong 6.5 (on white)
+ *         tiles on white: blue 5.6 | pink 5.7 | green 5.4 | orange 5.3 | teal 5.7 | violet 6.3 (>= 4.6 on wash)
+ *         chip text on chip 9.2 | field border/white 3.7 | meter fill/track 6.0
+ *  DARK   text/canvas 15.5 | text-2/panel 8.4 | muted/panel 5.6 (5.2 on surface, 4.7 on raised)
+ *         accent/panel 8.6 | on-ink/ink 15.2 | solid 9.4 | partial 9.6 | missed 7.9 | wrong 7.8 (on panel)
+ *         tiles on panel >= 7.9 | chip text on chip 8.6 | field border/panel 4.1 | meter fill/track 6.2
  *  SESSION (true black) white 21 | muted 10.8 | dim 7.3 (6.4 on raised) | stop 18.6 | accent 10.2
  */
 :root {
   color-scheme: light dark;
 
-  /* Light: paper */
-  --bg: #f6f5f1;
+  /* Light */
+  --bg: #f2f1ee; /* canvas around panels */
+  --panel: #ffffff;
   --surface: #ffffff;
-  --raised: #eeece6;
-  --text: #1c1a17;
-  --text-2: #4f4a43;
-  --text-muted: #69645b;
-  --line: rgb(28 26 23 / 0.1);
+  --raised: #efeee9;
+  --raised-2: #e6e4de;
+  --text: #1b1a18;
+  --text-2: #4c4842;
+  --text-muted: #67625a;
+  --line: rgb(27 26 24 / 0.1);
   --line-strong: #8b857b;
   --track: #e6e3db;
   --accent: #2b45c4;
   --accent-soft: rgb(43 69 196 / 0.09);
   --on-accent: #ffffff;
-  --ink: #1c1a17;
+  --ink: #1b1a18;
   --on-ink: #ffffff;
   --ink-press: #34312c;
   --solid: #1d7444;
@@ -40,11 +44,26 @@
   --missed-soft: rgb(83 93 107 / 0.09);
   --wrong: #b3261e;
   --wrong-soft: rgb(179 38 30 / 0.08);
+  --chip: #fbeea0;
+  --on-chip: #4a3c00;
+  /* Studio tool colours (icon ink, and a soft wash behind it) */
+  --tile-blue: #2d62d1;
+  --tile-blue-soft: rgb(45 98 209 / 0.1);
+  --tile-pink: #b8306f;
+  --tile-pink-soft: rgb(184 48 111 / 0.09);
+  --tile-green: #1d7a45;
+  --tile-green-soft: rgb(29 122 69 / 0.1);
+  --tile-orange: #a95407;
+  --tile-orange-soft: rgb(196 104 10 / 0.11);
+  --tile-teal: #0e727b;
+  --tile-teal-soft: rgb(14 114 123 / 0.1);
+  --tile-violet: #6447d0;
+  --tile-violet-soft: rgb(100 71 208 / 0.1);
   --scrim: rgb(28 22 14 / 0.42);
-  --shadow-card: 0 1px 2px rgb(28 26 23 / 0.04);
-  --shadow-float: 0 12px 32px rgb(28 26 23 / 0.1);
+  --shadow-card: 0 1px 2px rgb(27 26 24 / 0.05);
+  --shadow-float: 0 12px 32px rgb(27 26 24 / 0.12);
   --shadow-sheet: 0 -12px 40px rgb(28 22 14 / 0.16);
-  --theme-color: #f6f5f1;
+  --theme-color: #f2f1ee;
 
   /* Session screen: always true black, both schemes */
   --session-bg: #000000;
@@ -57,6 +76,7 @@
   --session-on-button: #000000;
   --session-accent: #9eb1ff;
   --session-on-accent: #0e1538;
+  --session-stop: #e5484d;
 
   /* Spacing: 4px grid, in rem so it follows text zoom */
   --space-1: 0.25rem;
@@ -68,9 +88,8 @@
   --space-7: 2rem;
   --space-8: 2.5rem;
   --space-9: 3rem;
-  --gutter: max(1.25rem, env(safe-area-inset-left));
+  --gutter: max(1rem, env(safe-area-inset-left));
 
-  /* Radius: controls 12, cards 20, sheet 24. Nested = outer minus padding. */
   --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
@@ -88,7 +107,7 @@
   --text-lg: 1.25rem; /* 20 */
   --text-xl: 1.5rem; /* 24 */
   --text-2xl: 2rem; /* 32 */
-  --text-display: 2.75rem; /* 44 */
+  --text-display: 2.5rem; /* 40 */
   --text-clock: 4.5rem; /* 72 */
   --leading-tight: 1.15;
   --leading-body: 1.5;
@@ -100,20 +119,23 @@
 
   --tap: 3rem; /* 48px minimum target */
   --tap-primary: 4.5rem; /* 72px Start/Stop */
+  --tabbar: 4.25rem; /* phone tab bar height, before the safe area */
 }
 
+/* Dark: warm graphite. Written twice on purpose: once for "follow the system", once for "forced dark". */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    /* Dark: warm graphite */
-    --bg: #151412;
-    --surface: #1d1c19;
-    --raised: #282622;
+    --bg: #121212;
+    --panel: #1c1c1b;
+    --surface: #222221;
+    --raised: #2a2a28;
+    --raised-2: #34332f;
     --text: #efe9de;
     --text-2: #bcb5a9;
     --text-muted: #9a9388;
     --line: rgb(239 233 222 / 0.09);
     --line-strong: #827c72;
-    --track: #33302b;
+    --track: #363430;
     --accent: #a3b4ff;
     --accent-soft: rgb(163 180 255 / 0.12);
     --on-accent: #10173d;
@@ -128,10 +150,72 @@
     --missed-soft: rgb(167 178 193 / 0.1);
     --wrong: #ff9086;
     --wrong-soft: rgb(255 144 134 / 0.1);
+    --chip: rgb(250 220 80 / 0.16);
+    --on-chip: #f8e08a;
+    --tile-blue: #8fb0ff;
+    --tile-blue-soft: rgb(143 176 255 / 0.12);
+    --tile-pink: #f492c2;
+    --tile-pink-soft: rgb(244 146 194 / 0.12);
+    --tile-green: #78d6a0;
+    --tile-green-soft: rgb(120 214 160 / 0.12);
+    --tile-orange: #f5b26b;
+    --tile-orange-soft: rgb(245 178 107 / 0.12);
+    --tile-teal: #6fd3dc;
+    --tile-teal-soft: rgb(111 211 220 / 0.12);
+    --tile-violet: #b9a8ff;
+    --tile-violet-soft: rgb(185 168 255 / 0.12);
     --scrim: rgb(0 0 0 / 0.62);
     --shadow-card: none;
-    --shadow-float: 0 12px 32px rgb(0 0 0 / 0.4);
+    --shadow-float: 0 12px 32px rgb(0 0 0 / 0.45);
     --shadow-sheet: 0 -12px 40px rgb(0 0 0 / 0.5);
-    --theme-color: #151412;
+    --theme-color: #121212;
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121212;
+  --panel: #1c1c1b;
+  --surface: #222221;
+  --raised: #2a2a28;
+  --raised-2: #34332f;
+  --text: #efe9de;
+  --text-2: #bcb5a9;
+  --text-muted: #9a9388;
+  --line: rgb(239 233 222 / 0.09);
+  --line-strong: #827c72;
+  --track: #363430;
+  --accent: #a3b4ff;
+  --accent-soft: rgb(163 180 255 / 0.12);
+  --on-accent: #10173d;
+  --ink: #efe9de;
+  --on-ink: #151412;
+  --ink-press: #d9d3c8;
+  --solid: #72d39d;
+  --solid-soft: rgb(114 211 157 / 0.1);
+  --partial: #ebbb5e;
+  --partial-soft: rgb(235 187 94 / 0.1);
+  --missed: #a7b2c1;
+  --missed-soft: rgb(167 178 193 / 0.1);
+  --wrong: #ff9086;
+  --wrong-soft: rgb(255 144 134 / 0.1);
+  --chip: rgb(250 220 80 / 0.16);
+  --on-chip: #f8e08a;
+  --tile-blue: #8fb0ff;
+  --tile-blue-soft: rgb(143 176 255 / 0.12);
+  --tile-pink: #f492c2;
+  --tile-pink-soft: rgb(244 146 194 / 0.12);
+  --tile-green: #78d6a0;
+  --tile-green-soft: rgb(120 214 160 / 0.12);
+  --tile-orange: #f5b26b;
+  --tile-orange-soft: rgb(245 178 107 / 0.12);
+  --tile-teal: #6fd3dc;
+  --tile-teal-soft: rgb(111 211 220 / 0.12);
+  --tile-violet: #b9a8ff;
+  --tile-violet-soft: rgb(185 168 255 / 0.12);
+  --scrim: rgb(0 0 0 / 0.62);
+  --shadow-card: none;
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 0.45);
+  --shadow-sheet: 0 -12px 40px rgb(0 0 0 / 0.5);
+  --theme-color: #121212;
+}
+:root[data-theme="light"] { color-scheme: light; }

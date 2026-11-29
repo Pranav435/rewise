@@ -13,8 +13,10 @@ import { isSampleReport } from "../pwa/install";
 import { formatDuration as durationText } from "./history/format";
 import { announce } from "./announce";
 import { displayGaps, topicNamesLine } from "./gaps";
-import { LinkField } from "./LinkField";
-import { IconAnswer, IconPaperclip, IconPlay, IconPractice, VerdictIcon } from "./icons";
+import { SourcesPanel } from "./workspace/SourcesPanel";
+import { StudioPanel } from "./workspace/StudioPanel";
+import { LogoMark, Workspace } from "./workspace/Workspace";
+import { IconAnswer, IconChevron, IconClock, IconPen, IconPlay, IconPractice, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 import { ShareReportButton } from "./share/ShareReportButton";
 
@@ -232,59 +234,6 @@ function analysisStep(
   return "Finishing your report";
 }
 
-/** Photo or PDF of the student's notes; on ready the engine re-analyses and the report streams again. */
-function NotesCheck() {
-  const controller = useSessionController();
-  const material = useMaterialState();
-  const uploading = material.status === "uploading";
-
-  function onChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (file && !uploading) void controller.attachMaterial(file);
-  }
-
-  return (
-    <section className="card" aria-labelledby="notes-h">
-      <div className="card__head">
-        <h2 id="notes-h">Your notes</h2>
-        <span className="small muted">Optional</span>
-      </div>
-      <p className="small muted">
-        Add a photo or PDF of your notes, or a link, and Rewise checks this report against them.
-      </p>
-      {material.status === "error" && (
-        <p className="notice">
-          Couldn't use {material.fileName}. {material.message}
-        </p>
-      )}
-      {uploading && (
-        <p className="status-line" aria-busy="true">
-          <span className="spinner" aria-hidden="true" />
-          Reading {material.fileName}…
-        </p>
-      )}
-      <label className="file-pick">
-        <input
-          className="visually-hidden"
-          type="file"
-          accept="image/*,application/pdf"
-          aria-disabled={uploading || undefined}
-          onClick={(e) => {
-            if (uploading) e.preventDefault();
-          }}
-          onChange={onChange}
-        />
-        <span className="btn btn--outline">
-          <IconPaperclip />
-          Check against my notes
-        </span>
-      </label>
-      <LinkField disabled={uploading} />
-    </section>
-  );
-}
-
 function DoubtItem({ doubt }: { doubt: Doubt | OutlineDoubt }) {
   const answer = "answer" in doubt ? doubt.answer : null;
   return (
@@ -309,6 +258,26 @@ function Gaps({ gaps }: { gaps: Gap[] }) {
         </p>
       ))}
     </div>
+  );
+}
+
+/** StudyFetch-style set stats: how many key points landed where, across every topic. Words, never scores. */
+function ReportStats({ topics }: { topics: Topic[] }) {
+  const all = topics.flatMap((t) => t.keyPoints);
+  const solid = all.filter((k) => k.verdict === "solid").length;
+  const toFix = all.length - solid;
+  if (all.length === 0) return null;
+  return (
+    <p className="report-stats">
+      <span className="report-stat group--solid">
+        <VerdictIcon verdict="solid" />
+        {solid} solid
+      </span>
+      <span className="report-stat group--missed">
+        <IconPen />
+        {toFix} to fix
+      </span>
+    </p>
   );
 }
 
@@ -345,22 +314,11 @@ export default function ReportScreen() {
   }, [branch]);
 
   const done = () => controller.dispatch({ type: "CLOSE" });
+  const report = state.report;
   const shareable =
     state.status === "report" &&
-    (state.report?.status === "complete" ||
-      state.report?.status === "insufficient");
-  const doneButton = (
-    <div className="screen__actions screen__actions--pair">
-      {shareable && state.report && (
-        <ShareReportButton report={state.report} level={level} />
-      )}
-      <button type="button" className="btn btn--primary" onClick={done}>
-        Done
-      </button>
-    </div>
-  );
+    (report?.status === "complete" || report?.status === "insufficient");
 
-  const report = state.report;
   // Warm the sheet chunk once the report is complete and the browser is idle; pointerdown/focus on any
   // button covers a tap that comes first.
   const reportReady = state.status === "report" && report?.status === "complete";
@@ -378,83 +336,24 @@ export default function ReportScreen() {
     const id = window.setTimeout(hint, 300);
     return () => window.clearTimeout(id);
   }, [reportReady]);
-  const failed =
-    state.status === "failed" ||
-    (report?.status === "failed" && state.status === "report");
 
-  if (failed) {
-    const offline =
-      typeof navigator !== "undefined" && navigator.onLine === false;
-    return (
-      <main className="screen">
-        <div className="screen__body">
-          <div className="report-head">
-            <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
-              Your session is saved
-            </h1>
-            <p className="lede">
-              {offline
-                ? "You're offline. Rewise will make your report when you're back online."
-                : "Rewise couldn't make the report this time."}
-            </p>
-          </div>
-          <div>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => controller.retryAnalysis()}
-            >
-              Try again
-            </button>
-          </div>
-        </div>
-        {doneButton}
-      </main>
-    );
-  }
+  const failed = branch === "failed";
+  const insufficient = branch === "insufficient";
+  const analysing = !failed && !insufficient && (state.status !== "report" || !report);
 
-  if (report?.status === "insufficient" && state.status === "report") {
-    return (
-      <main className="screen">
-        <div className="screen__body">
-          <div className="report-head">
-            <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
-              Not enough to assess yet
-            </h1>
-            <p className="lede">
-              This session was too short or too quiet for a fair report. Try
-              explaining one topic out loud for a minute or two.
-            </p>
-          </div>
-          <Gaps gaps={report.gaps} />
-          {report.doubts.length > 0 && (
-            <section className="card doubts" aria-labelledby="doubts-h">
-              <h2 id="doubts-h">Your doubts</h2>
-              {report.doubts.map((d) => (
-                <DoubtItem key={d.id} doubt={d} />
-              ))}
-            </section>
-          )}
-        </div>
-        {doneButton}
-      </main>
-    );
-  }
-
-  const analysing = state.status !== "report" || !report;
   let topics: Array<{ id: string; title: string; full: Topic | null }> = [];
   let doubts: Array<Doubt | OutlineDoubt> = [];
   let gaps: Gap[] = state.gaps;
   let meta: string | null = null;
   let topicNames = "";
 
-  if (report && !analysing) {
+  if (report && !analysing && !failed) {
     topics = report.topics.map((t) => ({ id: t.id, title: t.title, full: t }));
     doubts = report.doubts;
     gaps = report.gaps;
     meta = `${durationText(report.durationMs)} · ${report.topics.length} ${report.topics.length === 1 ? "topic" : "topics"}`;
     topicNames = topicNamesLine(report.topics);
-  } else {
+  } else if (!failed) {
     const p = state.partial;
     const full = new Map((p?.topics ?? []).map((t) => [t.id, t]));
     topics = (p?.outline?.topics ?? []).map((t) => ({
@@ -484,54 +383,101 @@ export default function ReportScreen() {
         () => announce("Couldn't open this. Check your connection and try again."),
       );
   };
-  const canRecap =
-    !analysing && report?.status === "complete" && report.topics.length > 0;
-  const canCheckNotes =
-    !analysing && report?.status === "complete" && !isSampleReport(report);
+  const complete = !analysing && report?.status === "complete";
+  const canRecap = complete && !!report && report.topics.length > 0;
+  const canCheckNotes = complete && !!report && !isSampleReport(report);
+  const duration = durationText(report?.durationMs ?? state.elapsedMs);
+  const crumb = topics.map((t) => t.title).join(", ") || "Report";
 
-  return (
-    <main className="screen" onPointerDownCapture={hintSheet} onFocusCapture={hintSheet}>
-      <div className="screen__body">
-        <header className="report-head">
+  let main;
+  let dock;
+  if (failed) {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    main = (
+      <div className="ws-main">
+        <div className="report-head">
           <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
-            Your report
+            Your session is saved
           </h1>
-          <p className="meta">{meta}</p>
-          {topicNames && (
-            <p className="meta meta--topics" title={topicNames}>
-              {topicNames}
-            </p>
-          )}
-          {analysing && (
-            <span className="visually-hidden">Preparing your report</span>
-          )}
-          {analysing && (
-            <p className="status-line" aria-hidden="true">
-              <span className="spinner" />
-              {analysisStep(!!state.partial?.outline, topics, doubts)}
-            </p>
-          )}
-          {analysing && slow && (
-            <p className="meta">
-              Still working on your report. It's saved, so you can leave and
-              come back.
-            </p>
-          )}
-          {canRecap && report && (
-            <button
-              type="button"
-              className="recap-card"
-              onClick={(e) =>
-                openResource({ kind: "recap", report }, e.currentTarget)
-              }
-            >
-              <span className="recap-card__play" aria-hidden="true">
-                <IconPlay />
-              </span>
-              Listen to a 2-minute recap
-            </button>
-          )}
+          <p className="lede">
+            {offline
+              ? "You're offline. Rewise will make your report when you're back online."
+              : "Rewise couldn't make the report this time."}
+          </p>
+        </div>
+        <div>
+          <button type="button" className="btn" onClick={() => controller.retryAnalysis()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  } else if (insufficient && report) {
+    main = (
+      <div className="ws-main">
+        <div className="report-head">
+          <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
+            Not enough to assess yet
+          </h1>
+          <p className="lede">
+            This session was too short or too quiet for a fair report. Try explaining one topic out loud for a
+            minute or two.
+          </p>
+        </div>
+        <Gaps gaps={report.gaps} />
+        {report.doubts.length > 0 && (
+          <section className="card doubts" aria-labelledby="doubts-h">
+            <h2 id="doubts-h">Your doubts</h2>
+            {report.doubts.map((d) => (
+              <DoubtItem key={d.id} doubt={d} />
+            ))}
+          </section>
+        )}
+      </div>
+    );
+  } else {
+    main = (
+      <div className="ws-main">
+        <header className="report-hero">
+          <span className="report-hero__icon" aria-hidden="true">
+            <IconAnswer />
+          </span>
+          <div className="report-head">
+            <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
+              Your report
+            </h1>
+            <p className="meta">{meta}</p>
+            {topicNames && (
+              <p className="meta meta--topics" title={topicNames}>
+                {topicNames}
+              </p>
+            )}
+            {complete && report && <ReportStats topics={report.topics} />}
+            {analysing && <span className="visually-hidden">Preparing your report</span>}
+            {analysing && (
+              <p className="status-line" aria-hidden="true">
+                <span className="spinner" />
+                {analysisStep(!!state.partial?.outline, topics, doubts)}
+              </p>
+            )}
+            {analysing && slow && (
+              <p className="meta">Still working on your report. It's saved, so you can leave and come back.</p>
+            )}
+          </div>
         </header>
+
+        {canRecap && report && (
+          <button
+            type="button"
+            className="recap-card"
+            onClick={(e) => openResource({ kind: "recap", report }, e.currentTarget)}
+          >
+            <span className="recap-card__play" aria-hidden="true">
+              <IconPlay />
+            </span>
+            Listen to a 2-minute recap
+          </button>
+        )}
 
         {analysing && topics.length === 0 && (
           <div className="topic" aria-hidden="true">
@@ -544,11 +490,7 @@ export default function ReportScreen() {
           t.full ? (
             <TopicCard key={t.id} topic={t.full} onOpen={openResource} />
           ) : (
-            <section
-              key={t.id}
-              className="topic"
-              aria-labelledby={`topic-${t.id}`}
-            >
+            <section key={t.id} className="topic" aria-labelledby={`topic-${t.id}`}>
               <h2 id={`topic-${t.id}`}>{t.title}</h2>
               <Skeleton kind="topic" />
             </section>
@@ -565,17 +507,63 @@ export default function ReportScreen() {
             ))}
           </section>
         )}
-
-        {canCheckNotes && <NotesCheck />}
       </div>
-      {!analysing && doneButton}
-      {analysing && slow && (
-        <div className="screen__actions">
-          <button type="button" className="btn btn--outline" onClick={done}>
-            Back to home
-          </button>
-        </div>
-      )}
+    );
+  }
+
+  if (!analysing) {
+    dock = (
+      <div className="report-actions">
+        {shareable && report && <ShareReportButton report={report} level={level} />}
+        <button type="button" className="btn btn--primary" onClick={done}>
+          Done
+        </button>
+      </div>
+    );
+  } else if (slow) {
+    dock = (
+      <div className="report-actions">
+        <button type="button" className="btn btn--outline" onClick={done}>
+          Back to home
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="ws-root" onPointerDownCapture={hintSheet} onFocusCapture={hintSheet}>
+      <Workspace
+        className="ws--report"
+        brand={
+          <span className="brand crumbs">
+            <LogoMark />
+            <span className="brand__name">Rewise</span>
+            <IconChevron className="crumbs__sep" />
+            <span className="crumbs__here">{crumb}</span>
+          </span>
+        }
+        actions={
+          <span className="time-chip">
+            <IconClock />
+            {duration}
+          </span>
+        }
+        main={main}
+        mainLabel="Report"
+        mainIcon={<IconAnswer />}
+        sources={<SourcesPanel mode="report" canAdd={canCheckNotes} />}
+        studio={
+          <StudioPanel
+            report={complete ? (report ?? null) : null}
+            canRecap={canRecap}
+            canCheckNotes={canCheckNotes}
+            level={level}
+            onOpen={openResource}
+          />
+        }
+        dock={dock}
+        followMaterial="report"
+      />
       <InstallOfferHost />
 
       {resource && sheetModule && (
@@ -587,6 +575,6 @@ export default function ReportScreen() {
           onClose={() => setResource(null)}
         />
       )}
-    </main>
+    </div>
   );
 }

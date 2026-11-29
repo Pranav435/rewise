@@ -3,29 +3,21 @@ import type { ConfigResponse } from "@shared/api";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings, SessionRecord } from "@shared/storage";
 import { useMaterialState, useOrphan, useSessionController } from "../session/context";
-import { LinkField } from "./LinkField";
-import {
-  IconBack,
-  IconChevron,
-  IconLink,
-  IconMic,
-  IconMissed,
-  IconPaperclip,
-  IconSolid,
-  IconWrong,
-  PenUnderline,
-} from "./icons";
+import { IconBack, IconChevron, IconMic, IconTurn } from "./icons";
 import { closeHomeSubview, isHomeSubviewOpen, openHomeSubview, subscribeHomeSubview } from "./navigation";
 import { SessionRows } from "./history/SessionList";
 import { useDeleteSession } from "./history/useDeleteSession";
 import { useSessionHistory } from "./history/useSessionHistory";
 import { UpdateReady } from "./install/UpdateReady";
+import { SOURCE_FILE_INPUT_ID, SourcesPanel } from "./workspace/SourcesPanel";
+import { StudioPanel } from "./workspace/StudioPanel";
+import { LogoMark, Workspace, useWorkspace } from "./workspace/Workspace";
 
 /**
  * index.html paints a static copy of this screen's first frame (#shell-note is its privacy note, hidden by an
  * inline script once the student has dismissed it). The flag below lets React's first frame and the shell agree
  * before IndexedDB answers, so nothing shifts when React takes over. Anything that waits on IndexedDB (the class
- * chip, the first-run card, the session list) renders where it cannot push the shell's content down.
+ * chip, the sessions list) renders where it cannot push the shell's content down.
  */
 const HOME_ROWS = 3;
 const NOTE_SEEN_KEY = "rewise:privacy-note-seen";
@@ -64,7 +56,8 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
   return (
     <>
       <div className="screen__body">
-        <div className="stack">
+        <div className="onboard-head">
+          <LogoMark />
           <h1 className="picker-title">Which class are you in?</h1>
           <p className="muted">Rewise checks your explanations at this level. You can change it later.</p>
         </div>
@@ -92,138 +85,73 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
   );
 }
 
-function MaterialControl() {
+/** NotebookLM-style suggestion cards. Each one is a real action, never a canned prompt. */
+function Suggestions({ onSample, onLast }: { onSample: (() => void) | null; onLast: (() => void) | null }) {
   const controller = useSessionController();
-  const material = useMaterialState();
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  function onChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (file) void controller.attachMaterial(file);
-  }
-
-  const picker = (label: string) => (
-    <label className="file-pick">
-      <input
-        ref={inputRef}
-        className="visually-hidden"
-        type="file"
-        accept="image/*,application/pdf"
-        onChange={onChange}
-      />
-      <span className="btn btn--outline">
-        <IconPaperclip />
-        {label}
-      </span>
-    </label>
-  );
-
-  if (material.status === "uploading") {
-    return (
-      <p className="status-line" aria-busy="true">
-        <span className="spinner" aria-hidden="true" />
-        Reading {material.fileName}…
-      </p>
-    );
-  }
-  if (material.status === "ready") {
-    const isLink = material.digest.kind === "link";
-    const name = material.digest.kind === "link" ? material.digest.title : material.digest.fileName;
-    return (
-      <>
-        <div className="attached">
-          <span className="attached__icon" aria-hidden="true">
-            {isLink ? <IconLink /> : <IconPaperclip />}
-          </span>
-          <span className="attached__text">
-            <span className="small muted">{isLink ? "From a link" : "Notes attached"}</span>
-            <span className="card__title" title={name}>
-              {name}
-            </span>
-          </span>
-        </div>
-        <div className="row">
-          <button
-            type="button"
-            className="btn btn--outline"
-            onClick={() => {
-              controller.clearMaterial();
-              window.setTimeout(() => inputRef.current?.focus(), 0);
-            }}
-          >
-            Remove
-          </button>
-        </div>
-      </>
-    );
-  }
-  // A failed link is told apart by its label (links are labelled by their address, files by their name).
-  const failedLink = material.status === "error" && /^https?:\/\//i.test(material.fileName);
+  const ws = useWorkspace();
   return (
-    <>
-      {material.status === "error" && (
-        <p className="notice">
-          Couldn't use {material.fileName}. {material.message}
-        </p>
+    <div className="suggestions">
+      <button type="button" className="suggestion" onClick={() => controller.start()}>
+        <span>Explain a topic out loud</span>
+        <IconTurn />
+      </button>
+      {onSample && (
+        <button type="button" className="suggestion" onClick={onSample}>
+          <span>See a sample report</span>
+          <IconTurn />
+        </button>
       )}
-      {picker(material.status === "error" && !failedLink ? "Try another file" : "Add a photo or PDF")}
-      <LinkField retry={failedLink} />
-    </>
+      {onLast && (
+        <button type="button" className="suggestion" onClick={onLast}>
+          <span>Open your last report</span>
+          <IconTurn />
+        </button>
+      )}
+      <button
+        type="button"
+        className="suggestion"
+        onClick={() => {
+          ws.show("sources");
+          document.getElementById(SOURCE_FILE_INPUT_ID)?.click();
+        }}
+      >
+        <span>Add notes to check against</span>
+        <IconTurn />
+      </button>
+    </div>
   );
 }
 
-/** First run: the three real steps of a session, then a live preview of the bundled sample report. */
-function FirstRun({ onSample }: { onSample: () => void }) {
+/** The Start bar docked under the main panel (on phones, above the tab bar on every tab). */
+function StartBar({ startIntent, startRef }: { startIntent: boolean; startRef: React.RefObject<HTMLButtonElement | null> }) {
+  const controller = useSessionController();
+  const material = useMaterialState();
+  const ws = useWorkspace();
   return (
-    <section className="card home-side" aria-labelledby="howto-h">
-      <div className="card__head">
-        <h2 id="howto-h">How a session works</h2>
-      </div>
-      {/* role="list" restores list semantics that Safari drops when list-style is none (numbers are drawn in CSS). */}
-      {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
-      <ol className="howto" role="list">
-        <li>
-          <span>
-            <strong>Put your phone on the desk</strong> and explain a topic in any mix of Hindi and English.
-          </span>
-        </li>
-        <li>
-          <span>
-            Say <strong>“doubt”</strong> to park a question. Your report answers it.
-          </span>
-        </li>
-        <li>
-          <span>
-            <strong>Tap Stop</strong> to see what was solid, what you missed and what to fix.
-          </span>
-        </li>
-      </ol>
-      <button type="button" className="preview" aria-label="See a sample report" onClick={onSample}>
-        <span className="preview__topic">Photosynthesis</span>
-        <span className="preview__meter" aria-hidden="true">
-          <span className="preview__band">Getting there</span>
-          <span className="bar">
-            <span className="bar__fill" />
-          </span>
+    <div className="start-bar">
+      {startIntent && (
+        <p id="start-hint" className="small muted">
+          Tap Start when you're ready
+        </p>
+      )}
+      {material.status === "ready" && (
+        <button type="button" className="start-bar__source" onClick={() => ws.show("sources")}>
+          1 source attached
+        </button>
+      )}
+      <button
+        type="button"
+        className="btn btn--primary start-btn"
+        ref={startRef}
+        aria-describedby={startIntent ? "start-hint" : undefined}
+        onClick={() => controller.start()}
+      >
+        <span className="start-btn__mic" aria-hidden="true">
+          <IconMic />
         </span>
-        <span className="preview__marks" aria-hidden="true">
-          <span className="preview__mark preview__mark--solid">
-            <IconSolid />
-            Glucose from carbon dioxide and water
-          </span>
-          <span className="preview__mark preview__mark--missed">
-            <IconMissed />
-            What chlorophyll does
-          </span>
-          <span className="preview__mark preview__mark--wrong">
-            <IconWrong />
-            Where the oxygen leaves the plant
-          </span>
-        </span>
-        <span className="preview__cta">See a sample report</span>
+        Start session
       </button>
-    </section>
+    </div>
   );
 }
 
@@ -316,40 +244,9 @@ export default function HomeScreen() {
     if (allView && sessions && sessions.length === 0) closeHomeSubview();
   }, [allView, sessions]);
 
-  if (allView && !pickingLevel) {
-    return (
-      <main className="screen">
-        <div className="screen__body">
-          <div className="subview-head">
-            <button type="button" className="btn btn--quiet" onClick={closeHomeSubview}>
-              <IconBack />
-              Back
-            </button>
-          </div>
-          <section aria-labelledby="sessions-heading" className="sessions">
-            <h1 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
-              Your sessions
-            </h1>
-            {sessions && (
-              <SessionRows
-                sessions={sessions}
-                reports={history.reports}
-                now={history.now}
-                onOpen={(s) => void openSession(s)}
-                onDelete={del.request}
-                onVisible={history.request}
-              />
-            )}
-          </section>
-        </div>
-        {del.sheet}
-      </main>
-    );
-  }
-
   if (pickingLevel) {
     return (
-      <main className="screen">
+      <main className="screen screen--onboard">
         {showNote && <PrivacyNote onDismiss={dismissNote} />}
         <ClassPicker
           current={level}
@@ -362,112 +259,136 @@ export default function HomeScreen() {
     );
   }
 
-  return (
-    <main className="screen screen--home">
-      <div className="screen__body">
-        {showNote && <PrivacyNote onDismiss={dismissNote} />}
-        <div className="stack">
-          <header className="topbar">
-            <h1 className="wordmark" ref={headingRef} tabIndex={-1}>
-              Rewise
-            </h1>
-            {level && (
-              <button type="button" className="btn class-chip" onClick={() => setEditingLevel(true)}>
-                <span className="class-chip__face">
-                  {LEVEL_LABELS[level]}
-                  <span className="visually-hidden">. Change class</span>
-                  <IconChevron />
-                </span>
-              </button>
-            )}
-          </header>
-          <div className="hero">
-            <p className="hero__title">
-              Study{" "}
-              <span className="hero__mark">
-                out loud
-                <PenUnderline />
-              </span>
-            </p>
-            <p className="lede">Rewise listens, then shows what you know and where the gaps are.</p>
-          </div>
-        </div>
+  const classChip = level && (
+    <button type="button" className="btn class-chip" onClick={() => setEditingLevel(true)}>
+      <span className="class-chip__face">
+        {LEVEL_LABELS[level]}
+        <span className="visually-hidden">. Change class</span>
+        <IconChevron />
+      </span>
+    </button>
+  );
+  const lastSession = sessions && sessions.length > 0 ? sessions[0]! : null;
 
-        {orphan && (
-          <section className="card" aria-labelledby="orphan-title">
-            <div className="card__head">
-              <h2 id="orphan-title">Your last session didn't finish</h2>
-            </div>
-            <p className="small muted">Started {formatStart(orphan.startedAt)}</p>
-            <div className="row">
-              <button type="button" className="btn" onClick={() => controller.finishOrphan()}>
-                Make its report
-              </button>
-              <button type="button" className="btn btn--outline" onClick={() => controller.discardOrphan()}>
-                Discard
-              </button>
-            </div>
-          </section>
-        )}
-
-        <section className="card home-notes" aria-labelledby="notes-h">
-          <div className="card__head">
-            <h2 id="notes-h">Your notes</h2>
-            <span className="small muted">Optional</span>
-          </div>
-          <p className="small muted">Rewise checks what you say against them.</p>
-          <MaterialControl />
-        </section>
-
-        {sessions && sessions.length === 0 && <FirstRun onSample={() => controller.openSampleReport()} />}
-        {sessions && sessions.length > 0 && (
-          <section aria-labelledby="sessions-heading" className="sessions home-side">
-            <h2 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
-              Your sessions
-            </h2>
-            <SessionRows
-              sessions={sessions.slice(0, HOME_ROWS)}
-              reports={history.reports}
-              now={history.now}
-              onOpen={(s) => void openSession(s)}
-              onDelete={del.request}
-            />
-            {sessions.length > HOME_ROWS && (
-              <button type="button" className="btn btn--outline btn--block" ref={seeAllRef} onClick={openHomeSubview}>
-                See all sessions
-              </button>
-            )}
-          </section>
-        )}
-        {config?.speech === "mock" && <p className="small muted">Demo mode: speech is simulated</p>}
-        <UpdateReady />
-      </div>
-
-      <div className="screen__actions">
-        {startIntent && (
-          <p id="start-hint" className="small muted">
-            Tap Start when you're ready
-          </p>
-        )}
-        <button
-          type="button"
-          className="btn btn--primary"
-          ref={startRef}
-          aria-describedby={startIntent ? "start-hint" : undefined}
-          onClick={() => controller.start()}
-        >
-          <IconMic width={24} height={24} />
-          Start session
+  const main = allView ? (
+    <div className="ws-main">
+      <div className="subview-head">
+        <button type="button" className="btn btn--quiet" onClick={closeHomeSubview}>
+          <IconBack />
+          Back
         </button>
       </div>
+      <section aria-labelledby="sessions-heading" className="sessions">
+        <h1 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
+          Your sessions
+        </h1>
+        {sessions && (
+          <SessionRows
+            sessions={sessions}
+            reports={history.reports}
+            now={history.now}
+            onOpen={(s) => void openSession(s)}
+            onDelete={del.request}
+            onVisible={history.request}
+          />
+        )}
+      </section>
+    </div>
+  ) : (
+    <div className="ws-main">
+      {showNote && <PrivacyNote onDismiss={dismissNote} />}
+      {orphan && (
+        <section className="card" aria-labelledby="orphan-title">
+          <div className="card__head">
+            <h2 id="orphan-title">Your last session didn't finish</h2>
+          </div>
+          <p className="small muted">Started {formatStart(orphan.startedAt)}</p>
+          <div className="row">
+            <button type="button" className="btn" onClick={() => controller.finishOrphan()}>
+              Make its report
+            </button>
+            <button type="button" className="btn btn--outline" onClick={() => controller.discardOrphan()}>
+              Discard
+            </button>
+          </div>
+        </section>
+      )}
+      <div className="welcome">
+        <span className="welcome__icon" aria-hidden="true">
+          <IconMic />
+        </span>
+        <h2 className="welcome__title">Let's start your session</h2>
+        <p className="welcome__lede">
+          Explain a topic out loud in any mix of Hindi and English. Rewise listens, then shows what you know and
+          where the gaps are.
+        </p>
+        {config?.speech === "mock" && <p className="demo-chip">Demo mode: speech is simulated</p>}
+        <p className="welcome__ask">What would you like to do?</p>
+        {/* Rendered once IndexedDB answers, below the shell's content, so nothing above it shifts. */}
+        {sessions && (
+          <Suggestions
+            onSample={sessions.length === 0 ? () => controller.openSampleReport() : null}
+            onLast={lastSession ? () => void openSession(lastSession) : null}
+          />
+        )}
+      </div>
+      {sessions && sessions.length > 0 && (
+        <section aria-labelledby="sessions-heading" className="sessions">
+          <h2 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
+            Your sessions
+          </h2>
+          <SessionRows
+            sessions={sessions.slice(0, HOME_ROWS)}
+            reports={history.reports}
+            now={history.now}
+            onOpen={(s) => void openSession(s)}
+            onDelete={del.request}
+          />
+          {sessions.length > HOME_ROWS && (
+            <button type="button" className="btn btn--outline btn--block" ref={seeAllRef} onClick={openHomeSubview}>
+              See all sessions
+            </button>
+          )}
+        </section>
+      )}
+      <UpdateReady />
+    </div>
+  );
+
+  return (
+    <>
+      <Workspace
+        className="ws--home"
+        brand={
+          <span className="brand">
+            <LogoMark />
+            {allView ? (
+              <span className="brand__name">Rewise</span>
+            ) : (
+              <h1 className="brand__name" ref={headingRef} tabIndex={-1}>
+                Rewise
+              </h1>
+            )}
+          </span>
+        }
+        actions={classChip}
+        main={main}
+        mainLabel="Session"
+        mainIcon={<IconMic />}
+        sources={<SourcesPanel mode="home" />}
+        studio={<StudioPanel report={null} />}
+        dock={allView ? undefined : <StartBar startIntent={startIntent} startRef={startRef} />}
+        dockOnAllTabs
+        followMaterial="home"
+      />
       {del.sheet}
-    </main>
+    </>
   );
 }
 
 function PrivacyNote({ onDismiss }: { onDismiss: () => void }) {
   return (
-    <section className="card" aria-label="Privacy">
+    <section className="card card--note" aria-label="Privacy">
       <p className="small">
         Rewise listens only while a session is running. Your voice goes to a speech service to become text and is not
         kept; transcripts and reports stay on this phone.
