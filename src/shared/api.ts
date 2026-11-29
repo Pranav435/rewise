@@ -19,6 +19,7 @@ export const API_ERROR_CODES = [
   "speech_unavailable",
   "analysis_failed",
   "upstream_unavailable",
+  "rate_limited",
   "internal",
 ] as const;
 export const ApiErrorSchema = z.object({

@@ -24,7 +24,7 @@ Source brief: `Bolke_Yaad_Round1_Pitch.docx` ("Bolke Yaad" is the old name). Bui
 | 16 | Live transcript | Hidden, with a Peek toggle. Never announced. |
 | 17 | Doubt acknowledgement | On-screen counter tick plus a short vibration (`navigator.vibrate(30)` where supported; iOS has none). No sound, no announcement. |
 | 18 | Spend cap | **$0.** Owner: "don't buy anything, but you can use my Claude sub". Free signup credit (Deepgram) is fine. No paid calls. |
-| 19 | URL protection | Open: no access code, no per-IP rate limits. Session length cap and upload caps still apply. |
+| 19 | URL protection | No access code. Per-IP rate limits since 2026-11-29 (public deploy): 10/min on the Gemini routes, 30/min on speech tokens; `429 rate_limited`. Session length cap and upload caps still apply. |
 | 22 | Cloudflare login | Skipped: no deploy this run. |
 | 24 | Claude subscription | Superseded 2026-11-29: the local Claude Code bridge was removed when Gemini replaced Claude (decision 15). Evals and live reports use `GEMINI_API_KEY`; the free tier keeps the $0 cap (decision 18). |
 

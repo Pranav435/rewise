@@ -75,7 +75,7 @@ End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time).
 
 ## Deploy (Cloudflare Workers)
 
-Before a public deploy, add per-IP rate limiting (a Workers rate-limiting binding on `/api/*`): this build is deliberately open (no access code, no rate limits) as decided at kickoff, so anyone with the URL could spend your API credit.
+The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the Gemini routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`) and 30 Deepgram tokens a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited.
 
 ```sh
 npx wrangler login

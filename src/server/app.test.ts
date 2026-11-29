@@ -242,3 +242,63 @@ describe("POST /api/resource", () => {
     expect(await res.json()).toMatchObject({ error: "bad_request" });
   });
 });
+
+describe("per-IP rate limits", () => {
+  /** A fake Workers rate limiter: records keys, answers from `allow`. */
+  const limiter = (allow: boolean | "throw") => {
+    const keys: string[] = [];
+    const binding = {
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        if (allow === "throw") throw new Error("limiter down");
+        return { success: allow };
+      },
+    } as unknown as RateLimit;
+    return { keys, binding };
+  };
+  const ip = { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" };
+  const live: Env = { GEMINI_API_KEY: "k", DEEPGRAM_API_KEY: "d" };
+
+  it("a blocked IP gets a 429 rate_limited JSON error on every spending route, before any upstream call", async () => {
+    const calls: string[] = [];
+    const app = createApp({ fetch: async (u) => (calls.push(String(u)), json({})), log: () => undefined });
+    const llm = limiter(false);
+    const speech = limiter(false);
+    const env: Env = { ...live, LLM_RATE_LIMIT: llm.binding, SPEECH_RATE_LIMIT: speech.binding };
+    for (const path of ["/api/analyse", "/api/material/link", "/api/resource", "/api/speech/token"]) {
+      const res = await app.request(path, { method: "POST", headers: ip, body: "{}" }, env);
+      expect(res.status).toBe(429);
+      expect(ApiErrorSchema.parse(await res.json())).toEqual({ error: "rate_limited", message: "Too many requests. Wait a minute and try again.", retryable: true });
+    }
+    const material = await app.request("/api/material", { method: "POST", headers: { "cf-connecting-ip": "203.0.113.7" }, body: new FormData() }, env);
+    expect(material.status).toBe(429);
+    expect(llm.keys).toEqual(Array(4).fill("203.0.113.7"));
+    expect(speech.keys).toEqual(["203.0.113.7"]);
+    expect(calls).toEqual([]);
+  });
+
+  it("an allowed IP goes through to the route", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const res = await app.request("/api/analyse", { method: "POST", headers: ip, body: "{" }, { FORCE_MOCK: "0", LLM_RATE_LIMIT: limiter(true).binding });
+    expect(res.status).toBe(400);
+  });
+
+  it("mock mode is never limited, and a failing limiter lets the request through", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const blocked = limiter(false);
+    const mock = await app.request("/api/analyse", { method: "POST", headers: ip, body: "{" }, { FORCE_MOCK: "1", LLM_RATE_LIMIT: blocked.binding });
+    expect(mock.status).toBe(400);
+    expect(blocked.keys).toEqual([]);
+    const down = await app.request("/api/analyse", { method: "POST", headers: ip, body: "{" }, { LLM_RATE_LIMIT: limiter("throw").binding });
+    expect(down.status).toBe(400);
+  });
+
+  it("health and config are not limited", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const blocked = limiter(false);
+    const env: Env = { LLM_RATE_LIMIT: blocked.binding, SPEECH_RATE_LIMIT: blocked.binding };
+    expect((await app.request("/api/health", {}, env)).status).toBe(200);
+    expect((await app.request("/api/config", {}, env)).status).toBe(200);
+    expect(blocked.keys).toEqual([]);
+  });
+});

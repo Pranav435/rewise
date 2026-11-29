@@ -68,6 +68,15 @@ const analysisFailed = (): ReportEvent => ({
 
 // ------------------------------------------------------------------ LLM calls
 
+/**
+ * Loggable failure reason. LlmError messages are fixed adapter strings and status codes (never prompt or transcript
+ * text); anything else is reduced to its class name.
+ */
+function failureReason(error: unknown): string {
+  if (error instanceof LlmError) return error.message;
+  return error instanceof Error ? error.name : typeof error;
+}
+
 /** Resolves after `ms`, or as soon as `signal` aborts. */
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -325,8 +334,8 @@ export async function* analyseSession(
           MAX_TOKENS.outline,
           internal.signal,
         );
-      } catch {
-        log("analysis.failed", { pass: "outline", ms: now() - t });
+      } catch (error) {
+        log("analysis.failed", { pass: "outline", ms: now() - t, reason: failureReason(error) });
         if (!signal?.aborted) yield analysisFailed();
         return;
       }
@@ -402,7 +411,7 @@ export async function* analyseSession(
     for await (const settled of pool(jobs, (deps.concurrency ?? 4) + (outlineDoubts.length > 0 ? 1 : 0))) {
       if (!settled.ok) {
         internal.abort();
-        log("analysis.failed", { pass: "topics", ms: now() - t2 });
+        log("analysis.failed", { pass: "topics", ms: now() - t2, reason: failureReason(settled.error) });
         if (!signal?.aborted) yield analysisFailed();
         return;
       }

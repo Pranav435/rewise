@@ -88,7 +88,7 @@ export function createApp(options: AppOptions = {}) {
 
   const fail = (
     c: Context,
-    status: 400 | 404 | 413 | 415 | 500 | 502 | 503,
+    status: 400 | 404 | 413 | 415 | 429 | 500 | 502 | 503,
     error: ApiError["error"],
     message: string,
     retryable = false,
@@ -100,6 +100,31 @@ export function createApp(options: AppOptions = {}) {
     if (type !== "application/json") return fail(c, 415, "unsupported_media", "Send the request as application/json.");
     await next();
   });
+
+  /**
+   * Per-IP rate limit on a route that spends provider credit. Skipped in mock mode (nothing is spent) and when the
+   * binding is absent (unit tests). If the limiter itself fails, the request goes through: a limiter outage must
+   * not take the app down.
+   */
+  const rateLimit = (pick: (env: Env) => RateLimit | undefined) =>
+    createMiddleware<{ Bindings: Env }>(async (c, next) => {
+      const limiter = pick(c.env);
+      if (limiter && c.env.FORCE_MOCK !== "1") {
+        let allowed = true;
+        try {
+          ({ success: allowed } = await limiter.limit({ key: c.req.header("cf-connecting-ip") ?? "unknown" }));
+        } catch {
+          log("rate_limit.error", { route: c.req.path });
+        }
+        if (!allowed) {
+          log("rate_limit.blocked", { route: c.req.path });
+          return fail(c, 429, "rate_limited", "Too many requests. Wait a minute and try again.", true);
+        }
+      }
+      await next();
+    });
+  const llmLimit = rateLimit((env) => env.LLM_RATE_LIMIT);
+  const speechLimit = rateLimit((env) => env.SPEECH_RATE_LIMIT);
 
   const tooLarge = (c: Context) => fail(c, 413, "too_large", "That request is too large.");
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
@@ -122,7 +147,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ speech token
-  app.post("/api/speech/token", async (c) => {
+  app.post("/api/speech/token", speechLimit, async (c) => {
     const key = c.env.DEEPGRAM_API_KEY?.trim();
     if (!key || c.env.FORCE_MOCK === "1") {
       return fail(c, 503, "speech_unavailable", "Live speech is not configured.");
@@ -154,7 +179,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ analyse (NDJSON)
-  app.post("/api/analyse", requireJson, limit(ANALYSE_BODY_LIMIT), async (c) => {
+  app.post("/api/analyse", llmLimit, requireJson, limit(ANALYSE_BODY_LIMIT), async (c) => {
     let json: unknown;
     try {
       json = await c.req.json();
@@ -202,7 +227,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ material (multipart)
-  app.post("/api/material", limit(MATERIAL_BODY_LIMIT), async (c) => {
+  app.post("/api/material", llmLimit, limit(MATERIAL_BODY_LIMIT), async (c) => {
     let form: FormData;
     try {
       form = await c.req.formData();
@@ -254,7 +279,7 @@ export function createApp(options: AppOptions = {}) {
 
   // ------------------------------------------------------------ material from a link (P1)
   // No auth or rate limiting by design (open URL); a Workers rate-limiting binding (`ratelimit` in wrangler config, checked here before fetching) would go in front of this route.
-  app.post(API_ROUTES.materialLink, requireJson, limit(LINK_BODY_LIMIT), async (c) => {
+  app.post(API_ROUTES.materialLink, llmLimit, requireJson, limit(LINK_BODY_LIMIT), async (c) => {
     let json: unknown;
     try {
       json = await c.req.json();
@@ -293,7 +318,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ resource (text/plain stream)
-  app.post("/api/resource", requireJson, limit(RESOURCE_BODY_LIMIT), async (c) => {
+  app.post("/api/resource", llmLimit, requireJson, limit(RESOURCE_BODY_LIMIT), async (c) => {
     let json: unknown;
     try {
       json = await c.req.json();
