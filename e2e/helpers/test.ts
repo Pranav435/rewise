@@ -65,8 +65,12 @@ export const test = base.extend<{ fakeMic: void; noVoiceDownload: void; audioClo
   noVoiceDownload: [
     async ({ context }, use) => {
       // The recap's neural voice downloads a 60-80 MB model from Hugging Face. Runs stay offline (the phone's voice
-      // reads the recap) unless E2E_REAL_VOICE=1, which e2e/real-voice.spec.ts needs.
-      if (process.env.E2E_REAL_VOICE !== "1") await context.route("https://huggingface.co/**", (r) => r.abort());
+      // reads the recap) unless E2E_REAL_VOICE=1, which e2e/real-voice.spec.ts needs. WebKit does not route a
+      // worker's own requests, so the voice worker's script is refused too.
+      if (process.env.E2E_REAL_VOICE !== "1") {
+        await context.route(/piper\.worker/, (r) => r.abort());
+        await context.route("https://huggingface.co/**", (r) => r.abort());
+      }
       await use();
     },
     { auto: true },

@@ -517,6 +517,16 @@ describe("recap sheet", () => {
     await waitFor(() => expect(n.warmed).toEqual(["hi"]));
   });
 
+  test("with too little speech to tell the language, nothing downloads before the recap is written", async () => {
+    const c = createFakeController();
+    c.resourceChunks = ["Ye core idea hai."];
+    c.resourceGate = new Promise(() => undefined);
+    const n = fakeNeural();
+    mountSheet(c, fakeSpeech().opts, () => {}, fakeAudio().options, n.voices, { words: 0, mix: [] });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(n.warmed).toEqual([]);
+  });
+
   test("while the voice downloads, the progress shows and the phone's voice can read it instead", async () => {
     const user = userEvent.setup();
     const c = createFakeController();

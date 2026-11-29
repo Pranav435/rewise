@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { classifyWord, languageProfile, languageProfileOfText, shareOf } from "./language";
+import { likelyRecapLang } from "@shared/language";
 
 describe("classifyWord", () => {
   test("reads the script first, then Romanised Hindi, then English", () => {
@@ -67,5 +68,17 @@ describe("languageProfile", () => {
 
   test("no words, no mix", () => {
     expect(languageProfileOfText("123 …")).toEqual({ words: 0, mix: [] });
+  });
+});
+
+describe("likelyRecapLang (the voice the phone downloads early)", () => {
+  test("Hindi in the mix means the Hindi voice; mostly another voice language means that one; else English", () => {
+    expect(likelyRecapLang({ words: 40, mix: [{ lang: "en", share: 0.9 }, { lang: "hi", share: 0.1 }] })).toBe("hi");
+    expect(likelyRecapLang({ words: 40, mix: [{ lang: "ta", share: 0.8 }, { lang: "en", share: 0.2 }] })).toBe("ta");
+    expect(likelyRecapLang({ words: 40, mix: [{ lang: "en", share: 1 }] })).toBe("en");
+  });
+  test("too little speech to tell: no guess (a wrong one costs a whole voice download)", () => {
+    expect(likelyRecapLang(undefined)).toBeNull();
+    expect(likelyRecapLang({ words: 3, mix: [{ lang: "en", share: 1 }] })).toBeNull();
   });
 });

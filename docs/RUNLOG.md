@@ -173,3 +173,10 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Licences: Piper runtime MIT; espeak-ng GPL-3.0 (its own WASM program); voices CC0, CC BY, CC BY-SA, MIT or Apache, except Hindi priyamvada (CC BY-NC-SA 4.0 data: non-commercial) and Malayalam meera (unstated).
 - Review (Sonnet agent) fixes: the worker holds one voice, so loading another now makes the first load again before it speaks (it failed over to the phone's voice); a worker silent for 30 s with work waiting is taken for dead (iOS out-of-memory kills fire no error), so Play can never stay disabled; "Use the phone's voice now" shows for the whole wait; the download no longer holds the model twice; a stale `ended` after the unlock silence cannot skip a sentence; a clip the element cannot play hands over to the phone's voice; "Recap is ready" is announced from an effect, once per text.
 - Real-voice e2e after the fixes: Play ready 14 s after the download began (this Mac, under heavy load from another job); after a reload, 7.2 s from Cache Storage.
+
+## 2026-11-29: UI redesign merged; two voice fixes found testing it
+
+- Merged the UI branch (workspace layout, theme switch). Conflicts in RecapView, ReportScreen and vite.config resolved by keeping both sides (see the merge commit).
+- A trace in WebKit showed the sample recap downloading the English voice first: the sample has no transcript, so the early download guessed English, and the Hindi download waited about 10 s behind it. `likelyRecapLang` now returns null below `MIN_PROFILE_WORDS` (no early download), and the worker abandons a download when a load for another voice arrives.
+- The same trace showed Playwright's WebKit does not route a worker's own requests, so "offline" e2e runs had been downloading real voices there. The e2e fixture now also refuses the voice worker's script. The WebKit recap test went from 14.9 s (and a 10 s timeout under load) to 4.1 s.
+- Gates after the merge: typecheck, lint, e2e 89 passed / 7 skipped, real-voice e2e passed, unit tests pass except timing-sensitive tests while another job held the load average at 60-125 (they pass when run alone).

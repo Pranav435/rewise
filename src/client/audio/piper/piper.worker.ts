@@ -22,12 +22,15 @@ const scope = self as unknown as WorkerScope;
 /** Silence after each sentence: the pause before the next one. */
 const SENTENCE_PAUSE_SECONDS = 0.25;
 
-/** A URL's bytes, from Cache Storage or the network (then cached). `onBytes` gets the running total while it downloads. */
-async function cachedBytes(url: string, onBytes?: (loaded: number) => void): Promise<ArrayBuffer> {
+/**
+ * A URL's bytes, from Cache Storage or the network (then cached). `onBytes` gets the running total while it downloads;
+ * `signal` abandons the download (nothing is cached).
+ */
+async function cachedBytes(url: string, onBytes?: (loaded: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
   const cache = await caches.open(VOICE_CACHE).catch(() => null);
   const hit = await cache?.match(url).catch(() => undefined);
   if (hit) return hit.arrayBuffer();
-  const res = await fetch(url);
+  const res = await fetch(url, signal ? { signal } : {});
   if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`);
   const reader = res.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -96,14 +99,20 @@ function loadRuntime(): Promise<{ phonemizer: Phonemizer }> {
 }
 
 let loaded: { voice: PiperVoice; config: PiperConfig; session: ort.InferenceSession } | null = null;
+/** The voice being loaded now. A load for another voice abandons it: an early guess must not hold up the real one. */
+let loading: { voiceId: string; abort: AbortController } | null = null;
 
 async function load(voice: PiperVoice, onProgress: (loaded: number, total: number) => void): Promise<void> {
   if (loaded?.voice.id === voice.id) return;
+  const abort = new AbortController();
+  loading = { voiceId: voice.id, abort };
   const [, configBytes, model] = await Promise.all([
     loadRuntime(),
-    cachedBytes(configUrl(voice)),
-    cachedBytes(modelUrl(voice), (n) => onProgress(n, Math.max(n, voice.bytes))),
-  ]);
+    cachedBytes(configUrl(voice), undefined, abort.signal),
+    cachedBytes(modelUrl(voice), (n) => onProgress(n, Math.max(n, voice.bytes)), abort.signal),
+  ]).finally(() => {
+    if (loading?.abort === abort) loading = null;
+  });
   const config = JSON.parse(new TextDecoder().decode(configBytes)) as PiperConfig;
   const session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ["wasm"] });
   const previous = loaded;
@@ -132,6 +141,7 @@ async function speak(voiceId: string, text: string): Promise<ArrayBuffer> {
 let queue: Promise<unknown> = Promise.resolve();
 
 scope.onmessage = ({ data: msg }) => {
+  if (msg.type === "load" && loading && loading.voiceId !== msg.voice.id) loading.abort.abort();
   queue = queue.then(async () => {
     try {
       if (msg.type === "load") {

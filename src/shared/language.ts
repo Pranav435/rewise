@@ -80,10 +80,12 @@ export const VOICE_SCRIPTS: Partial<Record<RecapVoiceLang, string>> = {
 
 /**
  * The voice language the recap will most likely need, from the session's language mix alone (the server decides from
- * the recap text, src/server/analysis/pipeline.ts recapVoice). The phone starts downloading that voice early.
+ * the recap text, src/server/analysis/pipeline.ts recapVoice). The phone starts downloading that voice early. Null
+ * when there is too little speech to tell: a wrong guess costs a whole voice download (60-80 MB).
  */
-export function likelyRecapLang(profile: LanguageProfile | undefined): RecapVoiceLang {
-  const mix = profile?.mix ?? [];
+export function likelyRecapLang(profile: LanguageProfile | undefined): RecapVoiceLang | null {
+  if (!profile || profile.words < MIN_PROFILE_WORDS) return null;
+  const mix = profile.mix;
   if ((mix.find((m) => m.lang === "hi")?.share ?? 0) >= MIN_LANGUAGE_SHARE) return "hi";
   const top = mix[0];
   if (top && top.lang !== "en" && top.share >= 0.5 && isRecapVoiceLang(top.lang)) return top.lang;

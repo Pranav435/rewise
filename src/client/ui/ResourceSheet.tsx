@@ -120,7 +120,8 @@ export default function ResourceSheet({
   // A recap is read aloud: start downloading its voice now, while the text is still being written.
   const isRecap = spec.kind === "recap";
   useEffect(() => {
-    if (isRecap) (neural === undefined ? piperVoices() : neural)?.warm(likelyRecapLang(language));
+    const lang = isRecap ? likelyRecapLang(language) : null;
+    if (lang) (neural === undefined ? piperVoices() : neural)?.warm(lang);
   }, [isRecap, neural, language]);
 
   useEffect(() => {
