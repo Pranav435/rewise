@@ -21,7 +21,7 @@ function fakeApi(overrides: Partial<AccountApi> = {}): AccountApi & { updates: P
   let session = SESSION;
   const api = {
     updates,
-    providers: vi.fn(async () => ({ email: true, google: false, microsoft: false })),
+    providers: vi.fn(async () => ({ email: true, google: false })),
     session: vi.fn(async () => session),
     signup: vi.fn(async () => SESSION),
     login: vi.fn(async () => SESSION),
@@ -119,11 +119,11 @@ describe("account store", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  test("Google and Microsoft leave for the server's start route; deleting runs the local clean-up first", async () => {
+  test("Google leaves for the server's start route; deleting runs the local clean-up first", async () => {
     const api = fakeApi();
     const store = storeFor(snapshot("signed-in"), api);
-    store.signInWith("microsoft");
-    expect(navigate).toHaveBeenCalledWith("/api/auth/oauth/microsoft/start");
+    store.signInWith("google");
+    expect(navigate).toHaveBeenCalledWith("/api/auth/oauth/google/start");
     const order: string[] = [];
     vi.mocked(api.deleteAccount).mockImplementation(async () => void order.push("server"));
     await store.deleteAccount(async () => void order.push("phone"));
@@ -141,14 +141,14 @@ describe("sign-in screen", () => {
     );
   }
 
-  test("Google and Microsoft say they are not set up yet until their keys exist; guest mode is one tap", async () => {
+  test("Google says it is not set up yet until its keys exist; there is no Microsoft; guest mode is one tap", async () => {
     const user = userEvent.setup();
     const store = storeFor(snapshot("chooser"));
     mountAuth(store);
     const google = await screen.findByRole("button", { name: /Continue with Google/ });
     await waitFor(() => expect(google).toBeDisabled());
     expect(google).toHaveAccessibleDescription("Not set up yet");
-    expect(screen.getByRole("button", { name: /Continue with Microsoft/ })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Microsoft/ })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Welcome to Rewise" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Continue without an account" }));
     expect(localStorage.getItem("rewise:guest")).toBe("1");
@@ -157,7 +157,7 @@ describe("sign-in screen", () => {
 
   test("configured providers are enabled and start their sign-in", async () => {
     const user = userEvent.setup();
-    const api = fakeApi({ providers: vi.fn(async () => ({ email: true, google: true, microsoft: true })) });
+    const api = fakeApi({ providers: vi.fn(async () => ({ email: true, google: true })) });
     const store = storeFor(snapshot("chooser"), api);
     mountAuth(store, api);
     const google = screen.getByRole("button", { name: /Continue with Google/ });

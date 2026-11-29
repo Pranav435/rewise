@@ -24,7 +24,7 @@ export interface AccountSnapshot {
   mode: AccountMode;
   /** Set when signed in. */
   session: AccountSession | null;
-  /** How the last Google or Microsoft sign-in ended, from its redirect (`?signin=`), shown once. */
+  /** How the last Google sign-in ended, from its redirect (`?signin=`), shown once. */
   signInOutcome: string | null;
 }
 
@@ -91,7 +91,7 @@ export interface AccountStore {
   get(): AccountSnapshot;
   subscribe(listener: () => void): () => void;
   /**
-   * Asks the server who is signed in. After a Google or Microsoft redirect this finishes the sign-in; when the
+   * Asks the server who is signed in. After the Google redirect this finishes the sign-in; when the
    * session ended elsewhere (password changed, signed out on another device) it signs out here too. Offline: keeps
    * the cached state.
    */

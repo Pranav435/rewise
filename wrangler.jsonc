@@ -11,7 +11,7 @@
   "ratelimits": [
     { "name": "LLM_RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
     { "name": "SPEECH_RATE_LIMIT", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
-    // Sign-up, sign-in and Google/Microsoft sign-in starts (src/server/accounts/routes.ts).
+    // Sign-up, sign-in and Google sign-in starts (src/server/accounts/routes.ts).
     { "name": "AUTH_RATE_LIMIT", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
   ],
   // Accounts, saved reports and cached syllabi (src/server/accounts/store.ts creates the tables on first use).

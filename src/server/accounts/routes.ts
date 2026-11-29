@@ -1,5 +1,5 @@
 /**
- * Account routes: sign-up and sign-in (email and password, Google, Microsoft), the session cookie, the profile,
+ * Account routes: sign-up and sign-in (email and password, or Google), the session cookie, the profile,
  * and what a signed-in account keeps (reports and memory). Mounted by createApp (src/server/app.ts).
  *
  * Security:
@@ -176,7 +176,6 @@ export function accountRoutes(deps: AccountDeps) {
     const body: AuthProvidersResponse = {
       email: deps.store(c.env) !== null,
       google: providerConfig("google", c.env) !== null,
-      microsoft: providerConfig("microsoft", c.env) !== null,
     };
     return c.json(body);
   });
@@ -264,7 +263,7 @@ export function accountRoutes(deps: AccountDeps) {
     return c.json({ session: await sessionOf(store, updated) });
   });
 
-  // ------------------------------------------------------------ Google and Microsoft
+  // ------------------------------------------------------------ Google
 
   const OAuthCookieSchema = z.object({ provider: AuthProviderSchema, state: z.string(), verifier: z.string() });
   const back = (c: Context, outcome: string) => c.redirect(`/?signin=${encodeURIComponent(outcome)}`, 302);

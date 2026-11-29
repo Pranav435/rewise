@@ -9,12 +9,9 @@ const KEYS = [
   "DEEPGRAM_API_KEY",
   "AI_MODEL",
   "FORCE_MOCK",
-  // Sign in with Google / Microsoft (src/server/accounts/oauth.ts). Blank: that button says it is not set up yet.
+  // Sign in with Google (src/server/accounts/oauth.ts). Blank: the button says it is not set up yet.
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
-  "MICROSOFT_CLIENT_ID",
-  "MICROSOFT_CLIENT_SECRET",
-  "MICROSOFT_TENANT",
 ];
 const vars = new Map<string, string>();
 

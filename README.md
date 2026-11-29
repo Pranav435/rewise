@@ -50,7 +50,7 @@ The home screen says "Demo mode: speech is simulated" when speech is fake. The b
 
 ## Accounts, profile and syllabus
 
-The first screen asks how to use Rewise: **Continue with Google**, **Continue with Microsoft**, an email and a password (Sign in or Create account), or **Continue without an account**. Without one, nothing is saved: the report lasts until Rewise is closed, earlier reports are cleared at the next launch, and memory is off. The report says so and offers "Sign in to save it"; signing in then keeps that report.
+The first screen asks how to use Rewise: **Continue with Google**, an email and a password (Sign in or Create account), or **Continue without an account**. Without one, nothing is saved: the report lasts until Rewise is closed, earlier reports are cleared at the next launch, and memory is off. The report says so and offers "Sign in to save it"; signing in then keeps that report.
 
 Signed in, the top bar shows the student's picture or initial (their profile) and Settings.
 
@@ -59,7 +59,7 @@ Signed in, the top bar shows the student's picture or initial (their profile) an
 - **Boards**: CBSE, CISCE (ICSE and ISC), Cambridge, IB, NIOS, 22 state boards, or another board. **Speaking language**: Hindi and English mixed (Deepgram `language=multi`), English, or Hindi.
 - **Syllabus**: with a board and class set, the Worker reads that board's official syllabus documents (`src/server/syllabus/sources.ts`: 123 documents checked on 2026-11-29 for CBSE 6 to 12, CISCE 9 to 12, Cambridge IGCSE and A Level, NIOS, Punjab and WBCHSE), turns each into units and topics with one Workers AI call, and caches the result per board and class for 90 days in D1. Sessions pass the chapters that match what was explained into every prompt. A session never waits for a board's website: on a miss it uses the general guide for the class and reads the syllabus in the background. Boards without readable documents on file (IB, boards that publish only textbooks, scanned or legacy-font PDFs) use the general guide.
 
-Google and Microsoft sign-in stay greyed out ("Not set up yet") until their keys are set (below). Email sign-up needs only the D1 database, which local dev and preview create on their own under `.wrangler/state`. Passwords are stored as PBKDF2-SHA256 hashes (100,000 iterations); sessions are an HttpOnly, SameSite=Lax cookie that lasts 30 days.
+Google sign-in stays greyed out ("Not set up yet") until its keys are set (below). Email sign-up needs only the D1 database, which local dev and preview create on their own under `.wrangler/state`. Passwords are stored as PBKDF2-SHA256 hashes (100,000 iterations); sessions are an HttpOnly, SameSite=Lax cookie that lasts 30 days.
 
 ## Environment variables
 
@@ -71,7 +71,6 @@ Copy `.env.example` to `.env`. `.env` is git-ignored. `npm run dev` / `preview` 
 | `AI_MODEL` | Optional: the Workers AI text model. Default `@cf/openai/gpt-oss-120b` | https://developers.cloudflare.com/workers-ai/models/ |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Optional, for `npm run eval` and `smoke:live` without a wrangler login | A Cloudflare API token with Workers AI access |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: Continue with Google | Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Authorised redirect URI: `<origin>/api/auth/oauth/google/callback` |
-| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | Optional: Continue with Microsoft | Microsoft Entra admin center → App registrations → New registration ("Accounts in any organizational directory and personal Microsoft accounts"), Web redirect URI `<origin>/api/auth/oauth/microsoft/callback`, then Certificates & secrets → New client secret. Tenant blank = `common` |
 | `FORCE_MOCK` | Tests: set to `1` to force every provider into mock mode | — |
 
 Provider keys never reach the browser: the Worker mints short-lived Deepgram tokens and calls Workers AI itself.
@@ -104,7 +103,7 @@ End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time).
 
 ## Deploy (Cloudflare Workers)
 
-The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`, `/api/memory/learn`) 30 Deepgram tokens a minute, and 20 sign-up, sign-in and Google/Microsoft starts a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited for the analysis and speech routes.
+The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`, `/api/memory/learn`) 30 Deepgram tokens a minute, and 20 sign-up, sign-in and Google sign-in starts a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited for the analysis and speech routes.
 
 Accounts need a D1 database. Create it once and put the id it prints in `wrangler.jsonc` (`d1_databases`, binding `DB`; the tables are created on first use):
 
@@ -112,7 +111,7 @@ Accounts need a D1 database. Create it once and put the id it prints in `wrangle
 npx wrangler login
 npx wrangler d1 create rewise
 npx wrangler secret put DEEPGRAM_API_KEY
-npx wrangler secret put GOOGLE_CLIENT_ID        # and GOOGLE_CLIENT_SECRET, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET (optional)
+npx wrangler secret put GOOGLE_CLIENT_ID        # and GOOGLE_CLIENT_SECRET (optional: Google sign-in)
 npm run build && npx wrangler deploy
 npm run deploy:dry     # validates the bundle without an account
 ```
@@ -128,4 +127,4 @@ npm run deploy:dry     # validates the bundle without an account
 
 ## Privacy
 
-Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Cloudflare Workers AI to write the report; Cloudflare does not use Workers AI content to train models. The recap is spoken on the phone; the only request for it is the voice model's download from Hugging Face (huggingface.co sees the phone's IP address, nothing about the student). Transcripts stay on the phone (IndexedDB) and are never stored by the server. Without an account, reports and memory stay on the phone too and are cleared at the next launch. With an account, the server (Cloudflare D1) keeps the account (name, email, password hash or the Google/Microsoft account id, picture URL), the study profile, each report (not its transcript) and the memory notes, so they follow the student to other devices; deleting the account deletes all of it. Memories are also sent along inside the requests that write something for the student (and the one that learns from a session). The learning prompt is told never to note anything private (names, school, contact details, family, health, religion, caste, money, feelings), and the server drops anything that looks like contact details. Apart from accounts and the shared syllabus cache, the server stores nothing, and it logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.
+Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Cloudflare Workers AI to write the report; Cloudflare does not use Workers AI content to train models. The recap is spoken on the phone; the only request for it is the voice model's download from Hugging Face (huggingface.co sees the phone's IP address, nothing about the student). Transcripts stay on the phone (IndexedDB) and are never stored by the server. Without an account, reports and memory stay on the phone too and are cleared at the next launch. With an account, the server (Cloudflare D1) keeps the account (name, email, password hash or the Google account id, picture URL), the study profile, each report (not its transcript) and the memory notes, so they follow the student to other devices; deleting the account deletes all of it. Memories are also sent along inside the requests that write something for the student (and the one that learns from a session). The learning prompt is told never to note anything private (names, school, contact details, family, health, religion, caste, money, feelings), and the server drops anything that looks like contact details. Apart from accounts and the shared syllabus cache, the server stores nothing, and it logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.

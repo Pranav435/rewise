@@ -73,7 +73,7 @@ export const DEEPGRAM_LANGUAGE: Readonly<Record<SpeakingLanguage, string>> = { h
 
 // ---------------------------------------------------------------- users and profiles
 
-export const AUTH_PROVIDERS = ["google", "microsoft"] as const;
+export const AUTH_PROVIDERS = ["google"] as const;
 export const AuthProviderSchema = z.enum(AUTH_PROVIDERS);
 export type AuthProvider = z.infer<typeof AuthProviderSchema>;
 
@@ -89,7 +89,7 @@ export const AccountUserSchema = z.object({
   email: z.string().nullable(),
   name: z.string(),
   avatarUrl: z.string().nullable(),
-  /** How this account signs in: "password", "google", "microsoft". */
+  /** How this account signs in: "password", "google". */
   methods: z.array(z.enum(["password", ...AUTH_PROVIDERS])),
   createdAt: z.number().int(),
 });
@@ -131,8 +131,8 @@ export const PasswordChangeSchema = z.object({
 });
 export type PasswordChange = z.infer<typeof PasswordChangeSchema>;
 
-/** Which sign-in methods this server offers. OAuth needs its client keys; email needs the database. */
-export const AuthProvidersResponseSchema = z.object({ email: z.boolean(), google: z.boolean(), microsoft: z.boolean() });
+/** Which sign-in methods this server offers. Google needs its client keys; email needs the database. */
+export const AuthProvidersResponseSchema = z.object({ email: z.boolean(), google: z.boolean() });
 export type AuthProvidersResponse = z.infer<typeof AuthProvidersResponseSchema>;
 
 // ---------------------------------------------------------------- sync: what an account keeps

@@ -149,7 +149,7 @@ describe("sign-up, sign-in, sign-out", () => {
   it("without a database, sign-in is off and says so", async () => {
     const app = createApp({ log: () => undefined });
     const providers = AuthProvidersResponseSchema.parse(await (await app.request(`${ORIGIN}/api/auth/providers`, {}, MOCK)).json());
-    expect(providers).toEqual({ email: false, google: false, microsoft: false });
+    expect(providers).toEqual({ email: false, google: false });
     const res = await client(app).send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
     expect(res.status).toBe(503);
     expect(ApiErrorSchema.parse(await res.json()).error).toBe("not_configured");
@@ -230,13 +230,11 @@ describe("sync", () => {
   });
 });
 
-describe("Google and Microsoft", () => {
+describe("Google", () => {
   const KEYS: Env = {
     FORCE_MOCK: "1",
     GOOGLE_CLIENT_ID: "gid",
     GOOGLE_CLIENT_SECRET: "gsecret",
-    MICROSOFT_CLIENT_ID: "mid",
-    MICROSOFT_CLIENT_SECRET: "msecret",
   };
 
   function provider(identity: Record<string, unknown>, calls: string[] = []): typeof fetch {
@@ -248,7 +246,7 @@ describe("Google and Microsoft", () => {
     };
   }
 
-  async function signInWith(app: ReturnType<typeof createApp>, name: "google" | "microsoft") {
+  async function signInWith(app: ReturnType<typeof createApp>, name: "google") {
     const start = await app.request(`${ORIGIN}/api/auth/oauth/${name}/start`, {}, KEYS);
     expect(start.status).toBe(302);
     const to = new URL(start.headers.get("location")!);
@@ -262,10 +260,12 @@ describe("Google and Microsoft", () => {
     return { to, callback };
   }
 
-  it("lists a provider only when its keys are set", async () => {
+  it("is offered only when its keys are set; there is no other provider", async () => {
     const { app } = setup();
     const res = await app.request(`${ORIGIN}/api/auth/providers`, {}, KEYS);
-    expect(AuthProvidersResponseSchema.parse(await res.json())).toEqual({ email: true, google: true, microsoft: true });
+    expect(await res.json()).toEqual({ email: true, google: true });
+    const gone = await app.request(`${ORIGIN}/api/auth/oauth/microsoft/start`, {}, KEYS);
+    expect(gone.headers.get("location")).toBe("/?signin=error");
     const off = await app.request(`${ORIGIN}/api/auth/oauth/google/start`, {}, MOCK);
     expect(off.headers.get("location")).toBe("/?signin=unavailable");
   });
@@ -294,10 +294,10 @@ describe("Google and Microsoft", () => {
     expect(await store.listOAuth(user!.id)).toEqual(["google"]);
   });
 
-  it("Microsoft never takes over an existing account by email", async () => {
-    const { app, store } = setup({ fetch: provider({ sub: "m-1", email: "a@b.co", name: "Mallory" }) });
+  it("an unverified Google email never takes over an existing account", async () => {
+    const { app, store } = setup({ fetch: provider({ sub: "g-9", email: "a@b.co", email_verified: false, name: "Mallory" }) });
     await client(app).send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
-    const { callback } = await signInWith(app, "microsoft");
+    const { callback } = await signInWith(app, "google");
     expect(callback.headers.get("location")).toBe("/?signin=email-in-use");
     expect(await store.listOAuth((await store.findUserByEmail("a@b.co"))!.id)).toEqual([]);
   });

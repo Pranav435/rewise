@@ -7,8 +7,15 @@
  * Kept per account: the user, how they sign in, sessions (token hashes only), the study profile, saved reports and
  * the memory document. Transcripts are never stored. Also kept, shared by everyone: syllabi read from the boards.
  */
-import type { AuthProvider, StudyProfile, SyncedMemory, SyncedReport, SyncedReportMeta } from "@shared/account";
-import { EMPTY_STUDY_PROFILE } from "@shared/account";
+import {
+  AUTH_PROVIDERS,
+  EMPTY_STUDY_PROFILE,
+  type AuthProvider,
+  type StudyProfile,
+  type SyncedMemory,
+  type SyncedReport,
+  type SyncedReportMeta,
+} from "@shared/account";
 
 export interface UserRow {
   id: string;
@@ -249,7 +256,8 @@ export function createD1Store(db: D1Database): AccountStore {
       const { results } = await (await q(`SELECT provider FROM oauth_accounts WHERE user_id = ?`, userId)).all<{
         provider: AuthProvider;
       }>();
-      return results.map((r) => r.provider);
+      // Only providers this build offers (a row for a retired one is ignored, not an error).
+      return results.map((r) => r.provider).filter((p): p is AuthProvider => (AUTH_PROVIDERS as readonly string[]).includes(p));
     },
 
     async createSession(tokenHash, userId, expiresAt, now) {

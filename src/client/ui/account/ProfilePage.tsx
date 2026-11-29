@@ -11,7 +11,6 @@ import { StudyFields, SyllabusStatus, type StudyValues } from "./StudyFields";
 const METHOD_LABELS: Record<AccountUser["methods"][number], string> = {
   password: "email and password",
   google: "Google",
-  microsoft: "Microsoft",
 };
 
 function joinWords(words: string[]): string {
@@ -122,7 +121,7 @@ function DetailsCard({ session, store }: { session: AccountSession; store: Accou
   );
 }
 
-/** Change the password, or add one to an account made with Google or Microsoft. */
+/** Change the password, or add one to an account made with Google. */
 function PasswordCard({ session, store }: { session: AccountSession; store: AccountStore }) {
   const id = useId();
   const hasPassword = session.user.methods.includes("password");

@@ -1,20 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { NAME_MAX, PASSWORD_MAX, PASSWORD_MIN, type AuthProvider, type AuthProvidersResponse } from "@shared/account";
+import { NAME_MAX, PASSWORD_MAX, PASSWORD_MIN, type AuthProvidersResponse } from "@shared/account";
 import { AccountError, accountApi } from "../../account/api";
 import { useAccount, useAccountStore } from "../../account/store";
 import { LogoMark } from "../workspace/Workspace";
 
-/** How a Google or Microsoft sign-in ended, from its redirect. "ok" never shows: the app opens instead. */
+/** How a Google sign-in ended, from its redirect. "ok" never shows: the app opens instead. */
 const OUTCOME_MESSAGES: Record<string, string> = {
   error: "Signing in didn't work. Try again, or use another way to sign in.",
   cancelled: "Sign-in was cancelled. Pick a way to continue.",
   unavailable: "That way of signing in isn't set up yet. Use your email instead.",
   "email-in-use": "An account already uses that email. Sign in with your email and password instead.",
-};
-
-const PROVIDER_LABEL: Record<AuthProvider, string> = {
-  google: "Google",
-  microsoft: "Microsoft",
 };
 
 function GoogleMark() {
@@ -40,22 +35,11 @@ function GoogleMark() {
   );
 }
 
-function MicrosoftMark() {
-  return (
-    <svg className="provider-mark" viewBox="0 0 21 21" aria-hidden="true" focusable="false">
-      <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-      <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-      <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-      <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-    </svg>
-  );
-}
-
 type Mode = "signin" | "signup";
 
 /**
- * The first screen until the student picks how to use Rewise: an account (Google, Microsoft, or email and a
- * password) or no account at all. Without one, nothing is kept after the visit.
+ * The first screen until the student picks how to use Rewise: an account (Google, or email and a password) or
+ * no account at all. Without one, nothing is kept after the visit.
  */
 export default function AuthScreen({ api = accountApi }: { api?: Pick<typeof accountApi, "providers"> }) {
   const account = useAccount();
@@ -76,8 +60,8 @@ export default function AuthScreen({ api = accountApi }: { api?: Pick<typeof acc
     let live = true;
     api.providers().then(
       (p) => live && setProviders(p),
-      // Offline or no server: email is the only way that might work once back; providers stay off.
-      () => live && setProviders({ email: true, google: false, microsoft: false }),
+      // Offline or no server: email is the only way that might work once back; Google stays off.
+      () => live && setProviders({ email: true, google: false }),
     );
     return () => {
       live = false;
@@ -112,6 +96,7 @@ export default function AuthScreen({ api = accountApi }: { api?: Pick<typeof acc
   };
 
   const emailOff = providers !== null && !providers.email;
+  const googleReady = providers?.google === true;
   const errorId = `${id}-error`;
 
   return (
@@ -134,27 +119,21 @@ export default function AuthScreen({ api = accountApi }: { api?: Pick<typeof acc
         )}
 
         <div className="auth__providers">
-          {(["google", "microsoft"] as const).map((p) => {
-            const ready = providers?.[p] === true;
-            return (
-              <button
-                key={p}
-                type="button"
-                className="btn btn--outline btn--block provider-btn"
-                disabled={!ready || busy}
-                aria-describedby={providers && !ready ? `${id}-${p}-off` : undefined}
-                onClick={() => store?.signInWith(p)}
-              >
-                {p === "google" ? <GoogleMark /> : <MicrosoftMark />}
-                Continue with {PROVIDER_LABEL[p]}
-                {providers && !ready && (
-                  <span id={`${id}-${p}-off`} className="provider-btn__off">
-                    Not set up yet
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            className="btn btn--outline btn--block provider-btn"
+            disabled={!googleReady || busy}
+            aria-describedby={providers && !googleReady ? `${id}-google-off` : undefined}
+            onClick={() => store?.signInWith("google")}
+          >
+            <GoogleMark />
+            Continue with Google
+            {providers && !googleReady && (
+              <span id={`${id}-google-off`} className="provider-btn__off">
+                Not set up yet
+              </span>
+            )}
+          </button>
         </div>
 
         <div className="auth__or" aria-hidden="true">

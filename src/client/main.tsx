@@ -20,7 +20,7 @@ const reactRoot = createRoot(root);
 
 async function boot(): Promise<void> {
   const accounts = createAccountStore({ api: accountApi });
-  // Back from Google or Microsoft: the server set the session cookie; find out who signed in before anything else.
+  // Back from Google: the server set the session cookie; find out who signed in before anything else.
   if (accounts.get().signInOutcome === "ok") await accounts.verify();
   if (accounts.get().signInOutcome) history.replaceState(history.state, "", location.pathname);
 

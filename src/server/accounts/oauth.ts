@@ -1,10 +1,10 @@
 /**
- * Sign in with Google or Microsoft: OAuth 2.0 authorization code flow with PKCE (S256) and a state check.
- * Each provider is on only when its client id and secret are set (wrangler secrets; see README). Redirect URI to
- * register with each provider: `<origin>/api/auth/oauth/<provider>/callback`.
+ * Sign in with Google: OAuth 2.0 authorization code flow with PKCE (S256) and a state check.
+ * On only when its client id and secret are set (wrangler secrets; see README). Redirect URI to register with
+ * Google: `<origin>/api/auth/oauth/google/callback`.
  *
  * Email trust: Google says whether an email is verified, so a verified Google email may sign in to an existing
- * account with that email. Microsoft does not, so a Microsoft sign-in never takes over an existing account by email.
+ * account with that email.
  */
 import { z } from "zod";
 import type { AuthProvider } from "@shared/account";
@@ -12,10 +12,6 @@ import type { AuthProvider } from "@shared/account";
 export interface OAuthEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
-  MICROSOFT_CLIENT_ID?: string;
-  MICROSOFT_CLIENT_SECRET?: string;
-  /** Entra ID tenant: "common" (default) accepts personal and work or school Microsoft accounts. */
-  MICROSOFT_TENANT?: string;
 }
 
 export interface ProviderConfig {
@@ -40,30 +36,16 @@ export interface OAuthIdentity {
 const set = (v: string | undefined): string | null => (v?.trim() ? v.trim() : null);
 
 export function providerConfig(provider: AuthProvider, env: OAuthEnv): ProviderConfig | null {
-  if (provider === "google") {
-    const clientId = set(env.GOOGLE_CLIENT_ID);
-    const clientSecret = set(env.GOOGLE_CLIENT_SECRET);
-    if (!clientId || !clientSecret) return null;
-    return {
-      provider,
-      clientId,
-      clientSecret,
-      authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
-      tokenUrl: "https://oauth2.googleapis.com/token",
-      scope: "openid email profile",
-    };
-  }
-  const clientId = set(env.MICROSOFT_CLIENT_ID);
-  const clientSecret = set(env.MICROSOFT_CLIENT_SECRET);
+  const clientId = set(env.GOOGLE_CLIENT_ID);
+  const clientSecret = set(env.GOOGLE_CLIENT_SECRET);
   if (!clientId || !clientSecret) return null;
-  const tenant = encodeURIComponent(set(env.MICROSOFT_TENANT) ?? "common");
   return {
     provider,
     clientId,
     clientSecret,
-    authorizeUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`,
-    tokenUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
-    scope: "openid email profile User.Read",
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: "https://oauth2.googleapis.com/token",
+    scope: "openid email profile",
   };
 }
 
@@ -78,7 +60,6 @@ export function authorizeUrl(cfg: ProviderConfig, p: { redirectUri: string; stat
     code_challenge_method: "S256",
     prompt: "select_account",
   });
-  if (cfg.provider === "microsoft") params.set("response_mode", "query");
   return `${cfg.authorizeUrl}?${params.toString()}`;
 }
 
@@ -113,50 +94,22 @@ const GoogleUserSchema = z.object({
   name: z.string().optional(),
   picture: z.string().optional(),
 });
-const MicrosoftUserSchema = z.object({ sub: z.string().min(1), email: z.string().optional(), name: z.string().optional() });
-const MicrosoftMeSchema = z.object({ mail: z.string().nullable().optional(), userPrincipalName: z.string().optional() });
 
 const looksLikeEmail = (v: string | null | undefined): v is string => !!v && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
-export async function fetchIdentity(cfg: ProviderConfig, accessToken: string, doFetch: typeof fetch): Promise<OAuthIdentity> {
-  const get = async (url: string) => {
-    const response = await doFetch(url, {
-      headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) throw new Error(`userinfo failed (${response.status})`);
-    return (await response.json()) as unknown;
-  };
-
-  if (cfg.provider === "google") {
-    const u = GoogleUserSchema.parse(await get("https://openidconnect.googleapis.com/v1/userinfo"));
-    const email = looksLikeEmail(u.email) ? u.email.toLowerCase() : null;
-    return {
-      subject: u.sub,
-      email,
-      emailVerified: !!email && (u.email_verified === true || u.email_verified === "true"),
-      name: u.name?.trim() || (email ? email.split("@")[0]! : "Student"),
-      avatarUrl: u.picture?.startsWith("https://") ? u.picture : null,
-    };
-  }
-
-  const u = MicrosoftUserSchema.parse(await get("https://graph.microsoft.com/oidc/userinfo"));
-  let email = looksLikeEmail(u.email) ? u.email.toLowerCase() : null;
-  if (!email) {
-    try {
-      const me = MicrosoftMeSchema.parse(await get("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName"));
-      const candidate = me.mail ?? me.userPrincipalName ?? null;
-      email = looksLikeEmail(candidate) ? candidate.toLowerCase() : null;
-    } catch {
-      email = null;
-    }
-  }
+export async function fetchIdentity(_cfg: ProviderConfig, accessToken: string, doFetch: typeof fetch): Promise<OAuthIdentity> {
+  const response = await doFetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error(`userinfo failed (${response.status})`);
+  const u = GoogleUserSchema.parse(await response.json());
+  const email = looksLikeEmail(u.email) ? u.email.toLowerCase() : null;
   return {
     subject: u.sub,
     email,
-    emailVerified: false,
+    emailVerified: !!email && (u.email_verified === true || u.email_verified === "true"),
     name: u.name?.trim() || (email ? email.split("@")[0]! : "Student"),
-    // Microsoft's photo URL needs the access token, so it cannot be shown later.
-    avatarUrl: null,
+    avatarUrl: u.picture?.startsWith("https://") ? u.picture : null,
   };
 }

@@ -15,10 +15,10 @@ test("accounts: without an account the report says it isn't saved, and it is gon
   await expect(page.getByRole("heading", { name: "Your sessions" })).toHaveCount(0);
 });
 
-test("accounts: Google and Microsoft wait for their keys; email sign-up, profile, sign out and back in", async ({ page }) => {
+test("accounts: Google waits for its keys; email sign-up, profile, sign out and back in", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: /Continue with Google/ })).toBeDisabled();
-  await expect(page.getByRole("button", { name: /Continue with Microsoft/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Microsoft/ })).toHaveCount(0);
 
   const email = await createAccount(page);
   await page.getByRole("button", { name: "Got it" }).click();
