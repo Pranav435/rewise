@@ -1,0 +1,44 @@
+{
+  "id": "g20-photosynthesis-tamil-natural-doubt",
+  "description": "Class 7 photosynthesis in Tamil script mixed with English. The doubt is parked in natural words with no trigger word, and the verb of not understanding comes last, as Tamil puts it: 'night-ல plants ஏன் oxygen விடுறதில்லை, அது எனக்கு புரியல' (why don't plants give out oxygen at night, I don't get it). Exactly one doubt expected.",
+  "subject": "biology",
+  "level": "class-7",
+  "traps": ["natural-doubt", "indian-language"],
+  "lines": [
+    "இப்போ photosynthesis பத்தி சொல்றேன்.",
+    "Plants sunlight, தண்ணீர், carbon dioxide எல்லாம் use பண்ணி glucose செய்யுது, oxygen-அ வெளியே விடுது.",
+    "இது leaves-ல இருக்கிற chlorophyll-ல தான் நடக்குது, அதனால தான் leaves பச்சையா இருக்கு.",
+    "ஆனா night-ல plants ஏன் oxygen விடுறதில்லை, அது எனக்கு புரியல."
+  ],
+  "material": null,
+  "noWrong": true,
+  "beyondLevel": ["calvin", "nadph", "thylakoid", "stroma", "light reaction", "dark reaction", "rubisco", "atp"],
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Photosynthesis",
+        "titleAny": ["photosynth"],
+        "keyPoints": [
+          {
+            "label": "Plants use sunlight, water and carbon dioxide to make glucose",
+            "match": [["glucose", "food", "sugar"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "It happens in the chlorophyll in leaves",
+            "match": [["chlorophyll"]],
+            "verdict": "solid"
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "Why don't plants give out oxygen at night?",
+        "match": [["night", "dark"]],
+        "answerAny": ["light", "sunlight", "photosynthesis", "dark", "respiration", "வெளிச்சம்", "சூரிய"]
+      }
+    ]
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "id": "g19-atom-doubt-lookalikes",
+  "description": "Class 9 structure of the atom in English, full of words that sound like a doubt and are not: rhetorical questions the student answers, a confusion that is over ('I used to get confused ... but now it's clear'), a hedge ('I'm not sure, but I think that's right'), a word search ('what's it called'), 'no doubt' and 'I don't know how to explain it'. Zero doubts expected.",
+  "subject": "chemistry",
+  "level": "class-9",
+  "traps": ["doubt-lookalike", "informal-correct"],
+  "lines": [
+    "Okay, today I'm explaining the structure of the atom.",
+    "What is an atom made of? An atom has a nucleus in the centre with protons and neutrons, and electrons move around it in shells.",
+    "I used to get confused between the atomic number and the mass number, but now it's clear: the atomic number is the number of protons.",
+    "And the mass number is protons plus neutrons, I'm not sure, but I think that's right.",
+    "Why is an atom neutral overall? Because the number of protons equals the number of electrons.",
+    "The first shell, what's it called, the K shell, holds at most two electrons.",
+    "No doubt this is one of the easier chapters, I just don't know how to explain it better."
+  ],
+  "material": null,
+  "noWrong": true,
+  "beyondLevel": ["orbital", "quantum", "subshell", "aufbau", "hund", "pauli", "heisenberg", "spdf"],
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Structure of the atom",
+        "titleAny": ["atom"],
+        "keyPoints": [
+          {
+            "label": "Nucleus with protons and neutrons; electrons around it",
+            "match": [["nucleus"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Atomic number is the number of protons",
+            "match": [["atomic number"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Mass number is protons plus neutrons",
+            "match": [["mass number"]],
+            "verdict": ["solid", "partial"]
+          },
+          {
+            "label": "An atom is neutral because protons equal electrons",
+            "match": [["neutral"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "The K shell holds at most two electrons",
+            "match": [["k shell", "first shell", "k-shell", "two electrons", "2 electrons"]],
+            "verdict": "solid"
+          }
+        ]
+      }
+    ],
+    "doubts": []
+  }
+}

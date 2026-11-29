@@ -358,19 +358,37 @@ export const OutlineOutputSchema = z.object({
     z.object({
       id: z.string().describe('Sequential id: "d1", "d2", ...'),
       question: z.string().describe("The student's question, cleaned up into one clear English question"),
-      quote: z.string().describe("Exact transcript words from the doubt trigger to the end of the question, copied verbatim"),
+      quote: z
+        .string()
+        .describe(
+          "Exact transcript words of the doubt, from its first word (the trigger word, the question, or the words saying they don't know, whichever comes first) to its last, copied verbatim",
+        ),
       topicId: z.string().nullable().describe("Id of the topic the question is about, or null"),
     }),
   ),
 });
 export type OutlineOutput = z.infer<typeof OutlineOutputSchema>;
 
+/**
+ * What the phone's live detector (src/core/doubt.ts) parked, as hints for the outline pass. The student saw the counter
+ * tick for each, so a doubt the model drops leaves them without the answer they expect; the model still judges each.
+ * Measured 2026-11-30: without hints, a Telugu doubt with the not-understanding verb last was listed in 2 of 3 runs.
+ */
+function candidateDoubtsBlock(candidates: readonly string[]): string {
+  if (candidates.length === 0) return "";
+  return `While they spoke, the phone's doubt detector parked these (it matches words, so it can be wrong: list each one only if it is a doubt by the rules, and list any doubt it missed):
+${candidates.map((q) => `- "${q}"`).join("\n")}`;
+}
+
 export function outlinePrompt(input: {
   level: Level;
   segments: readonly Segment[];
   student?: StudentContext;
   curriculum?: CurriculumPrompt;
+  /** Quotes of the doubts the live detector parked. */
+  candidates?: readonly string[];
 }): PromptParts {
+  const hints = candidateDoubtsBlock(input.candidates ?? []);
   const system = `You prepare the report for Rewise, an app where a student studies out loud and gets feedback only after they stop. In this step you do two things: split the session into topics, and find the doubts the student parked.
 
 ${ABOUT_THE_TRANSCRIPT}
@@ -383,10 +401,20 @@ Topics:
 - At most 6 topics. Order them by first appearance.
 
 Doubts:
-- A doubt is parked ONLY when the student says the trigger word "doubt" (or the same word written in an Indian script, such as "डाउट", "ডাউট", "ડાઉટ", "டவுட்", "డౌట్" or "ಡೌಟ್", or a recognition variant such as "dout" or "daut") and then asks a question they want answered later. Examples that ARE parked doubts: "Doubt: stomata kya karte hain?", "mera ek doubt hai ki real GDP kaise nikalte hain", "ek doubt. valves kyun zaroori hain?", "எனக்கு ஒரு டவுட், length அதிகமானா resistance ஏன் அதிகமாகுது?" (the question may continue into the next segment).
-- These are NOT parked doubts, never list them: "koi doubt nahi hai", "no doubt about it", "without a doubt", "I don't have any doubt", "pehle doubt tha, ab doubt clear ho gaya", "enakku doubt illa", "ডাউট নেই", the word doubt with no question after it, and questions asked without the trigger word (rhetorical questions while explaining).
+- A doubt is a specific question the student wants answered later. They park it in one of two ways.
+- With the trigger word: they say "doubt" (or the same word written in an Indian script, such as "डाउट", "ডাউট", "ડાઉટ", "டவுட்", "డౌట్" or "ಡೌಟ್", or a recognition variant such as "dout" or "daut") and then ask the question. Examples: "Doubt: stomata kya karte hain?", "mera ek doubt hai ki real GDP kaise nikalte hain", "ek doubt. valves kyun zaroori hain?", "எனக்கு ஒரு டவுட், length அதிகமானா resistance ஏன் அதிகமாகுது?" (the question may continue into the next segment).
+- In their own words, without the trigger word: they say plainly that they do not know or do not understand something, and say what, as a question; or they announce a question and ask it; or they ask a question and say straight after that they don't know. Examples: "I don't understand why the moon has phases", "samajh nahi aaya ki parallel mein reciprocal kyun lete hain", "mujhe pata nahi ki real GDP kaise nikalte hain", "mitosis aur meiosis mein farak clear nahi hai", "I have a question: how do enzymes speed up a reaction?", "Why is the sky blue? I don't know.", "El Nino monsoon ko kaise affect karta hai, sir se poochunga", "night-ல plants ஏன் oxygen விடுறதில்லை, அது எனக்கு புரியல". In Tamil, Telugu, Kannada, Bengali, Marathi and Gujarati the words saying they don't understand or don't know usually come last, after the question: "புரியல", "தெரியல", "అర్థం కాలేదు", "తెలియదు", "ಅರ್ಥ ಆಗಿಲ್ಲ", "ಗೊತ್ತಿಲ್ಲ", "বুঝতে পারছি না", "জানি না", "समजलं नाही", "माहीत नाही", "સમજાયું નહીં", "ખબર નથી".
+- These are NOT doubts, never list them:
+  - the trigger word negated, resolved or with no question after it: "koi doubt nahi hai", "no doubt about it", "without a doubt", "I don't have any doubt", "pehle doubt tha, ab doubt clear ho gaya", "enakku doubt illa", "ডাউট নেই".
+  - a question they ask to start or move along their explanation and then answer themselves: "Ab resistance kya hota hai? Resistance matlab ...", "Why is an atom neutral? Because ...".
+  - a guess or a hedge about their own explanation, with no question in it: "pata nahi, shayad 9.8 hai", "I'm not sure, but I think it's the roots", "I don't know if this is right", "pata nahi sahi hai ya nahi". The verdicts judge those statements.
+  - confusion that is over: "pehle samajh nahi aaya tha, ab clear hai", "I used to mix these up, but now it's clear", "I didn't know that before".
+  - looking for a word or for how to say something: "isko kya kehte hain... haan, inertia", "I don't know how to explain this".
+  - someone else's confusion, or questions an exam asks: "students often get confused between mass and weight", "exam mein poochte hain ki ...".
+  - fillers and idioms: "aur pata nahi kya kya", "pata nahi kyun mujhe ye chapter boring lagta hai", "I don't know, anyway".
+- When you are not sure whether words without the trigger word are a doubt, leave them out: a false doubt costs the student more than a missed one.
 - question: rewrite what they asked as one clear English question.
-- quote: copy the exact words of the transcript from the trigger word through the end of the question, verbatim: same spelling, same script, same recognition errors, no segment ids. If the question runs into the next segment, the quote may span both (join with a single space).
+- quote: copy the exact words of the transcript of the doubt, verbatim: same spelling, same script, same recognition errors, no segment ids. Start at its first word (the trigger word, the question, or the words saying they don't know, whichever comes first) and end at its last ("Why is the sky blue? I don't know."). If it runs into the next segment, the quote may span both (join with a single space).
 - topicId: the topic the question is about (it may relate to a topic even if asked elsewhere), or null if it relates to none.
 
 Return only the structured output.`;
@@ -399,7 +427,7 @@ Return only the structured output.`;
         text: `${blocksOf(levelLine(input.level, input.curriculum), hearingNotes(input.student))}
 
 Transcript:
-${formatTranscript(input.segments)}`,
+${formatTranscript(input.segments)}${hints ? `\n\n${hints}` : ""}`,
       },
     ],
   };

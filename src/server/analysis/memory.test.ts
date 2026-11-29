@@ -73,7 +73,8 @@ describe("each prompt sees only the notes it needs", () => {
     for (const p of [t, o]) {
       expect(p).toContain('Your "mitochondria" can come through as "mighty Kondria".');
       expect(p).toContain("never evidence and never changes a verdict");
-      expect(p).not.toContain("mass and weight");
+      // The note's own words: the outline's doubt rules use "mass and weight" as an example of someone else's confusion.
+      expect(p).not.toContain("You mix up mass and weight");
       expect(p).not.toContain("cricket");
       expect(p).not.toContain("Class 10 boards.");
     }

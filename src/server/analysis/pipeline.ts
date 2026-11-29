@@ -401,6 +401,7 @@ export async function* analyseSession(
             segments: request.segments,
             student: request.student,
             curriculum: curriculumFor(deps, joinTranscript(request.segments).slice(0, 4000)),
+            candidates: detectParkedDoubts(request.segments).map((d) => d.quote),
           }),
           OutlineOutputSchema,
           "low",

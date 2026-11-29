@@ -54,7 +54,11 @@ export type Trap =
   | "devanagari"
   | "doubt-negation"
   /** An Indian language other than Hindi, in its own script as the recogniser writes it. */
-  | "indian-language";
+  | "indian-language"
+  /** A doubt parked in the student's own words, without the trigger word (decision 26). */
+  | "natural-doubt"
+  /** Words that sound like a doubt but are not one: rhetorical questions, hedges, past confusion, word searches. */
+  | "doubt-lookalike";
 
 /** Every inner array is an OR-group; all groups must hit. */
 export type MatchGroups = string[][];

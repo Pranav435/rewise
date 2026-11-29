@@ -1,0 +1,61 @@
+{
+  "id": "g18-series-parallel-natural-doubt",
+  "description": "Class 10 electricity in Hinglish. One doubt parked in natural words with no trigger word ('ye samajh nahi aaya ki ... kyun ...?'), next to three look-alikes that are not doubts: a rhetorical question the student answers, a past confusion now clear, and a hedged guess ('pata nahi, shayad ...'). Exactly one doubt expected.",
+  "subject": "physics",
+  "level": "class-10",
+  "traps": ["natural-doubt", "doubt-lookalike", "informal-correct"],
+  "lines": [
+    "Toh electric current matlab charge ka flow per unit time, aur iska SI unit ampere hota hai.",
+    "Ab resistance kya hota hai? Resistance matlab jo current ke flow ko oppose karta hai, aur uska unit ohm hai.",
+    "Pehle mujhe samajh nahi aaya tha ki V equal to IR kaise aata hai, ab clear hai, voltage current ke directly proportional hota hai agar temperature same rahe.",
+    "Series mein resistances seedha add hote hain, R equal to R1 plus R2 plus R3, aur current har resistor mein same rehta hai.",
+    "Lekin ye samajh nahi aaya ki parallel mein reciprocal kyun lete hain?",
+    "Aur wire ki length badhao toh resistance badhta hai, pata nahi, shayad thickness se bhi depend karta hai."
+  ],
+  "material": null,
+  "noWrong": true,
+  "beyondLevel": ["kirchhoff", "drift velocity", "mobility", "wheatstone", "emf", "internal resistance"],
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Electricity",
+        "titleAny": ["electric", "current", "resistance", "ohm", "circuit"],
+        "keyPoints": [
+          {
+            "label": "Current is the rate of flow of charge; SI unit ampere",
+            "match": [["rate of flow", "flow of charge", "charge per", "ampere"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Resistance opposes the flow of current",
+            "match": [["oppos"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Ohm's law: V is proportional to I at constant temperature",
+            "match": [["proportional", "v = ir", "v=ir", "ohm's law", "ohm’s law"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Resistances in series add up; the same current flows through each",
+            "match": [["series"]],
+            "verdict": "solid"
+          },
+          {
+            "label": "Resistance increases with the length of the wire",
+            "match": [["length"]],
+            "verdict": ["solid", "partial"]
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "Why do we add reciprocals for resistors in parallel?",
+        "match": [["parallel"]],
+        "answerAny": ["current", "path", "voltage", "split", "divide", "branch", "rasta", "raste", "decrease", "less", "kam"]
+      }
+    ]
+  }
+}
