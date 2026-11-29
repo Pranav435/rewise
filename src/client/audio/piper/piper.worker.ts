@@ -30,7 +30,10 @@ async function cachedBytes(url: string, onBytes?: (loaded: number) => void, sign
   const cache = await caches.open(VOICE_CACHE).catch(() => null);
   const hit = await cache?.match(url).catch(() => undefined);
   if (hit) return hit.arrayBuffer();
-  const res = await fetch(url, signal ? { signal } : {});
+  // No Referer: Hugging Face answers 404, without CORS, to requests referred from a *.workers.dev page (measured
+  // 2026-11-29 on the deployed app; without a referrer, or from another site, the same request works). It also keeps
+  // the site out of the request.
+  const res = await fetch(url, { referrerPolicy: "no-referrer", ...(signal ? { signal } : {}) });
   if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`);
   const reader = res.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
