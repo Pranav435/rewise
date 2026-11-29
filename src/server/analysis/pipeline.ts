@@ -159,6 +159,24 @@ async function* pool<T>(jobs: ReadonlyArray<() => Promise<T>>, concurrency: numb
 
 // ------------------------------------------------------------------ topic pass
 
+/** Prefixes that flip a word's meaning; speech recognition often splits them off ("an aerobic" for "anaerobic"). */
+const MEANING_PREFIXES = new Set(["an", "un", "in", "non", "dis", "de"]);
+
+/**
+ * True when the quoted evidence holds a prefix split off a word whose joined form is in the reference statement:
+ * the "false" claim is a recognition error, not the student's. Measured 2026-11-29: gpt-oss-120b marked
+ * "an aerobic respiration" wrong in about two of three runs despite the prompt rule.
+ */
+export function hasSplitPrefix(evidence: string, statement: string): boolean {
+  const words = evidence.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+  const reference = statement.toLowerCase();
+  for (let i = 0; i + 1 < words.length; i++) {
+    const [prefix, rest] = [words[i]!, words[i + 1]!];
+    if (MEANING_PREFIXES.has(prefix) && rest.length >= 3 && reference.includes(prefix + rest)) return true;
+  }
+  return false;
+}
+
 function toKeyPoints(output: TopicOutput, topicId: string): KeyPoint[] {
   const drafts = output.keyPoints.filter((k) => k.statement.trim().length > 0);
   const ordered =
@@ -168,8 +186,9 @@ function toKeyPoints(output: TopicOutput, topicId: string): KeyPoint[] {
   return ordered.slice(0, KEY_POINTS_MAX).map((k, i): KeyPoint => {
     const evidence = k.evidence && k.evidence.trim() ? k.evidence.trim() : null;
     const correction = k.correction && k.correction.trim() ? k.correction.trim() : null;
-    // A "wrong" verdict without a correction cannot be shown honestly; the prompt prefers partial when unsure.
-    const verdict = k.verdict === "wrong" && !correction ? "partial" : k.verdict;
+    // A "wrong" verdict without a correction cannot be shown honestly, and one that rests on a split-off prefix is a
+    // recognition error; both become partial, as the prompt prefers when unsure.
+    const verdict = k.verdict === "wrong" && (!correction || (evidence !== null && hasSplitPrefix(evidence, k.statement))) ? "partial" : k.verdict;
     return {
       id: `${topicId}-k${i + 1}`,
       statement: k.statement.trim(),

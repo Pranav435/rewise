@@ -12,6 +12,7 @@
     "Gravity ek force hai jo har mass wali cheez ko earth ki taraf kheenchti hai."
   ],
   "material": null,
+  "beyondLevel": ["escape velocity", "relativity", "spacetime", "space-time", "gravitational potential", "field intensity"],
   "expected": {
     "status": "complete",
     "topics": [

@@ -13,6 +13,7 @@
   ],
   "material": null,
   "noWrong": true,
+  "beyondLevel": ["krebs", "citric acid", "electron transport", "oxidative phosphorylation", "nadh", "fadh", "acetyl", "chemiosmo"],
   "expected": {
     "status": "complete",
     "topics": [

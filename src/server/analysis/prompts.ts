@@ -37,11 +37,43 @@ const LEVEL_GUIDE: Readonly<Record<Level, string>> = {
 const ABOUT_THE_TRANSCRIPT = `About the transcript:
 - It is a student in India studying out loud, usually mixing Hindi and English inside one sentence (Hinglish). Hindi may appear in Roman script or in Devanagari.
 - It comes from automatic speech recognition, so it contains recognition errors: technical words split or misheard (for example "mighty Kondria" for mitochondria, "80 P" for ATP, "glue coz" for glucose, "carbon die oxide"), wrong homophones, and missing punctuation. Read every garbled word generously as the word the student most likely said.
+- Recognition often splits one word in two. When the first piece is a prefix that flips the meaning ("an", "un", "in", "non", "dis", "de"), read the joined word, and judge what the rest of the sentence shows the student meant.
 - It is informal speech: fillers, repetitions, false starts, self-corrections. When the student corrects themselves, judge the corrected version.
 - Each line is one segment, prefixed with its id in square brackets, e.g. "[s3] ...". The id is not part of what the student said.`;
 
+/**
+ * How deep each level goes, in terms a model can apply without knowing the syllabus by heart. Measured 2026-11-29:
+ * gpt-oss-120b places NCERT details in the wrong class (thylakoids "Class 7", heart valves "Class 11"), so "what the
+ * Class N textbook teaches" alone does not hold it to the level.
+ */
+function depthRule(level: Level): string {
+  switch (level) {
+    case "class-6":
+    case "class-7":
+    case "class-8":
+      return "Depth: what happens and the main named parts, in simple words; no mechanisms and no technical sub-parts.";
+    case "class-9":
+    case "class-10":
+      return "Depth: the main structures, processes, laws and simple equations a board answer names, but not the step-by-step or molecular mechanism underneath them: no named cycles or pathways, no carrier molecules or enzymes, no names for the parts inside an organelle or organ, no calculus or vectors.";
+    case "class-11":
+    case "class-12":
+      return "Depth: mechanisms, named pathways and precise definitions and conditions are in scope.";
+    case "college":
+      return "Depth: intro-course mechanisms and definitions, not research-level detail.";
+  }
+}
+
+/** The syllabus ceiling: what is in scope at each level. Deeper material counts only when the student raised it. */
+function syllabusCeiling(level: Level): string {
+  const scope =
+    level === "college"
+      ? "Stay at first-year intro-course depth."
+      : `Stay inside what the NCERT ${LEVEL_LABELS[level]} textbook teaches on this topic: anything first taught in a later class is out of scope, even when it is true and related.`;
+  return `${scope} ${depthRule(level)} Anything deeper counts only if the student brought it up.`;
+}
+
 function levelLine(level: Level): string {
-  return `Student level: ${LEVEL_LABELS[level]}. Judge completeness at ${LEVEL_GUIDE[level]}`;
+  return `Student level: ${LEVEL_LABELS[level]}. Judge completeness at ${LEVEL_GUIDE[level]} ${syllabusCeiling(level)}`;
 }
 
 export function formatTranscript(segments: readonly Pick<Segment, "id" | "text">[]): string {
@@ -150,12 +182,17 @@ export function topicPrompt(input: {
 
 ${ABOUT_THE_TRANSCRIPT}
 
-Step 1. Choose 3 to 8 key points for this topic.
+Step 1. Choose 3 to 6 key points for this topic.
 - A key point is one thing a complete explanation of this topic at the student's level includes. Phrase each as the correct fact, in one short English sentence.
+- Stay inside the syllabus for their class. Every key point must be something the NCERT textbook for their class teaches about this topic, and a missed key point must be something an exam answer at their class would actually lose marks for leaving out. Leave out anything first taught in a later class, even when it is true and related (for example Kirchhoff's laws in a Class 10 electricity answer, or calculus in a Class 9 motion answer). Attached material is the exception: what it states was taught to them, so it can be a key point.
+- Apply the depth rule in the student level line to the wording too: phrase each key point in their class's terms (name the organ or organelle, not the membrane or compartment inside it; name the process, not the cycle or molecules inside it).
+- Example of the right depth, for Class 10 excretion. In scope: "The kidneys filter blood to remove wastes such as urea.", "Nephrons are the filtering units of the kidney.", "Urine passes through the ureters to the urinary bladder." Out of scope at Class 10 (first taught in Class 11): "The loop of Henle concentrates urine by a counter-current mechanism.", "ADH controls how much water the tubules reabsorb." Write key points like the first list.
+- Judge each claim the student made on the key point about that same fact, never on a neighbouring one.
 - Where the attached material covers this topic, base the key points on the material's facts and set source "material". Otherwise use standard textbook knowledge at the student's level and set source "general".
-- Include every relevant thing the student actually explained (so correct points earn credit and wrong claims are checked), plus the core points a complete answer at this level needs that they left out. Do not add points beyond their level or outside this topic. Do not create two key points that check the same fact.
+- Include every relevant thing the student actually explained (so correct points earn credit and wrong claims are checked), plus the core points a complete answer at this level needs that they left out. Do not add points outside this topic. Do not create two key points that check the same fact.
 - Keep key points atomic. If the student said something partly right and partly wrong (for example the right products but the wrong exit route for one of them), make separate key points so the right part gets credit and the wrong part is judged on its own.
 - importance "core" = any exam answer at this level must include it; "supporting" = useful detail or depth. Most topics have 2 to 4 core points.
+- Before Step 2, check each key point once more: would the textbook for their class teach it? Drop any that would not.
 
 Step 2. Judge each key point from the whole transcript (the student may return to a topic later in the session).
 - solid: the student got the idea right and complete enough for their level, in any words. Informal wording, Hinglish, analogies, everyday examples, and a missing technical term all count as solid when the idea is right.
@@ -165,6 +202,7 @@ Step 2. Judge each key point from the whole transcript (the student may return t
 
 The rules for wrong are strict, because a false "wrong" is the most harmful mistake you can make and a missed "wrong" is far less harmful:
 - Never mark wrong for informal or imprecise wording, code-mixing, a missing or mangled technical term, or anything that could be a speech-recognition error. Read garbled words as the word the student most likely meant.
+- Never mark wrong when the false reading rests on a word split in two: if joining two adjacent words gives the correct term (a prefix such as "an", "un", "non" or "dis" cut off from it), it is a recognition error, so judge the joined word.
 - Never mark wrong for something the student asked, hedged as a guess and then left, or said inside a doubt.
 - Never mark wrong for an omission; that is missed or partial.
 - Mark wrong only when the contradiction is unambiguous: a clear false claim stated as fact (for example "heavy objects fall faster in a vacuum", "RAM keeps data after the power is off", "oxygen goes out through the roots").

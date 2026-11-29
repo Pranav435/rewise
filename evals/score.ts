@@ -44,6 +44,8 @@ export interface FixtureScore {
   exact: boolean | null;
   /** Human-readable reasons the exact check failed. */
   exactFailures: string[];
+  /** Rule 10: generated key point statements that contain a `beyondLevel` term. */
+  beyondLevel: string[];
 }
 
 export interface Gate {
@@ -157,6 +159,15 @@ export function scoreFixture(fixture: GoldenFixture, report: Report): FixtureSco
 
   const sourceFailures = keyPoints.filter((k) => k.sourceOk === false).length;
 
+  // Rule 10: beyond-level key points, over every topic. Models write non-breaking and other Unicode hyphens
+  // ("light‑dependent"), so every hyphen form counts as "-".
+  const hyphens = (s: string) => lc(s).replace(/[\u2010-\u2015\u2212]/g, "-");
+  const beyondTerms = (fixture.beyondLevel ?? []).map(hyphens);
+  const beyondLevel = report.topics
+    .flatMap((t) => t.keyPoints)
+    .map((k) => k.statement)
+    .filter((statement) => beyondTerms.some((term) => hyphens(statement).includes(term)));
+
   // Rule 9: exact fixtures.
   const exactFailures: string[] = [];
   if (fixture.exact) {
@@ -189,6 +200,7 @@ export function scoreFixture(fixture: GoldenFixture, report: Report): FixtureSco
     sourceFailures,
     exact: fixture.exact ? exactFailures.length === 0 : null,
     exactFailures,
+    beyondLevel,
   };
 }
 
@@ -206,6 +218,7 @@ export function computeGate(scores: FixtureScore[]): Gate {
     { name: "every status correct", pass: scores.every((s) => s.statusOk), detail: ids((s) => !s.statusOk) || "ok" },
     { name: "every exact fixture exact", pass: scores.every((s) => s.exact !== false), detail: ids((s) => s.exact === false) || "ok" },
     { name: "every source check passes", pass: sum((s) => s.sourceFailures) === 0, detail: ids((s) => s.sourceFailures > 0) || "ok" },
+    { name: "zero beyond-level key points", pass: sum((s) => s.beyondLevel.length) === 0, detail: ids((s) => s.beyondLevel.length > 0) || "ok" },
   ];
   return { pass: checks.every((c) => c.pass), agreement, checks };
 }

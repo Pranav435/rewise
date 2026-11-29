@@ -15,6 +15,7 @@
   ],
   "material": null,
   "noWrong": true,
+  "beyondLevel": ["inertial frame", "frame of reference", "reference frame", "pseudo"],
   "expected": {
     "status": "complete",
     "topics": [

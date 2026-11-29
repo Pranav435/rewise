@@ -36,6 +36,7 @@ export const GoldenFixtureSchema = z.object({
   material: MaterialDigestSchema.nullable(),
   noWrong: z.boolean().optional(),
   exact: z.boolean().optional(),
+  beyondLevel: z.array(z.string().min(1)).min(1).optional(),
   expected: z.object({
     status: ReportStatusSchema,
     topics: z.array(

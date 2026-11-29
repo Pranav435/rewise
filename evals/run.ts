@@ -140,6 +140,7 @@ function printOutcome(o: Outcome): void {
   if (s.noWrongViolations > 0) console.log(`  noWrong violated: ${s.noWrongViolations} wrong verdict(s)`);
   for (const d of s.doubts) console.log(`  ${mark(d.found)} doubt ${clip(d.label, 50)} | ${d.found ? `found "${clip(d.gotQuestion ?? "", 60)}", answer ${d.answerOk ? "ok" : "CHECK FAILED"}` : "MISSED"}`);
   for (const q of s.falseDoubts) console.log(`  FALSE DOUBT: ${clip(q)}`);
+  for (const b of s.beyondLevel) console.log(`  BEYOND LEVEL: ${clip(b)}`);
   for (const f of s.exactFailures) console.log(`  exact: ${f}`);
 }
 

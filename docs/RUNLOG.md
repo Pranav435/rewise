@@ -136,3 +136,14 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Structured output: the JSON Schema goes in the system prompt, not `response_format` json_schema. Under that grammar gpt-oss-120b emitted whitespace until max_tokens on 3 of 15 eval outlines (about 2 minutes and 575 Neurons each); in prompt mode 6 of 6 retries on those transcripts passed in 2.6 to 10 s.
 - Measured: a report costs about 230 to 330 Neurons, so the free 10,000 a day is about 30 to 40 reports. Eval on 15 fixtures with the grammar: 12 completed, about 87% verdict agreement on those.
 - Gemini adapter, `GEMINI_API_KEY` and `GEMINI_MODEL` removed. Mock builds turn Vite remote bindings off, so e2e needs no Cloudflare login.
+
+## 2026-11-29: key points at the student's class level
+
+- Problem: on Workers AI (gpt-oss-120b) a Class 10 photosynthesis report listed the Calvin cycle, NADPH and thylakoid membranes as "missed" (NCERT first teaches them in Class 11).
+- Eval rule 10 (`beyondLevel`): six fixtures list terms first taught in a later class; any key point naming one fails the new gate check "zero beyond-level key points". History, geography and economics fixtures have no list (the class boundary is not keyword-clear).
+- Prompts: the level line now carries a syllabus ceiling plus a depth rule per level band (Classes 9-10: main structures, processes, laws and simple equations; no named cycles or pathways, carrier molecules, enzymes, or parts inside an organelle or organ). Topic pass: 3 to 6 key points (was 3 to 8), a missed point must be something their class's exam takes marks for, a final self-check, one depth example on a non-fixture topic (Class 10 excretion).
+- Tried and removed: a model-labelled `taughtInClass` field with a code filter. gpt-oss-120b put thylakoids in Class 7 and heart valves in Class 11, so the filter would have hidden real gaps.
+- ASR guard: a "wrong" verdict whose evidence holds a split-off prefix ("an aerobic") whose joined form is in the reference statement becomes partial (g07 had a false wrong in about 2 of 3 runs despite a prompt rule).
+- Full eval after: 15 of 15 complete, verdict agreement 50/57 = 0.877 (morning run: 40/57), zero beyond-level key points, zero false wrong. Gate still fails on g15's negated doubt and g01 exactness (varies run to run).
+- Residual: g01 photosynthesis alone still showed above-level points in 2 of 4 repeat runs and in one live run; g15 and two held-out transcripts (Class 9 atom, Class 10 electricity) were clean every time. Gemma 4 26B was tried and is worse (1 to 3 min per report, g01 failed schema validation).
+- Scoring gap noticed, not changed: g01's stomata expectation matches "oxygen" but not "O2".

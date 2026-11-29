@@ -29,10 +29,14 @@
  *     lowercased correction contains any term.
  *  9. Exact fixtures (`exact: true`): every expected key point agrees, every doubt is found with
  *     its answer check passing, every correction check passes, zero false doubts, zero false wrong.
+ * 10. Beyond level: where a fixture lists `beyondLevel` terms (content the NCERT syllabus first teaches in a later
+ *     class than the fixture's level), any generated key point whose lowercased statement contains one is a
+ *     beyond-level key point. Terms are picked only where the syllabus boundary is unambiguous.
  *
  * Gate (npm run eval exits non-zero unless all hold):
  *   verdict agreement ≥ 0.85; zero false wrong on noWrong fixtures; zero missed doubts;
- *   zero false doubts; every status correct; every exact fixture exact; every source check passes.
+ *   zero false doubts; every status correct; every exact fixture exact; every source check passes;
+ *   zero beyond-level key points.
  */
 import type { Level } from "../src/shared/level";
 import type { MaterialDigest } from "../src/shared/material";
@@ -84,6 +88,8 @@ export interface GoldenFixture {
   material: MaterialDigest | null;
   noWrong?: boolean;
   exact?: boolean;
+  /** Rule 10: lowercase terms that mark a key point as beyond the fixture's level. */
+  beyondLevel?: string[];
   expected: {
     status: ReportStatus;
     topics: ExpectedTopic[];

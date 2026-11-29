@@ -13,7 +13,7 @@ import {
   segmentsFromLines,
   type SegmentFixture,
 } from "./test-helpers";
-import { DOUBT_FALLBACK_ANSWER, analyseSession, countPdfPages, streamResourceText } from "./pipeline";
+import { DOUBT_FALLBACK_ANSWER, analyseSession, countPdfPages, hasSplitPrefix, streamResourceText } from "./pipeline";
 import type { LlmClient } from "@shared/llm";
 import { EXAM_ANSWER_MAX_WORDS } from "@shared/config";
 
@@ -378,4 +378,39 @@ describe("countPdfPages", () => {
     const pdf = "%PDF-1.4 /Type /Pages /Kids [..] /Type /Page /A /Type/Page /B /Type /Pages";
     expect(countPdfPages(new TextEncoder().encode(pdf))).toBe(2);
   });
+});
+
+describe("hasSplitPrefix", () => {
+  it("finds a meaning-flipping prefix split off a word the reference uses", () => {
+    expect(hasSplitPrefix("Jab oxygen nahi hoti toh an aerobic respiration hota hai", "Without oxygen, anaerobic respiration makes lactic acid.")).toBe(true);
+    expect(hasSplitPrefix("ye un stable hota hai", "The nucleus is unstable.")).toBe(true);
+  });
+
+  it("ignores ordinary words and splits whose joined form the reference does not use", () => {
+    expect(hasSplitPrefix("oxygen roots se bahar jaati hai", "Oxygen leaves through the stomata.")).toBe(false);
+    expect(hasSplitPrefix("in the leaves", "Photosynthesis happens in the leaves.")).toBe(false);
+    expect(hasSplitPrefix("an aerobic process", "Aerobic respiration needs oxygen.")).toBe(false);
+  });
+});
+
+it("a wrong verdict resting on a split prefix becomes partial", async () => {
+  const segments = segmentsFromLines([
+    "Cellular respiration mein cell glucose ko oxygen ki help se todta hai aur energy nikalta hai.",
+    "Jab oxygen nahi hoti toh an aerobic respiration hota hai, muscles mein lactic acid banta hai.",
+  ]);
+  const evidence = "Jab oxygen nahi hoti toh an aerobic respiration hota hai";
+  const point = (statement: string, verdict: string, ev: string | null, correction: string | null) => ({ statement, importance: "core", source: "general", rationale: "r", verdict, evidence: ev, correction });
+  const llm = scriptedLlm((req) =>
+    req.purpose === "outline"
+      ? { topics: [{ id: "t1", title: "Respiration", segmentIds: ["s0", "s1"] }], doubts: [] }
+      : {
+          keyPoints: [
+            point("Without oxygen, anaerobic respiration makes lactic acid in muscles.", "wrong", evidence, "Anaerobic respiration hoti hai."),
+            point("Glucose is broken down to release energy.", "missed", null, null),
+            point("Energy is stored as ATP.", "missed", null, null),
+          ],
+        },
+  );
+  const report = doneReport(await collect(analyseSession(requestFrom(segments), { llm })));
+  expect(report.topics[0]!.keyPoints[0]).toMatchObject({ verdict: "partial", correction: null });
 });

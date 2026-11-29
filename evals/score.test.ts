@@ -65,6 +65,19 @@ describe("scoreFixture", () => {
     expect(computeGate([s]).pass).toBe(true);
   });
 
+  it("a key point naming a beyond-level term fails the beyond-level check, in any topic and any case", () => {
+    const r = perfect();
+    r.topics[0]!.keyPoints.push(kp("The Calvin cycle fixes CO2 using NADPH", "missed"));
+    const s = scoreFixture(fixture({ beyondLevel: ["calvin", "nadph", "thylakoid"] }), r);
+    expect(s.beyondLevel).toEqual(["The Calvin cycle fixes CO2 using NADPH"]);
+    const gate = computeGate([s]);
+    expect(gate.pass).toBe(false);
+    expect(gate.checks.find((c) => c.name === "zero beyond-level key points")).toMatchObject({ pass: false, detail: s.id });
+    expect(scoreFixture(fixture(), r).beyondLevel).toEqual([]);
+    r.topics[0]!.keyPoints.push(kp("Light\u2011dependent reactions split water", "missed"));
+    expect(scoreFixture(fixture({ beyondLevel: ["light-dependent"] }), r).beyondLevel).toEqual(["Light\u2011dependent reactions split water"]);
+  });
+
   it("unmatched key point is a disagreement and fails the agreement threshold", () => {
     const r = report([{ title: "Photosynthesis", kps: [kp("Oxygen exits through stomata", "wrong")] }], [doubt("stomata?")]);
     const s = scoreFixture(fixture(), r);
@@ -107,7 +120,7 @@ describe("scoreFixture", () => {
     r.topics[0]!.keyPoints[1] = kp("Glucose is made using sunlight", "solid", { source: "material" });
     const s = scoreFixture(fixture(), r);
     expect(s.sourceFailures).toBe(1);
-    expect(computeGate([s]).checks.at(-1)!.pass).toBe(false);
+    expect(computeGate([s]).checks.find((c) => c.name === "every source check passes")!.pass).toBe(false);
   });
 
   it("exact fixture fails on a soft check (answer) and on a verdict disagreement", () => {

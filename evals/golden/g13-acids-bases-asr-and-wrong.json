@@ -14,6 +14,7 @@
     "Jaise H C L aur N A O H milte hain."
   ],
   "material": null,
+  "beyondLevel": ["bronsted", "brønsted", "lowry", "lewis", "conjugate", "pka", "buffer"],
   "expected": {
     "status": "complete",
     "topics": [

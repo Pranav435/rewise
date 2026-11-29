@@ -12,6 +12,7 @@
   ],
   "material": null,
   "exact": true,
+  "beyondLevel": ["calvin", "nadph", "thylakoid", "stroma", "rubisco", "photosystem", "light-dependent", "light dependent", "light-independent", "light independent", "dark reaction"],
   "expected": {
     "status": "complete",
     "topics": [

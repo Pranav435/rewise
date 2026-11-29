@@ -13,6 +13,7 @@
   ],
   "material": null,
   "noWrong": true,
+  "beyondLevel": ["sinoatrial", "sa node", "av node", "atrioventricular node", "bundle of his", "purkinje", "chordae", "papillary", "tricuspid", "bicuspid", "mitral", "cardiac cycle", "ecg"],
   "expected": {
     "status": "complete",
     "topics": [
