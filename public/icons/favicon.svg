@@ -1,15 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <title>Rewise</title>
-  <rect id="bg" width="512" height="512" rx="112" fill="#1c1a17"/>
+  <rect id="bg" width="512" height="512" rx="112" fill="#1d1a33"/>
   <g id="mark">
-    <rect x="76" y="100" width="360" height="244" rx="72" fill="#f6f5f1"/>
-    <path d="M122 330V412L220 336Z" fill="#f6f5f1" stroke="#f6f5f1" stroke-width="12" stroke-linejoin="round"/>
-    <g fill="#2b45c4">
-      <rect x="133" y="194" width="30" height="56" rx="15"/>
-      <rect x="187" y="166" width="30" height="112" rx="15"/>
-      <rect x="241" y="146" width="30" height="152" rx="15"/>
-      <rect x="295" y="174" width="30" height="96" rx="15"/>
-      <rect x="349" y="198" width="30" height="48" rx="15"/>
+    <path d="M96 168a72 72 0 0 1 72-72h176a72 72 0 0 1 72 72v120a72 72 0 0 1-72 72H230l-92 70v-72a72 72 0 0 1-42-66z" fill="#f3a712"/>
+    <g stroke="#1d1a33" stroke-width="30" stroke-linecap="round" fill="none">
+      <path d="M180 204v56"/>
+      <path d="M232 172v120"/>
+      <path d="M284 188v88"/>
+      <path d="M336 214v36"/>
     </g>
   </g>
 </svg>

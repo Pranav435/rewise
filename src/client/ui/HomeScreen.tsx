@@ -4,21 +4,31 @@ import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings, SessionRecord } from "@shared/storage";
 import { useMaterialState, useMemory, useOrphan, useSessionController } from "../session/context";
 import { MemoryCard } from "./memory/MemoryCards";
-import { IconBack, IconChevron, IconMic, IconTurn } from "./icons";
+import {
+  ArtDoubt,
+  ArtMarks,
+  ArtSpeak,
+  IconBack,
+  IconChevron,
+  IconMic,
+  IconMissed,
+  IconSolid,
+  IconWrong,
+} from "./icons";
 import { closeHomeSubview, isHomeSubviewOpen, openHomeSubview, subscribeHomeSubview } from "./navigation";
 import { SessionRows } from "./history/SessionList";
 import { useDeleteSession } from "./history/useDeleteSession";
 import { useSessionHistory } from "./history/useSessionHistory";
 import { UpdateReady } from "./install/UpdateReady";
-import { SOURCE_FILE_INPUT_ID, SourcesPanel } from "./workspace/SourcesPanel";
-import { StudioPanel } from "./workspace/StudioPanel";
+import { NotesPanel } from "./workspace/NotesPanel";
+import { ToolsPanel } from "./workspace/ToolsPanel";
 import { LogoMark, Workspace, useWorkspace } from "./workspace/Workspace";
 
 /**
  * index.html paints a static copy of this screen's first frame (#shell-note is its privacy note, hidden by an
  * inline script once the student has dismissed it). The flag below lets React's first frame and the shell agree
  * before IndexedDB answers, so nothing shifts when React takes over. Anything that waits on IndexedDB (the class
- * chip, the sessions list) renders where it cannot push the shell's content down.
+ * chip, the sample preview, the sessions list) renders where it cannot push the shell's content down.
  */
 const HOME_ROWS = 3;
 const NOTE_SEEN_KEY = "rewise:privacy-note-seen";
@@ -86,45 +96,71 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
   );
 }
 
-/** NotebookLM-style suggestion cards. Each one is a real action, never a canned prompt. */
-function Suggestions({ onSample, onLast }: { onSample: (() => void) | null; onLast: (() => void) | null }) {
-  const controller = useSessionController();
-  const ws = useWorkspace();
+/** The three real steps of a session, each with its own small illustration. */
+function Steps() {
   return (
-    <div className="suggestions">
-      <button type="button" className="suggestion" onClick={() => controller.start()}>
-        <span>Explain a topic out loud</span>
-        <IconTurn />
-      </button>
-      {onSample && (
-        <button type="button" className="suggestion" onClick={onSample}>
-          <span>See a sample report</span>
-          <IconTurn />
-        </button>
-      )}
-      {onLast && (
-        <button type="button" className="suggestion" onClick={onLast}>
-          <span>Open your last report</span>
-          <IconTurn />
-        </button>
-      )}
-      <button
-        type="button"
-        className="suggestion"
-        onClick={() => {
-          ws.show("sources");
-          document.getElementById(SOURCE_FILE_INPUT_ID)?.click();
-        }}
-      >
-        <span>Add notes to check against</span>
-        <IconTurn />
-      </button>
+    <div className="steps-strip">
+      <div className="step">
+        <ArtSpeak />
+        <span className="step__n">1</span>
+        <span className="step__title">Explain out loud</span>
+        <span className="step__text">Phone on the desk, talk the topic through</span>
+      </div>
+      <div className="step">
+        <ArtDoubt />
+        <span className="step__n">2</span>
+        <span className="step__title">Say “doubt”</span>
+        <span className="step__text">Park a question and keep going</span>
+      </div>
+      <div className="step">
+        <ArtMarks />
+        <span className="step__n">3</span>
+        <span className="step__title">Get marked</span>
+        <span className="step__text">See what was solid and what to fix</span>
+      </div>
     </div>
   );
 }
 
-/** The Start bar docked under the main panel (on phones, above the tab bar on every tab). */
-function StartBar({ startIntent, startRef }: { startIntent: boolean; startRef: React.RefObject<HTMLButtonElement | null> }) {
+/** Before any session: a small live preview of the bundled sample report. */
+function SamplePreview({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" className="preview-card" aria-label="See a sample report" onClick={onOpen}>
+      <span className="preview-card__kicker">Sample report</span>
+      <span className="preview-card__title">Photosynthesis</span>
+      <span className="preview-card__band band--1">
+        <span className="band-pill">Getting there</span>
+        <span className="bar">
+          <span className="bar__fill preview-card__fill" />
+        </span>
+      </span>
+      <span className="preview-card__marks">
+        <span className="preview-mark preview-mark--solid">
+          <IconSolid />
+          Glucose from carbon dioxide and water
+        </span>
+        <span className="preview-mark preview-mark--missed">
+          <IconMissed />
+          What chlorophyll does
+        </span>
+        <span className="preview-mark preview-mark--wrong">
+          <IconWrong />
+          Where the oxygen leaves the plant
+        </span>
+      </span>
+      <span className="preview-card__cta">See a sample report</span>
+    </button>
+  );
+}
+
+/** The Start bar docked under the main area (on phones, above the tab bar on every tab). */
+function StartBar({
+  startIntent,
+  startRef,
+}: {
+  startIntent: boolean;
+  startRef: React.RefObject<HTMLButtonElement | null>;
+}) {
   const controller = useSessionController();
   const material = useMaterialState();
   const ws = useWorkspace();
@@ -136,13 +172,13 @@ function StartBar({ startIntent, startRef }: { startIntent: boolean; startRef: R
         </p>
       )}
       {material.status === "ready" && (
-        <button type="button" className="start-bar__source" onClick={() => ws.show("sources")}>
-          1 source attached
+        <button type="button" className="start-bar__note" onClick={() => ws.show("notes")}>
+          1 note attached
         </button>
       )}
       <button
         type="button"
-        className="btn btn--primary start-btn"
+        className="btn btn--primary btn--brand start-btn"
         ref={startRef}
         aria-describedby={startIntent ? "start-hint" : undefined}
         onClick={() => controller.start()}
@@ -270,7 +306,6 @@ export default function HomeScreen() {
       </span>
     </button>
   );
-  const lastSession = sessions && sessions.length > 0 ? sessions[0]! : null;
 
   const main = allView ? (
     <div className="ws-main">
@@ -315,49 +350,44 @@ export default function HomeScreen() {
           </div>
         </section>
       )}
-      <div className="welcome">
-        <span className="welcome__icon" aria-hidden="true">
-          <IconMic />
-        </span>
-        <h2 className="welcome__title">Let's start your session</h2>
-        <p className="welcome__lede">
-          Explain a topic out loud in any mix of Hindi and English. Rewise listens, then shows what you know and
-          where the gaps are.
+      <section className="hero-card" aria-labelledby="hero-h">
+        <h2 id="hero-h" className="hero-card__title">
+          What are you explaining today?
+        </h2>
+        <p className="hero-card__lede">
+          Speak in any mix of Hindi and English. Rewise listens, then marks what you know and where the gaps are.
         </p>
         {config?.speech === "mock" && <p className="demo-chip">Demo mode: speech is simulated</p>}
-        <p className="welcome__ask">What would you like to do?</p>
-        {/* Rendered once IndexedDB answers, below the shell's content, so nothing above it shifts. */}
-        {sessions && (
-          <Suggestions
-            onSample={sessions.length === 0 ? () => controller.openSampleReport() : null}
-            onLast={lastSession ? () => void openSession(lastSession) : null}
-          />
-        )}
-      </div>
-      {sessions && sessions.length > 0 && (
-        <section aria-labelledby="sessions-heading" className="sessions">
-          <h2 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
-            Your sessions
-          </h2>
-          <SessionRows
-            sessions={sessions.slice(0, HOME_ROWS)}
-            reports={history.reports}
-            now={history.now}
-            onOpen={(s) => void openSession(s)}
-            onDelete={del.request}
-          />
-          {sessions.length > HOME_ROWS && (
-            <button type="button" className="btn btn--outline btn--block" ref={seeAllRef} onClick={openHomeSubview}>
-              See all sessions
-            </button>
-          )}
-        </section>
-      )}
+      </section>
+      <Steps />
+      {/* Rendered once IndexedDB answers, below the shell's content, so nothing above it shifts. */}
+      {sessions && sessions.length === 0 && <SamplePreview onOpen={() => controller.openSampleReport()} />}
       {/* After the first session (or once there are notes), so first launch stays short. */}
-      <MemoryCard visible={memory.loaded && ((!!sessions && sessions.length > 0) || memory.notes.length > 0)} />
+      <MemoryCard visible={memory.loaded && ((!!sessions && sessions.length > 0) || memory.items.length > 0)} />
       <UpdateReady />
     </div>
   );
+
+  const recents =
+    !allView && sessions && sessions.length > 0 ? (
+      <section aria-labelledby="sessions-heading" className="sessions">
+        <h2 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
+          Your sessions
+        </h2>
+        <SessionRows
+          sessions={sessions.slice(0, HOME_ROWS)}
+          reports={history.reports}
+          now={history.now}
+          onOpen={(s) => void openSession(s)}
+          onDelete={del.request}
+        />
+        {sessions.length > HOME_ROWS && (
+          <button type="button" className="btn btn--outline btn--block" ref={seeAllRef} onClick={openHomeSubview}>
+            See all sessions
+          </button>
+        )}
+      </section>
+    ) : undefined;
 
   return (
     <>
@@ -379,8 +409,9 @@ export default function HomeScreen() {
         main={main}
         mainLabel="Session"
         mainIcon={<IconMic />}
-        sources={<SourcesPanel mode="home" />}
-        studio={<StudioPanel report={null} />}
+        notes={<NotesPanel mode="home" />}
+        tools={<ToolsPanel report={null} />}
+        recents={recents}
         dock={allView ? undefined : <StartBar startIntent={startIntent} startRef={startRef} />}
         dockOnAllTabs
         followMaterial="home"

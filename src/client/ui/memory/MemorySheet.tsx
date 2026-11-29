@@ -3,11 +3,11 @@ import { MAX_TOLD_MEMORIES, MEMORY_KIND_LABELS, MEMORY_KIND_ORDER, MEMORY_TEXT_M
 import { useMemory, useSessionController } from "../../session/context";
 import { Sheet } from "../Sheet";
 import { announce } from "../announce";
-import { NoteList } from "./NoteList";
+import { MemoryList, memoriesCount } from "./MemoryList";
 
 /**
- * "What Rewise knows about you": every note, grouped by kind, each with Forget; a switch to stop learning and using
- * them; a field to add a note in the student's own words; and Forget everything.
+ * "What Rewise knows about you": every memory, grouped by kind, each with Forget; a switch to stop learning and using
+ * them; a field to add one in the student's own words; and Forget everything.
  */
 export function MemorySheet({ onClose }: { onClose: () => void }) {
   const controller = useSessionController();
@@ -27,9 +27,10 @@ export function MemorySheet({ onClose }: { onClose: () => void }) {
     else if (wasConfirming.current) forgetEverythingRef.current?.focus({ preventScroll: true });
     wasConfirming.current = confirming;
   }, [confirming]);
-  const told = memory.notes.filter((m) => m.source === "student").length;
-  const groups = MEMORY_KIND_ORDER.map((kind) => ({ kind, notes: memory.notes.filter((m) => m.kind === kind) })).filter(
-    (g) => g.notes.length > 0,
+  const n = memory.items.length;
+  const told = memory.items.filter((m) => m.source === "student").length;
+  const groups = MEMORY_KIND_ORDER.map((kind) => ({ kind, items: memory.items.filter((m) => m.kind === kind) })).filter(
+    (g) => g.items.length > 0,
   );
 
   async function toggle(enabled: boolean) {
@@ -49,9 +50,9 @@ export function MemorySheet({ onClose }: { onClose: () => void }) {
       await controller.memory.add(draft);
       setDraft("");
       setError(null);
-      announce("Note added.");
+      announce("Rewise will remember that.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Rewise couldn't add that note.");
+      setError(err instanceof Error ? err.message : "Rewise couldn't add that.");
     } finally {
       setBusy(false);
     }
@@ -73,8 +74,8 @@ export function MemorySheet({ onClose }: { onClose: () => void }) {
     <Sheet title="What Rewise knows about you" onClose={onClose}>
       <div className="memory">
         <p className="small">
-          Rewise notes how you talk, explain and study, so its fixes, answers and recaps sound more like you. Notes are
-          kept on this phone and sent only when Rewise writes something for you.
+          Rewise remembers how you talk, explain and study, so its fixes, answers and recaps sound more like you. What it
+          remembers stays on this phone and is sent only when Rewise writes something for you.
         </p>
 
         <label className="switch">
@@ -91,29 +92,29 @@ export function MemorySheet({ onClose }: { onClose: () => void }) {
         <p id={`${id}-state`} className="small muted">
           {memory.enabled
             ? "Rewise learns after each session and uses what it knows."
-            : "Rewise isn't learning or using these notes. They stay until you forget them."}
+            : "Rewise isn't learning anything new or using what it remembers. It all stays until you forget it."}
         </p>
 
         <h3 ref={headingRef} tabIndex={-1} className="memory__heading">
-          {memory.notes.length === 0 ? "No notes yet" : memory.notes.length === 1 ? "1 note" : `${memory.notes.length} notes`}
+          {n === 0 ? "Nothing yet" : memoriesCount(n)}
         </h3>
-        {memory.notes.length === 0 && (
+        {n === 0 && (
           <p className="small muted">After your next session, what Rewise notices about you shows up here.</p>
         )}
         {groups.map((g) => (
           <div key={g.kind} className="memory__group">
             <h4 className="memory__kind">{MEMORY_KIND_LABELS[g.kind]}</h4>
-            <NoteList notes={g.notes} fallbackFocus={() => headingRef.current} />
+            <MemoryList items={g.items} fallbackFocus={() => headingRef.current} />
           </div>
         ))}
 
         <form className="link-field" onSubmit={add} noValidate>
-          <label htmlFor={`${id}-note`} className="link-field__label">
+          <label htmlFor={`${id}-own`} className="link-field__label">
             Tell Rewise something about how you study
           </label>
           <div className="link-field__row">
             <input
-              id={`${id}-note`}
+              id={`${id}-own`}
               className="link-field__input"
               type="text"
               autoComplete="off"
@@ -128,7 +129,7 @@ export function MemorySheet({ onClose }: { onClose: () => void }) {
               }}
             />
             <button type="submit" className="btn btn--outline" aria-disabled={busy || undefined}>
-              Add note
+              Remember this
             </button>
           </div>
           {error && (
@@ -137,15 +138,15 @@ export function MemorySheet({ onClose }: { onClose: () => void }) {
             </p>
           )}
           {told >= MAX_TOLD_MEMORIES && (
-            <p className="small muted">You have added {MAX_TOLD_MEMORIES} notes. Forget one to add another.</p>
+            <p className="small muted">You've added {MAX_TOLD_MEMORIES} of your own. Forget one to add another.</p>
           )}
         </form>
 
-        {memory.notes.length > 0 &&
+        {n > 0 &&
           (confirming ? (
             <div className="memory__confirm">
               <p className="small" id={`${id}-confirm`}>
-                Forget all {memory.notes.length === 1 ? "1 note" : `${memory.notes.length} notes`}? This can't be undone.
+                Forget all {memoriesCount(n)}? This can't be undone.
               </p>
               <div className="row">
                 <button type="button" className="btn btn--danger" aria-describedby={`${id}-confirm`} onClick={() => void forgetAll()}>

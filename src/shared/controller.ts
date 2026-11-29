@@ -80,7 +80,7 @@ export interface SessionController {
   discardOrphan(): void;
 
   /**
-   * What Rewise knows about the student (src/shared/memory.ts). The notes belong to the current owner: this device
+   * What Rewise knows about the student (src/shared/memory.ts). The memories belong to the current owner: this device
    * today, a signed-in account once sign-in exists; the UI never needs to know which.
    */
   memory: {
@@ -124,12 +124,12 @@ export type LearningState =
   | "failed";
 
 export interface MemorySnapshot {
-  /** Off: Rewise neither learns new notes nor uses the ones it has. */
+  /** Off: Rewise neither learns anything new nor uses what it remembers. */
   enabled: boolean;
-  /** False until the notes have been read from the phone. */
+  /** False until the memories have been read from the phone. */
   loaded: boolean;
   /** Most recently updated first. */
-  notes: readonly Memory[];
+  items: readonly Memory[];
   /** Sessions learned from (or waiting) in this run, by session id. */
   learning: Readonly<Record<string, LearningState>>;
 }

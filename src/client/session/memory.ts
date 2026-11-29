@@ -93,7 +93,7 @@ export type MemoryEngine = SessionController["memory"] & {
 
 export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
   const owner = DEVICE_OWNER;
-  let snap: MemorySnapshot = { enabled: DEFAULT_MEMORY_PREFS.enabled, loaded: false, notes: [], learning: {} };
+  let snap: MemorySnapshot = { enabled: DEFAULT_MEMORY_PREFS.enabled, loaded: false, items: [], learning: {} };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<MemorySnapshot>): void => {
     snap = { ...snap, ...patch };
@@ -121,7 +121,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
   async function write(change: MemoryChange): Promise<void> {
     if (change.put.length === 0 && change.remove.length === 0) return;
     await deps.memories.writeMemories(owner, change);
-    set({ notes: withChange(snap.notes, change) });
+    set({ items: withChange(snap.items, change) });
   }
 
   const markLearning = (sessionId: string, learning: "done" | "skipped"): Promise<void> =>
@@ -148,7 +148,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
         segments,
         report,
         ...(record.language ? { language: record.language } : {}),
-        memories: snap.notes.slice(0, MAX_MEMORIES).map(({ id, kind, text, source }) => ({ id, kind, text, source })),
+        memories: snap.items.slice(0, MAX_MEMORIES).map(({ id, kind, text, source }) => ({ id, kind, text, source })),
       });
       const outcome = await withNotes(async (): Promise<"done" | "skipped" | "deleted"> => {
         if (deps.isDeleted(sessionId)) return "deleted";
@@ -160,7 +160,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
             (o) => !forgottenInFlight.some((f) => f.id === o.sameAs || sameNote(f, o)),
           ),
         };
-        const result = applyLearning(snap.notes, fresh, sessionId, deps.now(), deps.randomId);
+        const result = applyLearning(snap.items, fresh, sessionId, deps.now(), deps.randomId);
         await write(result);
         return "done";
       });
@@ -228,7 +228,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
           return [] as Memory[];
         }),
       ]);
-      set({ enabled: prefs.enabled, notes, loaded: true });
+      set({ enabled: prefs.enabled, items: notes, loaded: true });
     },
 
     learningAtStop: () => (snap.enabled ? "pending" : "skipped"),
@@ -243,12 +243,12 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
 
     forgetSession: (sessionId) =>
       withNotes(async () => {
-        await write(forgetSession(snap.notes, sessionId, deps.now()));
+        await write(forgetSession(snap.items, sessionId, deps.now()));
       }).catch((e: unknown) => deps.log("could not forget the session's notes", e)),
 
     async studentContext(sessionId, topics) {
       if (!snap.enabled || isSample(sessionId)) return undefined;
-      const memories = promptMemories(snap.notes).slice(0, MAX_MEMORIES);
+      const memories = promptMemories(snap.items).slice(0, MAX_MEMORIES);
       const records = await listSessions();
       const usual = usualLanguage(records, sessionId);
       const history = topics?.length ? topicHistory(topics, await findEarlier(sessionId, topics, records), deps.now()) : [];
@@ -279,11 +279,11 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
         const text = input.replace(/\s+/g, " ").trim();
         if (!text) throw new Error("Write something first.");
         if (text.length > MEMORY_TEXT_MAX) throw new Error(`Keep it under ${MEMORY_TEXT_MAX} characters.`);
-        if (snap.notes.filter((m) => m.source === "student").length >= MAX_TOLD_MEMORIES) {
-          throw new Error(`You can add up to ${MAX_TOLD_MEMORIES} notes. Forget one to add another.`);
+        if (snap.items.filter((m) => m.source === "student").length >= MAX_TOLD_MEMORIES) {
+          throw new Error(`You can add up to ${MAX_TOLD_MEMORIES} of your own. Forget one to add another.`);
         }
-        if (snap.notes.some((m) => m.source === "student" && m.text.toLowerCase() === text.toLowerCase())) {
-          throw new Error("Rewise already has that note.");
+        if (snap.items.some((m) => m.source === "student" && m.text.toLowerCase() === text.toLowerCase())) {
+          throw new Error("Rewise already remembers that.");
         }
         const now = deps.now();
         const note: Memory = { id: deps.randomId(), kind: "told", text, source: "student", sessionIds: [], createdAt: now, updatedAt: now };
@@ -292,7 +292,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
 
     forget: (id) =>
       withNotes(async () => {
-        const note = snap.notes.find((m) => m.id === id);
+        const note = snap.items.find((m) => m.id === id);
         if (!note) return;
         if (learningCalls > 0) forgottenInFlight.push(note);
         await write({ put: [], remove: [id] });
@@ -302,7 +302,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
       withNotes(async () => {
         forgetAllEpoch++;
         await deps.memories.clearMemories(owner);
-        set({ notes: [] });
+        set({ items: [] });
         // "Everything" includes what Rewise was about to learn from sessions already recorded.
         const waiting = (await listSessions()).filter((r) => mine(r) && r.learning === "pending");
         await Promise.all(waiting.map((r) => markLearning(r.id, "skipped")));

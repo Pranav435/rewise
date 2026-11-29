@@ -903,7 +903,7 @@ describe("memory: learning about the student", () => {
     expect(h.learnCalls[0]).toMatchObject({ level: "class-10", report: { sessionId: id }, memories: [] });
     expect(h.learnCalls[0]!.segments.map((s) => s.text)).toEqual([LONG]);
     expect(h.learnCalls[0]!.language?.mix.map((m) => m.lang).sort()).toEqual(["en", "hi"]);
-    const notes = h.controller.memory.get().notes;
+    const notes = h.controller.memory.get().items;
     expect(notes).toEqual([expect.objectContaining({ kind: "speaking", text: note.text, source: "learned", sessionIds: [id] })]);
     expect(await h.repo.listMemories("device")).toEqual(notes);
     expect((await h.repo.getSession(id))?.learning).toBe("done");
@@ -959,7 +959,7 @@ describe("memory: learning about the student", () => {
     await h.controller.memory.forgetAll();
     release();
     await learned(h, id);
-    expect(h.controller.memory.get().notes).toEqual([]);
+    expect(h.controller.memory.get().items).toEqual([]);
     expect((await h.repo.getSession(id))?.learning).toBe("skipped");
   });
 
@@ -973,7 +973,7 @@ describe("memory: learning about the student", () => {
     await h.controller.memory.setEnabled(false);
     release();
     await learned(h, id);
-    expect(h.controller.memory.get().notes).toEqual([]);
+    expect(h.controller.memory.get().items).toEqual([]);
     expect((await h.repo.getSession(id))?.learning).toBe("skipped");
   });
 
@@ -1003,7 +1003,7 @@ describe("memory: learning about the student", () => {
     fail = false;
     h.setOnline(true);
     await vi.waitFor(() => expect(h.controller.memory.get().learning[id]).toBe("done"));
-    expect(h.controller.memory.get().notes).toHaveLength(1);
+    expect(h.controller.memory.get().items).toHaveLength(1);
   });
 
   it("deleting a session forgets what Rewise learned only from it", async () => {
@@ -1011,9 +1011,9 @@ describe("memory: learning about the student", () => {
     await h.controller.ready;
     const id = await sessionToReport(h);
     await learned(h, id);
-    expect(h.controller.memory.get().notes).toHaveLength(1);
+    expect(h.controller.memory.get().items).toHaveLength(1);
     await h.controller.history.delete(id);
-    expect(h.controller.memory.get().notes).toEqual([]);
+    expect(h.controller.memory.get().items).toEqual([]);
     expect(await h.repo.listMemories("device")).toEqual([]);
   });
 
@@ -1021,16 +1021,16 @@ describe("memory: learning about the student", () => {
     const h = setup();
     await h.controller.ready;
     await h.controller.memory.add("  I'm preparing for the   Class 10 boards ");
-    expect(h.controller.memory.get().notes).toEqual([expect.objectContaining({ kind: "told", source: "student", text: "I'm preparing for the Class 10 boards", sessionIds: [] })]);
+    expect(h.controller.memory.get().items).toEqual([expect.objectContaining({ kind: "told", source: "student", text: "I'm preparing for the Class 10 boards", sessionIds: [] })]);
     await expect(h.controller.memory.add("   ")).rejects.toThrow("Write something first.");
-    await expect(h.controller.memory.add("i'm preparing for the class 10 boards")).rejects.toThrow("already has that note");
+    await expect(h.controller.memory.add("i'm preparing for the class 10 boards")).rejects.toThrow("already remembers that");
     for (let i = 0; i < 7; i++) await h.controller.memory.add(`Note number ${i}`);
-    await expect(h.controller.memory.add("One too many")).rejects.toThrow("up to 8 notes");
-    const first = h.controller.memory.get().notes.at(-1)!;
+    await expect(h.controller.memory.add("One too many")).rejects.toThrow("up to 8 of your own");
+    const first = h.controller.memory.get().items.at(-1)!;
     await h.controller.memory.forget(first.id);
-    expect(h.controller.memory.get().notes).toHaveLength(7);
+    expect(h.controller.memory.get().items).toHaveLength(7);
     await h.controller.memory.forgetAll();
-    expect(h.controller.memory.get().notes).toEqual([]);
+    expect(h.controller.memory.get().items).toEqual([]);
     expect(await h.repo.listMemories("device")).toEqual([]);
   });
 

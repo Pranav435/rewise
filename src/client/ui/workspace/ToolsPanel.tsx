@@ -5,16 +5,16 @@ import { BAND_NAMES } from "@shared/meter";
 import {
   IconAnswer,
   IconHeadphones,
+  IconLock,
   IconPaperclip,
   IconPen,
   IconPractice,
   IconShare,
-  IconStudio,
   VerdictIcon,
 } from "../icons";
 import { Sheet } from "../Sheet";
 import { shareReportAsText } from "../share/ShareReportButton";
-import { SOURCE_FILE_INPUT_ID } from "./SourcesPanel";
+import { NOTES_FILE_INPUT_ID } from "./NotesPanel";
 import { PanelHead, useWorkspace } from "./Workspace";
 
 type ResourceSpec = import("../ResourceSheet").ResourceSpec;
@@ -24,16 +24,17 @@ interface Tool {
   key: ToolKey;
   /** Distinct from the in-report buttons ("Exam-ready answer: …", "Fix this gap", …) so names never clash. */
   label: string;
-  tone: "blue" | "pink" | "green" | "orange" | "teal" | "violet";
+  desc: string;
+  tone: "sky" | "rose" | "mint" | "peach" | "lilac" | "butter";
   Icon: ComponentType<SVGProps<SVGSVGElement>>;
 }
 const TOOLS: Tool[] = [
-  { key: "recap", label: "Audio recap", tone: "blue", Icon: IconHeadphones },
-  { key: "exam", label: "Exam answer", tone: "pink", Icon: IconAnswer },
-  { key: "practice", label: "Practice quiz", tone: "green", Icon: IconPractice },
-  { key: "gaps", label: "Gap fixes", tone: "orange", Icon: IconPen },
-  { key: "notes", label: "Notes check", tone: "teal", Icon: IconPaperclip },
-  { key: "share", label: "Share", tone: "violet", Icon: IconShare },
+  { key: "recap", label: "Audio recap", desc: "Two minutes, read aloud", tone: "sky", Icon: IconHeadphones },
+  { key: "exam", label: "Exam answer", desc: "Your topic as a written answer", tone: "rose", Icon: IconAnswer },
+  { key: "practice", label: "Practice quiz", desc: "Questions on your gaps only", tone: "mint", Icon: IconPractice },
+  { key: "gaps", label: "Gap fixes", desc: "A short fix for each gap", tone: "peach", Icon: IconPen },
+  { key: "notes", label: "Notes check", desc: "Re-check with your notes", tone: "lilac", Icon: IconPaperclip },
+  { key: "share", label: "Share", desc: "Send the report as text", tone: "butter", Icon: IconShare },
 ];
 
 interface Props {
@@ -54,10 +55,10 @@ interface Choice {
 }
 
 /**
- * Studio, after NotebookLM: one tile per study tool made from the report. Tools that work on one topic
- * (exam answer, practice quiz, gap fix) open straight away when there is one choice, and ask otherwise.
+ * Study tools made from a report. Tools that work on one topic (exam answer, practice quiz, gap fix)
+ * open straight away when there is one choice, and ask otherwise.
  */
-export function StudioPanel({ report, canRecap = false, canCheckNotes = false, level, onOpen }: Props) {
+export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, level, onOpen }: Props) {
   const ws = useWorkspace();
   const [chooser, setChooser] = useState<{ title: string; choices: Choice[]; trigger: HTMLButtonElement } | null>(
     null,
@@ -114,8 +115,8 @@ export function StudioPanel({ report, canRecap = false, canCheckNotes = false, l
         pick("Gap fixes", gapChoices, trigger);
         return;
       case "notes":
-        ws.show("sources");
-        window.setTimeout(() => document.getElementById(SOURCE_FILE_INPUT_ID)?.focus(), 0);
+        ws.show("notes");
+        window.setTimeout(() => document.getElementById(NOTES_FILE_INPUT_ID)?.focus(), 0);
         return;
       case "share":
         shareReportAsText(report, level);
@@ -125,44 +126,42 @@ export function StudioPanel({ report, canRecap = false, canCheckNotes = false, l
 
   return (
     <div className="panel">
-      <PanelHead title="Studio" id="studio-h" />
-      <p className="studio-banner">
-        Fixes and recaps come back in your own mix of <span lang="hi">हिन्दी</span> and English
-      </p>
-      <div className="tiles">
-        {TOOLS.map(({ key, label, tone, Icon }) =>
-          report ? (
+      <PanelHead title="Study tools" id="tools-h">
+        {!report && (
+          <span className="locked-note">
+            <IconLock />
+            After your first report
+          </span>
+        )}
+      </PanelHead>
+      <div className="tools">
+        {TOOLS.map(({ key, label, desc, tone, Icon }) => {
+          const body = (
+            <>
+              <span className="tool__icon" aria-hidden="true">
+                <Icon />
+              </span>
+              <span className="tool__label">{label}</span>
+              <span className="tool__desc">{desc}</span>
+            </>
+          );
+          return report ? (
             <button
               key={key}
               type="button"
-              className={`tile tile--${tone}`}
+              className={`tool tool--${tone}`}
               disabled={!enabled[key]}
               onClick={(e) => run(key, e.currentTarget)}
             >
-              <span className="tile__icon" aria-hidden="true">
-                <Icon />
-              </span>
-              {label}
+              {body}
             </button>
           ) : (
-            <div key={key} className={`tile tile--${tone} tile--idle`}>
-              <span className="tile__icon" aria-hidden="true">
-                <Icon />
-              </span>
-              {label}
+            <div key={key} className={`tool tool--${tone} tool--locked`}>
+              {body}
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
-      {!report && (
-        <div className="empty">
-          <IconStudio className="empty__icon" />
-          <p className="empty__title">Studio output will appear here</p>
-          <p className="small muted">
-            After a session, turn your report into an audio recap, an exam-ready answer, a practice quiz or a gap fix.
-          </p>
-        </div>
-      )}
 
       {chooser && (
         <Sheet title={chooser.title} subtitle="Choose one" onClose={() => setChooser(null)}>

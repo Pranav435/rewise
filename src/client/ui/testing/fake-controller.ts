@@ -24,7 +24,7 @@ export interface FakeController extends SessionController {
     voiceRequests: RecapSpeechRequest[];
     deleted: string[];
     memoryEnabled: boolean[];
-    notesAdded: string[];
+    memoriesAdded: string[];
     forgotten: string[];
     forgotAll: number;
   };
@@ -63,7 +63,7 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
   const materialListeners = new Set<() => void>();
   const orphanListeners = new Set<() => void>();
   const memoryListeners = new Set<() => void>();
-  let memory: MemorySnapshot = { enabled: true, loaded: true, notes: [], learning: {} };
+  let memory: MemorySnapshot = { enabled: true, loaded: true, items: [], learning: {} };
   const notify = (set: Set<() => void>) => set.forEach((l) => l());
 
   const c: FakeController = {
@@ -84,7 +84,7 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       voiceRequests: [],
       deleted: [],
       memoryEnabled: [],
-      notesAdded: [],
+      memoriesAdded: [],
       forgotten: [],
       forgotAll: 0,
     },
@@ -100,17 +100,17 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
         c.setMemory({ enabled });
       },
       async add(text) {
-        c.calls.notesAdded.push(text);
-        const note = { id: `told-${c.calls.notesAdded.length}`, kind: "told" as const, text, source: "student" as const, sessionIds: [], createdAt: 0, updatedAt: 0 };
-        c.setMemory({ notes: [note, ...memory.notes] });
+        c.calls.memoriesAdded.push(text);
+        const note = { id: `told-${c.calls.memoriesAdded.length}`, kind: "told" as const, text, source: "student" as const, sessionIds: [], createdAt: 0, updatedAt: 0 };
+        c.setMemory({ items: [note, ...memory.items] });
       },
       async forget(id) {
         c.calls.forgotten.push(id);
-        c.setMemory({ notes: memory.notes.filter((m) => m.id !== id) });
+        c.setMemory({ items: memory.items.filter((m) => m.id !== id) });
       },
       async forgetAll() {
         c.calls.forgotAll++;
-        c.setMemory({ notes: [] });
+        c.setMemory({ items: [] });
       },
       earlierResults: async () => c.earlier,
     },

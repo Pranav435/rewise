@@ -112,12 +112,8 @@ _Avoid_: Document, file, source, notes (on its own)
 ## Memory
 
 **Memory**:
-What Rewise knows about one student across sessions: their notes, kept on the phone, and the switch that turns learning on or off.
-_Avoid_: Profile, personalisation, history (that is the list of sessions)
-
-**Note**:
-One short fact in memory about how the student talks, explains or studies, learned from their sessions or written by the student themselves. Each note has a kind: how you talk, how you explain, what you're studying, your world, what you do well, what trips you up, words Rewise mishears, what you told Rewise.
-_Avoid_: Memory (for one item), insight, fact
+What Rewise knows about one student across sessions, kept on the phone, and the switch that turns learning on or off. Also one item of it ("a memory"): a short fact about how the student talks, explains or studies, learned from their sessions or written by the student. Each has a kind: how you talk, how you explain, what you're studying, your world, what you do well, what trips you up, words Rewise mishears, what you told Rewise. The prompts call them notes.
+_Avoid_: Note (the Notes area is the student's study material), profile, personalisation, history (that is the list of sessions)
 
 **Owner**:
 Whose notes they are. Today always this device; once sign-in exists (planned, optional), an account.
