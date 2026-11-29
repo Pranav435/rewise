@@ -25,7 +25,7 @@ import {
 } from "@shared/config";
 import { DEFAULT_LEVEL, LevelSchema } from "@shared/level";
 import { LlmError } from "@shared/llm";
-import { DEEPGRAM_LIVE_PARAMS } from "@shared/speech";
+import { deepgramLiveUrl } from "@shared/speech";
 import { joinTranscript } from "@shared/segment";
 import {
   analyseSession,
@@ -178,7 +178,7 @@ export function createApp(options: AppOptions = {}) {
         provider: "deepgram",
         token: grant.access_token,
         expiresAt: Math.floor(now() + ttlMs),
-        url: `wss://api.deepgram.com/v1/listen?${new URLSearchParams(DEEPGRAM_LIVE_PARAMS).toString()}`,
+        url: deepgramLiveUrl(),
       };
       return c.json(body);
     } catch {

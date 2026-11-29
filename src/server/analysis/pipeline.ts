@@ -6,10 +6,10 @@
 import { applyEvidenceChecks, locateQuote, normaliseText } from "../../core/evidence";
 import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
-import { languageProfile, languageProfileOfText, pickLanguage, shareOf } from "../../core/language";
+import { languageProfile, languageProfileOfText, pickLanguage } from "../../core/language";
 import { cleanNoteText, sameNote } from "../../core/memory";
 import { PlainTextFilter } from "../../core/plain-text";
-import { MIN_LANGUAGE_SHARE, VOICE_SCRIPTS, isRecapVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
+import { VOICE_SCRIPTS, isRecapVoiceLang, ownScriptVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
 import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
 import type {
   AnalyseRequest,
@@ -782,9 +782,11 @@ export async function* streamResourceText(
 // ------------------------------------------------------------------ recap speech script
 
 /**
- * Which voice reads the recap, and the script it reads (null: the text is read as written). The recap text itself
- * decides when it holds Hindi or a non-Latin script; the session's measured mix decides between Latin-script
- * languages (Spanish, French, ...), which the text alone cannot tell apart from English.
+ * Which voice reads the recap, and the script it reads (null: the text is read as written). The recap is written in
+ * Roman script (decision 10). Romanised Hindi shows in the text itself, so for Hindi the text decides (an all-English
+ * recap gets the English voice); Romanised Tamil, Bengali and the rest read as English to the text alone, so the
+ * session's measured mix names them, as it names Latin-script languages (Spanish, French, ...). A recap written in an
+ * Indian script names its language either way.
  */
 export function recapVoice(request: RecapSpeechRequest): { lang: RecapVoiceLang; script: string | null } {
   const text = languageProfileOfText(request.paragraphs.flat().join(" "));
@@ -794,7 +796,12 @@ export function recapVoice(request: RecapSpeechRequest): { lang: RecapVoiceLang;
     const latin = request.paragraphs.some((p) => p.some((s) => /\p{Script=Latin}/u.test(s)));
     return { lang, script: script && latin ? script : null };
   };
-  if (shareOf(text, "hi") >= MIN_LANGUAGE_SHARE) return withScript("hi");
+  const spokenOwn = ownScriptVoiceLang(request.language);
+  // Before the text: Romanised Marathi or Bengali shares enough words with Romanised Hindi ("ki", "ka", "nahi") to
+  // look like Hindi.
+  if (spokenOwn && spokenOwn !== "hi") return withScript(spokenOwn);
+  const writtenOwn = ownScriptVoiceLang(text);
+  if (writtenOwn) return withScript(writtenOwn);
   const spoken = request.language?.mix[0];
   if (spoken && spoken.lang !== "en" && spoken.share >= 0.5 && isRecapVoiceLang(spoken.lang)) {
     return withScript(spoken.lang);
@@ -888,7 +895,7 @@ function firstWords<T extends { text: string }>(segments: readonly T[], maxWords
  * "You blend Hindi words like mein and aur with English" in 2 of 3 sessions.
  */
 const MIXING = String.raw`\b(?:mix(?:es|ing)?(?!\s+up)|blend(?:s|ing)?|switch(?:es|ing)?|combin(?:e|es|ing))\b`;
-const LANGUAGES = String.raw`\b(?:hindi|english|hinglish|devanagari)\b`;
+const LANGUAGES = String.raw`\b(?:hindi|english|hinglish|devanagari|bengali|bangla|banglish|marathi|gujarati|tamil|tanglish|telugu|tenglish|kannada|kanglish)\b`;
 const LANGUAGE_MIX_NOTE = new RegExp(`${LANGUAGES}[^.,;]*${MIXING}|${MIXING}[^.,;]*${LANGUAGES}`, "i");
 
 /** Every learned note but "hearing" (written by code) talks to the student: "You ...", "Your ...". */

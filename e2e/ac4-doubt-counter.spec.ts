@@ -49,3 +49,9 @@ test("AC4: the word 'doubt' without a question parks nothing", async ({ page }) 
   await page.waitForTimeout(1000);
   await expect(page.getByText(/doubts? parked/)).toHaveCount(0);
 });
+
+test("AC4: a doubt parked in Tamil script ticks the counter", async ({ page }) => {
+  await onboard(page, "/?fixture=g16-ohms-law-tamil&speech=fast");
+  await startSession(page);
+  await expect(page.getByText("1 doubt parked")).toBeVisible({ timeout: 15_000 });
+});

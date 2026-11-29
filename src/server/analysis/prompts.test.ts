@@ -39,6 +39,35 @@ describe("languageRule", () => {
     expect(rule).toContain("about 15% of the words");
   });
 
+  test.each([
+    ["bn", "Bengali", "Bengali script", "শুধু chlorophyll-এর role টা miss হয়ে গেছে"],
+    ["mr", "Marathi", "Devanagari", "फक्त chlorophyll चा role miss झाला"],
+    ["gu", "Gujarati", "Gujarati script", "બસ chlorophyll નો role miss થઈ ગયો"],
+    ["ta", "Tamil", "Tamil script", "ஆனா chlorophyll-ஓட role miss ஆயிடுச்சு"],
+    ["te", "Telugu", "Telugu script", "కానీ chlorophyll role miss అయ్యింది"],
+    ["kn", "Kannada", "Kannada script", "ಆದ್ರೆ chlorophyll role miss ಆಯ್ತು"],
+  ])("%s mixed with English: the proportion, an example at that balance, its own script with English terms in English letters", (lang, name, script, example) => {
+    const rule = languageRule({ words: 100, mix: [{ lang: "en", share: 0.6 }, { lang, share: 0.4 }] });
+    expect(rule).toContain(`about 60% English, 40% ${name}`);
+    expect(rule).toMatch(new RegExp(`Write mainly in English, with a good amount of ${name}`));
+    expect(rule).toContain(`A sentence in their mix sounds like: "You explained the core idea well, ${example}, so add it next time."`);
+    expect(rule).toContain(`Write ${name} in ${script}, never in Roman letters, and keep English words and technical terms in English letters.`);
+    expect(rule).not.toContain("Write any other language in its usual script");
+  });
+
+  test("an even Tamil-English mix and a mostly-Tamil one get their own example sentences", () => {
+    expect(languageRule({ words: 100, mix: [{ lang: "ta", share: 0.5 }, { lang: "en", share: 0.5 }] })).toContain(
+      '"நீ core idea-வ correct-ஆ explain பண்ணே, ஆனா chlorophyll-ஓட role miss ஆயிடுச்சு."',
+    );
+    expect(languageRule({ words: 100, mix: [{ lang: "ta", share: 0.85 }, { lang: "en", share: 0.15 }] })).toMatch(/"நீ முக்கியமான விஷயத்தை/);
+  });
+
+  test("Hindi stays in Roman script next to Marathi in Devanagari", () => {
+    const rule = languageRule({ words: 100, mix: [{ lang: "mr", share: 0.5 }, { lang: "hi", share: 0.3 }, { lang: "en", share: 0.2 }] });
+    expect(rule).toContain('Write Hindi in Roman script, the way Hinglish is typed ("kyunki", "hota hai"), never in Devanagari.');
+    expect(rule).toContain("Write Marathi in Devanagari, never in Roman letters");
+  });
+
   test("Hindi only, another language, and too little speech", () => {
     expect(languageRule({ words: 50, mix: [{ lang: "hi", share: 1 }] })).toMatch(/Write in Hindi, keeping only the English technical terms/);
     expect(languageRule({ words: 50, mix: [{ lang: "es", share: 1 }] })).toMatch(/Write in Spanish/);
@@ -111,6 +140,13 @@ test("speech script prompt asks for every word in the voice's script, English te
   expect(ta).toContain("Tamil text-to-speech voice");
   expect(ta).toContain("Write every word in Tamil");
   expect(ta).not.toContain("फ़ोटोसिंथेसिस"); // the Devanagari examples are for Hindi only
+  expect(ta).toContain('"resistance" → "ரெசிஸ்டன்ஸ்"');
+  expect(ta).toContain('"ATP" → "ஏ டி பி"');
+  for (const [lang, script] of [["bn", "Bengali"], ["mr", "Devanagari"], ["gu", "Gujarati"], ["te", "Telugu"], ["kn", "Kannada"]] as const) {
+    expect(speechScriptPrompt(["Ohm's law."], lang, script).system).toMatch(/"photosynthesis" → "[^"a-z]+"/);
+  }
+  // A voice language without examples still gets the rules.
+  expect(speechScriptPrompt(["Ohm's law."], "ur", "Urdu (Perso-Arabic)").system).toContain("Write every word in Urdu (Perso-Arabic)");
 });
 
 test("gap fix and recap prompts keep to the student's class, including what to study next", () => {

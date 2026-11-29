@@ -34,7 +34,7 @@ export interface ApiClient {
   uploadMaterial(file: File, sessionId: string, level: Level): Promise<MaterialDigest>;
   attachLinkMaterial(url: string, sessionId: string, level: Level): Promise<MaterialDigest>;
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
-  /** The recap as a speech script (Hindi in Devanagari) and the language of the voice that should read it. */
+  /** The recap as a speech script (in the voice's script: Hindi in Devanagari, Tamil in Tamil script, ...) and the voice's language. */
   recapSpeech(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapSpeechResponse>;
   /** What a finished session shows about the student (memory); the phone merges the answer into its notes. */
   learnMemory(request: LearnMemoryRequest, signal?: AbortSignal): Promise<LearnMemoryResponse>;

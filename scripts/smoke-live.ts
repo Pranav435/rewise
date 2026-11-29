@@ -9,7 +9,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { DEEPGRAM_LIVE_PARAMS } from "../src/shared/speech";
+import { deepgramLiveUrl } from "../src/shared/speech";
 import { downsample, parseWav } from "./wav";
 
 const KEY_TERMS = ["photosynthesis", "sunlight", "CO2", "glucose", "oxygen", "roots", "stomata", "doubt"];
@@ -46,7 +46,7 @@ async function checkDeepgram(apiKey: string): Promise<Result> {
 
   const wav = parseWav(readFileSync("fixtures/audio/fixture1.wav"));
   const pcm = wav.sampleRate === 16_000 ? wav.samples : downsample(wav.samples, wav.sampleRate / 16_000);
-  const url = `wss://api.deepgram.com/v1/listen?${new URLSearchParams(DEEPGRAM_LIVE_PARAMS).toString()}`;
+  const url = deepgramLiveUrl();
   const finals: string[] = [];
   const socket = new WebSocket(url, ["bearer", token]);
 

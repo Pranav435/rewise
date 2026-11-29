@@ -1,8 +1,9 @@
 /**
  * Measures a session's language mix (see src/shared/language.ts). Per word, in order of trust:
  *  1. the speech provider's language tag (Deepgram nova-3 "multi" tags every word),
- *  2. the script (Devanagari is Hindi, Cyrillic Russian, Bengali script Bengali, ...),
+ *  2. the script (Devanagari is Hindi, or Marathi when a segment reads as Marathi; Tamil script is Tamil, ...),
  *  3. for Latin script, a list of common Romanised Hindi words; anything else in Latin script counts as English.
+ * A provider tag naming another language written in the same script (Marathi on a Devanagari word) is believed.
  * Words that read the same in English and Romanised Hindi ("to", "me", "the", "do") are left out rather than guessed.
  */
 import { MIN_LANGUAGE_SHARE, MIN_PROFILE_WORDS, type LanguageProfile } from "@shared/language";
@@ -49,6 +50,52 @@ const SHARED_WORDS = new Set(
   "to me the hi do so is a main log char teen ab han na banana pa par bat mile bus kit sale more din".split(" "),
 );
 
+/**
+ * Marathi and Hindi share Devanagari. These everyday Marathi words are not Hindi words, and the Hindi ones are not
+ * Marathi: an untagged segment with more of the first counts its Devanagari as Marathi. Words both use ("तो", "का",
+ * "की", "जाते", "होते", "होता", "करते"), or common in both with another meaning ("आता": Marathi "now", Hindi
+ * "comes"; "परत": Marathi "back", Hindi "layer"), are in neither list.
+ */
+const MARATHI_DEVANAGARI = new Set(
+  `आहे आहेत आहोत नाही नाहीत आणि मध्ये म्हणजे म्हणून म्हणतात म्हणतो त्यामुळे झाले झाला झाली करतो करतात असतो असते
+असतात आपण मला तुला तुम्ही आम्ही खूप पण काय कसे कशी कसा मग याचा याची याला त्याचा त्याची त्याला तिला जातो येतो
+येते होतो पुन्हा सगळे सगळं बघा सांगा`.split(/\s+/),
+);
+const HINDI_DEVANAGARI = new Set(
+  `है हैं नहीं और में से था थी थे क्या क्यों कैसे यह ये वो वह भी हम मैं मुझे इसका उसका इसलिए लेकिन हूँ हूं गया गई गए
+रहा रही रहे होगा होगी सकता सकते चाहिए बहुत पानी हमें उन्हें अगर जब तब`.split(/\s+/),
+);
+
+/** "mr" when a Devanagari text reads as Marathi, else "hi" (the default for Devanagari). */
+function devanagariLang(tokens: readonly string[]): "hi" | "mr" {
+  let marathi = 0;
+  let hindi = 0;
+  for (const token of tokens) {
+    const word = token.match(LETTERS)?.join("") ?? "";
+    if (MARATHI_DEVANAGARI.has(word)) marathi++;
+    else if (HINDI_DEVANAGARI.has(word)) hindi++;
+  }
+  return marathi > hindi ? "mr" : "hi";
+}
+
+const DEVANAGARI = /\p{Script=Devanagari}/u;
+
+/** "mr" for a Devanagari word in a segment that reads as Marathi; every other classification unchanged. */
+const withDevanagari = (word: string, lang: string | null, devanagari: "hi" | "mr"): string | null =>
+  lang === "hi" && devanagari === "mr" && DEVANAGARI.test(word) ? "mr" : lang;
+
+/**
+ * Languages that share a script. A provider tag naming another language of the word's script beats what the script
+ * alone says (Deepgram tags Marathi "mr"; Devanagari alone says Hindi).
+ */
+const SCRIPT_FAMILIES: ReadonlyArray<readonly string[]> = [
+  ["hi", "mr"],
+  ["ur", "ar", "fa"],
+  ["ru", "uk", "bg", "sr", "mk", "be"],
+  ["zh", "ja"],
+];
+const sameScript = (a: string, b: string): boolean => a !== b && SCRIPT_FAMILIES.some((f) => f.includes(a) && f.includes(b));
+
 /** Scripts that name one language on their own. Latin is handled separately. */
 const SCRIPTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\p{Script=Devanagari}/u, "hi"],
@@ -86,6 +133,7 @@ export function classifyWord(word: string): string | null {
 }
 
 const hasLetters = (word: string): boolean => /[\p{L}]/u.test(word);
+const isLatin = (word: string): boolean => LATIN.test(word.match(LETTERS)?.join("") ?? "");
 
 function profileOf(counts: Map<string, number>): LanguageProfile {
   const words = [...counts.values()].reduce((a, b) => a + b, 0);
@@ -105,22 +153,27 @@ function count(counts: Map<string, number>, lang: string | null): void {
 
 /**
  * The language mix of a session. A word carries the provider's tag when the speech provider gave one; a tag of
- * "en" on a word in another script (or on a Romanised Hindi word) is overruled by what the word itself shows.
+ * "en" on a word in another script (or on a Romanised Hindi word) is overruled by what the word itself shows, and a
+ * tag naming another language of the word's script ("mr" on Devanagari) overrules the script.
  */
 export function languageProfile(segments: readonly Pick<Segment, "text" | "words">[]): LanguageProfile {
   const counts = new Map<string, number>();
   for (const segment of segments) {
     if (segment.words?.length && segment.words.some((w) => w.lang)) {
+      const devanagari = devanagariLang(segment.words.map((w) => w.text));
       for (const w of segment.words) {
-        const seen = classifyWord(w.text);
+        const seen = withDevanagari(w.text, classifyWord(w.text), devanagari);
         const tag = baseTag(w.lang);
-        // The provider knows Latin-script languages (and shared words) we cannot tell apart; a script or a
-        // Romanised Hindi word beats its tag.
+        // The provider knows Latin-script languages (and shared words) we cannot tell apart. A script beats its tag
+        // unless the tag names another language of the same script; the Romanised Hindi list beats only an "en"
+        // tag ("ki", "ke" are Bengali too, so a "bn" tag wins).
         if (seen === null) count(counts, tag && hasLetters(w.text) ? tag : null);
-        else count(counts, seen === "en" && tag ? tag : seen);
+        else count(counts, tag && (seen === "en" || sameScript(seen, tag) || (tag !== "en" && isLatin(w.text))) ? tag : seen);
       }
     } else {
-      for (const token of segment.text.split(/\s+/)) count(counts, classifyWord(token));
+      const tokens = segment.text.split(/\s+/);
+      const devanagari = devanagariLang(tokens);
+      for (const token of tokens) count(counts, withDevanagari(token, classifyWord(token), devanagari));
     }
   }
   return profileOf(counts);

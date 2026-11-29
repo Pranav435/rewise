@@ -41,6 +41,28 @@ describe("languageProfile", () => {
     expect(shareOf(p, "hi")).toBeGreaterThan(0.5);
   });
 
+  test("each Indian script names its language", () => {
+    const p = languageProfileOfText(
+      "Ohm's law என்னன்னா current potential difference-க்கு proportional. Resistance ఎక్కువ అయితే current తగ్గుతుంది. ಇದು ಸರಿ. આ સાચું છે. এটা ঠিক।",
+    );
+    for (const lang of ["ta", "te", "kn", "gu", "bn", "en"]) expect(shareOf(p, lang)).toBeGreaterThan(0);
+    expect(shareOf(p, "hi")).toBe(0);
+  });
+
+  test("Devanagari reads as Marathi when the segment uses Marathi words, else as Hindi", () => {
+    const marathi = languageProfileOfText("Water cycle म्हणजे पाणी evaporation ने वाफ होऊन वर जाते आणि ढग बनतात.");
+    expect(shareOf(marathi, "mr")).toBeGreaterThan(0.5);
+    expect(shareOf(marathi, "hi")).toBe(0);
+    const hindi = languageProfileOfText("Water cycle में पानी evaporation से भाप बनकर ऊपर जाता है और बादल बनते हैं।");
+    expect(shareOf(hindi, "hi")).toBeGreaterThan(0.5);
+    expect(shareOf(hindi, "mr")).toBe(0);
+    // Romanised Hindi stays Hindi even next to Marathi Devanagari: only Devanagari words switch.
+    expect(classifyWord("hai")).toBe("hi");
+    // Hindi with none of the commonest Hindi words, and words Marathi also uses with another meaning: still Hindi.
+    expect(languageProfileOfText("ओज़ोन की परत सूरज की किरणों को रोकती").mix).toEqual([{ lang: "hi", share: 1 }]);
+    expect(languageProfileOfText("बारिश आता").mix).toEqual([{ lang: "hi", share: 1 }]);
+  });
+
   test("a language under 6% is dropped as noise and the rest renormalised", () => {
     const english = Array.from({ length: 40 }, () => "plants make glucose").join(" ");
     const p = languageProfileOfText(`${english} accha`);
@@ -66,6 +88,27 @@ describe("languageProfile", () => {
     expect(Object.fromEntries(p.mix.map((m) => [m.lang, m.share]))).toEqual({ es: 0.43, hi: 0.29, en: 0.29 });
   });
 
+  test("a tag naming another language of the word's script beats the script: Deepgram's Marathi on Devanagari", () => {
+    const at = (text: string, lang: string, i: number) => ({ text, startMs: i, endMs: i + 1, lang });
+    const p = languageProfile([
+      {
+        text: "",
+        words: [at("पाणी", "mr", 0), at("वाफ", "mr", 1), at("होते", "mr", 2), at("evaporation", "en", 3), at("हैं", "en", 4), at("மழை", "en", 5)],
+      },
+    ]);
+    expect(Object.fromEntries(p.mix.map((m) => [m.lang, m.share]))).toEqual({ mr: 0.5, en: 0.17, hi: 0.17, ta: 0.17 });
+  });
+
+  test("a Latin-script word tagged with an Indian language counts as that language", () => {
+    const p = languageProfile([{ text: "", words: [{ text: "romba", startMs: 0, endMs: 1, lang: "ta" }, { text: "current", startMs: 1, endMs: 2, lang: "en" }] }]);
+    expect(Object.fromEntries(p.mix.map((m) => [m.lang, m.share]))).toEqual({ ta: 0.5, en: 0.5 });
+  });
+
+  test("a Bengali tag beats the Romanised Hindi list on words both share (ki, ke)", () => {
+    const words = ["tumi", "ki", "kore", "ami", "ki", "ke"].map((text, i) => ({ text, startMs: i, endMs: i + 1, lang: "bn" }));
+    expect(languageProfile([{ text: "", words }]).mix).toEqual([{ lang: "bn", share: 1 }]);
+  });
+
   test("no words, no mix", () => {
     expect(languageProfileOfText("123 …")).toEqual({ words: 0, mix: [] });
   });
@@ -76,6 +119,15 @@ describe("likelyRecapLang (the voice the phone downloads early)", () => {
     expect(likelyRecapLang({ words: 40, mix: [{ lang: "en", share: 0.9 }, { lang: "hi", share: 0.1 }] })).toBe("hi");
     expect(likelyRecapLang({ words: 40, mix: [{ lang: "ta", share: 0.8 }, { lang: "en", share: 0.2 }] })).toBe("ta");
     expect(likelyRecapLang({ words: 40, mix: [{ lang: "en", share: 1 }] })).toBe("en");
+  });
+  test("any Indian language in the mix means its voice, even when English leads", () => {
+    for (const lang of ["bn", "mr", "gu", "ta", "te", "kn"]) {
+      expect(likelyRecapLang({ words: 40, mix: [{ lang: "en", share: 0.7 }, { lang, share: 0.3 }] })).toBe(lang);
+    }
+  });
+  test("a sliver of a script Rewise does not listen for (Urdu, Malayalam) does not switch the voice", () => {
+    expect(likelyRecapLang({ words: 40, mix: [{ lang: "en", share: 0.9 }, { lang: "ur", share: 0.1 }] })).toBe("en");
+    expect(likelyRecapLang({ words: 40, mix: [{ lang: "ml", share: 0.8 }, { lang: "en", share: 0.2 }] })).toBe("ml");
   });
   test("too little speech to tell: no guess (a wrong one costs a whole voice download)", () => {
     expect(likelyRecapLang(undefined)).toBeNull();

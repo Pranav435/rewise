@@ -1,0 +1,75 @@
+{
+  "id": "g16-ohms-law-tamil",
+  "description": "Tamil mixed with English in Tamil script, as Deepgram nova-3 multi writes it: English terms sometimes in Latin letters, sometimes re-spelled in Tamil script (\"ரெசிஸ்டன்ஸ்\"), and a Tamil-script doubt trigger. Correct throughout; evidence must be quoted in Tamil script as spoken.",
+  "subject": "physics",
+  "level": "class-10",
+  "traps": [
+    "indian-language"
+  ],
+  "lines": [
+    "சரி, இப்போ Ohm's law பத்தி சொல்றேன்.",
+    "Ohm's law என்னன்னா, temperature மாறாம இருந்தா, ஒரு conductor வழியா போற current அதோட ends-ல இருக்கிற potential difference-க்கு directly proportional.",
+    "அதனால V = IR, இதுல R தான் ரெசிஸ்டன்ஸ், அதோட unit ohm.",
+    "Voltage-அ டபுள் பண்ணா current-உம் டபுள் ஆகும், ரெசிஸ்டன்ஸ் மாறாது.",
+    "எனக்கு ஒரு டவுட், length அதிகமானா ரெசிஸ்டன்ஸ் ஏன் அதிகமாகுது?"
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Ohm's law",
+        "titleAny": [
+          "ohm"
+        ],
+        "keyPoints": [
+          {
+            "label": "Current is directly proportional to potential difference at constant temperature",
+            "match": [
+              [
+                "proportional"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "V = IR, R is resistance, unit ohm",
+            "match": [
+              [
+                "v = ir",
+                "v=ir",
+                "resistance",
+                "ohm"
+              ]
+            ],
+            "verdict": [
+              "solid",
+              "partial"
+            ]
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "Why does resistance increase with length?",
+        "match": [
+          [
+            "length"
+          ],
+          [
+            "resistance"
+          ]
+        ],
+        "answerAny": [
+          "electron",
+          "collision",
+          "longer",
+          "path",
+          "proportional"
+        ]
+      }
+    ]
+  }
+}

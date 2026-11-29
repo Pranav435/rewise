@@ -23,6 +23,37 @@ describe("detectParkedDoubts", () => {
     expect(detectParkedDoubts(segs("डाउट: El Nino का monsoon पे क्या effect होता है?"))).toHaveLength(1);
   });
 
+  it.each([
+    ["Marathi", "डाउट: transpiration चा water cycle मध्ये काय role आहे?"],
+    ["Bengali", "ডাউট: resistance কেন length বাড়লে বাড়ে?"],
+    ["Gujarati", "ડાઉટ: ભાવ વધે તો demand કેમ ઘટે છે?"],
+    ["Tamil", "டவுட்: length அதிகமானா resistance ஏன் அதிகமாகுது?"],
+    ["Tamil, doubt-u", "எனக்கு ஒரு டவுட்டு, mitochondria எப்படி ATP பண்ணுது?"],
+    ["Telugu", "నాకు ఒక డౌట్, resistance ఎందుకు పెరుగుతుంది?"],
+    ["Kannada", "ಒಂದು ಡೌಟ್, ಈ reaction ಯಾಕೆ exothermic?"],
+    ["Tamil, in Roman", "enakku oru doubt, resistance yen increase aagudhu?"],
+    // Live Deepgram output for a spoken Tamil sentence (2026-11-29): "doubt" came back with a dental t.
+    ["Tamil, as Deepgram spelled it", "எனக்கு ஒரு டவுத் அதிகமானா ரெசிஸ்டன்ஸ் ஏன் அதிகமாகுது"],
+    ["Bengali, as Deepgram spelled it", "আমার একটা ডাউট লিংক বার্লে রেজিস্টেন্সও কেন বাড়ে"],
+  ])("parks a %s trigger", (_, text) => {
+    expect(detectParkedDoubts(segs(text))).toHaveLength(1);
+  });
+
+  it.each([
+    "எனக்கு டவுட் இல்ல, எல்லாம் புரிஞ்சுது",
+    "enakku doubt illa, ellam purinjudhu",
+    "నాకు డౌట్ లేదు, అంతా అర్థమైంది",
+    "ಏನೂ ಡೌಟ್ ಇಲ್ಲ ಈ chapter ಅಲ್ಲಿ",
+    "আমার কোনো ডাউট নেই এই chapter এ",
+    "મને કોઈ ડાઉટ નથી આ chapter માં",
+    "मला काही डाउट नाही या chapter मध्ये",
+    "டவுட் க்ளியர் ஆயிடுச்சு, next topic போலாம்",
+    "டவுட் இல்லாம இது தான் correct answer",
+    "ఇది డౌట్ లేకుండా correct",
+  ])("does not park a negated trigger in another Indian language: %s", (text) => {
+    expect(detectParkedDoubts(segs(text))).toEqual([]);
+  });
+
   it("parks a doubt whose question starts the next segment", () => {
     const d = detectParkedDoubts(segs("...chalo ek doubt.", "valves kyun zaroori hain?"));
     expect(d).toHaveLength(1);

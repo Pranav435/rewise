@@ -17,6 +17,27 @@ describe("recapVoice", () => {
     expect(recapVoice({ paragraphs: [["Photosynthesis ஒளிச்சேர்க்கை ஆகும்."]], language: tamil })).toEqual({ lang: "ta", script: "Tamil" });
     expect(recapVoice({ paragraphs: [["இது ஒளிச்சேர்க்கை ஆகும்."]], language: tamil })).toEqual({ lang: "ta", script: null });
   });
+  test("a Romanised recap for a student who mixes another Indian language with English gets that language's voice", () => {
+    const tanglish = [["Nee core idea-va correct-a explain panna, aana chlorophyll-oda role miss aayiduchu."]];
+    for (const lang of ["bn", "mr", "gu", "ta", "te", "kn"]) {
+      const language = { words: 60, mix: [{ lang: "en", share: 0.6 }, { lang, share: 0.4 }] };
+      expect(recapVoice({ paragraphs: tanglish, language }).lang).toBe(lang);
+    }
+    expect(recapVoice({ paragraphs: tanglish, language: { words: 60, mix: [{ lang: "en", share: 0.6 }, { lang: "ta", share: 0.4 }] } }).script).toBe("Tamil");
+  });
+  test("Romanised Marathi that looks like Hindi to the text goes to the Marathi voice when the student spoke Marathi", () => {
+    const marathi = [["Tu core idea barobar explain kelas, pan ki chlorophyll cha role nahi aala, ka te lakshat thev."]];
+    const language = { words: 60, mix: [{ lang: "mr", share: 0.55 }, { lang: "en", share: 0.45 }] };
+    expect(recapVoice({ paragraphs: marathi, language })).toEqual({ lang: "mr", script: "Devanagari" });
+  });
+  test("a sliver of Urdu script in an English session keeps the English voice", () => {
+    const language = { words: 60, mix: [{ lang: "en", share: 0.9 }, { lang: "ur", share: 0.1 }] };
+    expect(recapVoice({ paragraphs: ENGLISH, language })).toEqual({ lang: "en", script: null });
+  });
+  test("a Hinglish student's all-English recap is still read by the English voice", () => {
+    const language = { words: 60, mix: [{ lang: "en", share: 0.6 }, { lang: "hi", share: 0.4 }] };
+    expect(recapVoice({ paragraphs: ENGLISH, language })).toEqual({ lang: "en", script: null });
+  });
   test("English text is read in English unless the student spoke mostly another Latin-script language", () => {
     expect(recapVoice({ paragraphs: ENGLISH })).toEqual({ lang: "en", script: null });
     expect(recapVoice({ paragraphs: ENGLISH, language: { words: 50, mix: [{ lang: "es", share: 0.8 }, { lang: "en", share: 0.2 }] } })).toEqual({

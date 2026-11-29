@@ -28,7 +28,7 @@ export const GoldenFixtureSchema = z.object({
   traps: z.array(
     z.enum([
       "reference-session", "informal-correct", "confident-wrong", "doubt-word-no-question", "three-topics",
-      "near-silent", "transcription-errors", "material", "devanagari", "doubt-negation",
+      "near-silent", "transcription-errors", "material", "devanagari", "doubt-negation", "indian-language",
     ]),
   ),
   lines: z.array(z.string()),

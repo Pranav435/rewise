@@ -17,6 +17,7 @@
  */
 import type { Segment } from "./segment";
 import type { Gap } from "./report";
+import { SPOKEN_LANGS } from "./language";
 
 export type SpeechConnectionState = "connecting" | "open" | "reconnecting" | "closed";
 
@@ -67,3 +68,18 @@ export const DEEPGRAM_LIVE_PARAMS = {
   utterance_end_ms: "1000",
   vad_events: "true",
 } as const;
+
+/**
+ * `language_hint`, one per language (2026-11-29): biases nova-3 multi's detection toward English and the Indian
+ * languages Rewise supports, out of the 55 it knows. Deepgram's advice for code-switching: "hint every language you
+ * expect, or send no hints". Hints do not restrict what it transcribes. A code missing from Deepgram's multilingual
+ * table rejects the stream with HTTP 400, so only codes from it go here.
+ */
+export const DEEPGRAM_LANGUAGE_HINTS: readonly string[] = SPOKEN_LANGS;
+
+/** The live WebSocket URL with every query parameter, hints included (repeated, so not a plain object). */
+export function deepgramLiveUrl(): string {
+  const params = new URLSearchParams(DEEPGRAM_LIVE_PARAMS);
+  for (const lang of DEEPGRAM_LANGUAGE_HINTS) params.append("language_hint", lang);
+  return `wss://api.deepgram.com/v1/listen?${params.toString()}`;
+}

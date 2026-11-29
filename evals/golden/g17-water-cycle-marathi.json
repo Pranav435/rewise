@@ -1,0 +1,98 @@
+{
+  "id": "g17-water-cycle-marathi",
+  "description": "Marathi in Devanagari mixed with English: the script alone reads as Hindi, so the language mix must come out Marathi (src/core/language.ts). Correct throughout, with a Devanagari doubt trigger.",
+  "subject": "geography",
+  "level": "class-7",
+  "traps": [
+    "indian-language",
+    "devanagari"
+  ],
+  "lines": [
+    "आज मी water cycle explain करतो.",
+    "Water cycle म्हणजे सूर्याच्या उष्णतेमुळे समुद्राचं आणि नद्यांचं पाणी evaporation ने वाफ होऊन वर जातं.",
+    "वर गेल्यावर ती वाफ थंड होते आणि तिचे छोटे थेंब बनतात, त्याला condensation म्हणतात, त्यातून ढग बनतात.",
+    "मग ढगांमधून पाऊस पडतो, म्हणजे precipitation, आणि ते पाणी परत नद्या आणि समुद्रात जातं.",
+    "डाउट: transpiration चा water cycle मध्ये काय role आहे?"
+  ],
+  "material": null,
+  "noWrong": true,
+  "expected": {
+    "status": "complete",
+    "topics": [
+      {
+        "label": "Water cycle",
+        "titleAny": [
+          "water cycle",
+          "hydrological"
+        ],
+        "keyPoints": [
+          {
+            "label": "Evaporation: the sun's heat turns water into vapour",
+            "match": [
+              [
+                "evaporat"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "Condensation: vapour cools into droplets that form clouds",
+            "match": [
+              [
+                "condens"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "Precipitation: water falls back as rain",
+            "match": [
+              [
+                "precipitat",
+                "rain"
+              ]
+            ],
+            "verdict": "solid"
+          },
+          {
+            "label": "Water returns to rivers and seas",
+            "match": [
+              [
+                "return",
+                "collect",
+                "back to",
+                "runoff",
+                "run-off",
+                "flows back"
+              ]
+            ],
+            "verdict": [
+              "solid",
+              "partial"
+            ]
+          }
+        ]
+      }
+    ],
+    "doubts": [
+      {
+        "label": "What role does transpiration play in the water cycle?",
+        "match": [
+          [
+            "transpiration"
+          ]
+        ],
+        "answerAny": [
+          "plant",
+          "leaves",
+          "leaf",
+          "vapour",
+          "vapor",
+          "zaad",
+          "paana",
+          "paane"
+        ]
+      }
+    ]
+  }
+}

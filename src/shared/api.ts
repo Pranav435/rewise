@@ -78,8 +78,8 @@ export type MaterialResponse = z.infer<typeof MaterialResponseSchema>;
 
 /**
  * JSON `{ url, sessionId, level }`. The server fetches the URL itself and digests it like a file:
- * - YouTube (youtube.com/watch, youtu.be, youtube.com/shorts): the video's caption track (English or
- *   Hindi, auto-generated allowed) becomes the text; no captions → 415 unsupported_media
+ * - YouTube (youtube.com/watch, youtu.be, youtube.com/shorts): the video's caption track (English first,
+ *   then Hindi, then any other language; auto-generated allowed) becomes the text; no captions → 415 unsupported_media
  *   "This video has no captions Rewise can read."
  * - Any other http(s) URL: text/html or text/plain only, ≤ LINK_MAX_BYTES, readable text extracted
  *   (scripts, styles, nav, footer removed), capped at LINK_MAX_TEXT_CHARS.
@@ -179,9 +179,10 @@ export type ResourceRequest = z.infer<typeof ResourceRequestSchema>;
 // ---------------------------------------------------------------- POST /api/recap/speech
 
 /**
- * The recap is shown in Roman script (decision 10), but no voice pronounces Romanised Hindi well, and the neural
- * voices skip or garble Latin-script words. So before it is read aloud it becomes a speech script, sentence for
- * sentence, written entirely in the voice's own script: Hindi, and the English terms in it, in Devanagari.
+ * The recap is shown in Roman script (decision 10), but no voice pronounces Romanised Hindi (or Tamil, Bengali, ...)
+ * well, and the neural voices skip or garble Latin-script words. So before it is read aloud it becomes a speech
+ * script, sentence for sentence, written entirely in the voice's own script: Hindi, and the English terms in it, in
+ * Devanagari; Tamil and its English terms in Tamil script; and so on.
  * The route takes the recap as paragraphs of sentences, split on the phone (splitParagraphs in
  * src/client/audio/recap-player.ts), so the phone can highlight the sentence being read.
  */

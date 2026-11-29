@@ -52,7 +52,9 @@ export type Trap =
   | "transcription-errors"
   | "material"
   | "devanagari"
-  | "doubt-negation";
+  | "doubt-negation"
+  /** An Indian language other than Hindi, in its own script as the recogniser writes it. */
+  | "indian-language";
 
 /** Every inner array is an OR-group; all groups must hit. */
 export type MatchGroups = string[][];

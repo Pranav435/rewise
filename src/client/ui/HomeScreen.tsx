@@ -355,7 +355,7 @@ export default function HomeScreen() {
           What are you explaining today?
         </h2>
         <p className="hero-card__lede">
-          Speak in any mix of Hindi and English. Rewise listens, then marks what you know and where the gaps are.
+          Speak in English, Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada, mixed however you talk. Rewise listens, then marks what you know and where the gaps are.
         </p>
         {config?.speech === "mock" && <p className="demo-chip">Demo mode: speech is simulated</p>}
       </section>

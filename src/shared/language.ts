@@ -54,6 +54,19 @@ export const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
 export const languageName = (lang: string): string => LANGUAGE_NAMES[lang] ?? lang;
 
 /**
+ * The Indian languages Rewise listens for, each on its own or mixed with English inside one sentence. Deepgram's
+ * nova-3 "multi" model recognises all of them with per-word language tags (its 55-language model, 2026-10-23).
+ * Malayalam, Punjabi, Urdu and Odia have only single-language models there, which cannot follow a switch into
+ * English mid-sentence, so they are not offered.
+ */
+export const INDIAN_LANGS = ["hi", "bn", "mr", "gu", "ta", "te", "kn"] as const;
+export type IndianLang = (typeof INDIAN_LANGS)[number];
+export const isIndianLang = (lang: string): lang is IndianLang => (INDIAN_LANGS as readonly string[]).includes(lang);
+
+/** Every language a session is recognised in: the speech provider's language hints (src/shared/speech.ts). */
+export const SPOKEN_LANGS = ["en", ...INDIAN_LANGS] as const;
+
+/**
  * Languages the recap voice reads; others are read in English. All but ru and ja have a neural voice on the phone
  * (src/client/audio/piper/voices.ts); those two, and any phone that cannot run one, use the phone's own voice.
  */
@@ -79,6 +92,20 @@ export const VOICE_SCRIPTS: Partial<Record<RecapVoiceLang, string>> = {
 };
 
 /**
+ * The largest supported Indian language in a mix (INDIAN_LANGS: each has a voice that reads its own script), or null
+ * when none reaches MIN_LANGUAGE_SHARE. Even a little of one decides the voice: an English voice cannot read Tamil
+ * script or Romanised Hindi, but the Tamil voice reads English terms well once they are re-spelled in Tamil script.
+ * Other own-script voice languages (Urdu, Malayalam) are not recognised in a session, so a sliver of their script is
+ * noise; they get their voice only as the main language (likelyRecapLang, recapVoice).
+ */
+export function ownScriptVoiceLang(profile: LanguageProfile | undefined): IndianLang | null {
+  for (const m of profile?.mix ?? []) {
+    if (m.share >= MIN_LANGUAGE_SHARE && isIndianLang(m.lang)) return m.lang;
+  }
+  return null;
+}
+
+/**
  * The voice language the recap will most likely need, from the session's language mix alone (the server decides from
  * the recap text, src/server/analysis/pipeline.ts recapVoice). The phone starts downloading that voice early. Null
  * when there is too little speech to tell: a wrong guess costs a whole voice download (60-80 MB).
@@ -86,7 +113,8 @@ export const VOICE_SCRIPTS: Partial<Record<RecapVoiceLang, string>> = {
 export function likelyRecapLang(profile: LanguageProfile | undefined): RecapVoiceLang | null {
   if (!profile || profile.words < MIN_PROFILE_WORDS) return null;
   const mix = profile.mix;
-  if ((mix.find((m) => m.lang === "hi")?.share ?? 0) >= MIN_LANGUAGE_SHARE) return "hi";
+  const own = ownScriptVoiceLang(profile);
+  if (own) return own;
   const top = mix[0];
   if (top && top.lang !== "en" && top.share >= 0.5 && isRecapVoiceLang(top.lang)) return top.lang;
   return "en";

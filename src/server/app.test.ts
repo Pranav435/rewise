@@ -94,6 +94,8 @@ describe("POST /api/speech/token", () => {
     expect(body.url).toMatch(/^wss:\/\/api\.deepgram\.com\/v1\/listen\?/);
     expect(body.url).toContain("model=nova-3");
     expect(body.url).toContain("language=multi");
+    // One hint per supported language, repeated: English and the seven Indian languages.
+    expect(new URL(body.url).searchParams.getAll("language_hint")).toEqual(["en", "hi", "bn", "mr", "gu", "ta", "te", "kn"]);
     expect(seen!.url).toBe("https://api.deepgram.com/v1/auth/grant");
     expect(seen!.headers.get("authorization")).toBe("Token dg-key");
     expect(seen!.body).toEqual({ ttl_seconds: 120 });

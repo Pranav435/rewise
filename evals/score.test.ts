@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Doubt, KeyPoint, Report, Verdict } from "../src/shared/report";
+import { detectParkedDoubts } from "../src/core/doubt";
+import { languageProfile, shareOf } from "../src/core/language";
+import { likelyRecapLang } from "../src/shared/language";
 import { buildRequest, loadFixtures } from "./load";
 import { computeGate, scoreFixture } from "./score";
 import type { GoldenFixture } from "./types";
@@ -170,5 +173,20 @@ describe("loader", () => {
     expect(g1.segments[0]).toMatchObject({ id: "s0", seq: 0, startMs: 500 });
     expect(g1.segments[1]!.startMs).toBe(g1.segments[0]!.endMs + 300);
     expect(g1.durationMs).toBe(g1.segments[1]!.endMs + 1000);
+  });
+});
+
+describe("the Indian-language goldens", () => {
+  it.each([
+    ["g16-ohms-law-tamil", "ta"],
+    ["g17-water-cycle-marathi", "mr"],
+  ])("%s measures mostly as %s, with English, and parks its one doubt", (id, lang) => {
+    const { segments } = buildRequest(loadFixtures().find((f) => f.id === id)!);
+    const p = languageProfile(segments);
+    expect(p.mix[0]?.lang).toBe(lang);
+    expect(shareOf(p, "en")).toBeGreaterThanOrEqual(0.2);
+    expect(shareOf(p, "hi")).toBe(0);
+    expect(detectParkedDoubts(segments)).toHaveLength(1);
+    expect(likelyRecapLang(p)).toBe(lang);
   });
 });

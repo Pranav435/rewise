@@ -102,7 +102,7 @@ A few questions on only the key points the student missed or got wrong.
 _Avoid_: Quiz, test
 
 **Audio recap**:
-A spoken two-minute run-through of the report, read by a neural voice that runs on the phone (or the phone's own voice) from a speech script written entirely in the voice's script: Hindi, and the English terms in it, in Devanagari.
+A spoken two-minute run-through of the report, read by a neural voice that runs on the phone (or the phone's own voice) from a speech script written entirely in the voice's script: Hindi, and the English terms in it, in Devanagari; a Tamil recap and its English terms in Tamil script; and so on.
 _Avoid_: Summary, podcast
 
 **Material**:

@@ -8,18 +8,18 @@ Source brief: `Bolke_Yaad_Round1_Pitch.docx` ("Bolke Yaad" is the old name). Bui
 |---|---|---|
 | 1 | Purpose | First prototype, but it must be good, stable and visually polished (owner's words). Quality over breadth; no live judging. |
 | 2 | Phones | Both iPhone and Android. WebKit + Chromium e2e at iPhone and Pixel viewports. |
-| 3 | P0 languages | Hindi-English only. |
+| 3 | P0 languages | Hindi-English only. 2026-11-29 (owner: "we need more indian languages"): plus Bengali, Marathi, Gujarati, Tamil, Telugu and Kannada, each alone or mixed with English: the Indian languages Deepgram's nova-3 multilingual model recognises with English code-switching (`INDIAN_LANGS`, src/shared/language.ts). Not Malayalam, Punjabi, Urdu or Odia: Deepgram has only single-language models for them. |
 | 4 | P1 extras, in build order (cut from the bottom) | 1 gap fixes, 2 practice questions on gaps, 3 session history, 4 two-minute audio recap, 5 YouTube and link grounding |
 | 5 | Stack | React + Vite + TypeScript client, Hono API on Cloudflare Workers, one deploy |
 | 6 | Hosting | Cloudflare Workers is the target, **but no deploy this run** (owner: "just build and test for now"). Wrangler not logged in. Handoff gives the local HTTPS serve command. `wrangler deploy --dry-run` must stay green. |
 | 7 | Retention | Audio discarded after transcription; transcripts and reports on the phone only (IndexedDB). Server stores nothing. |
 | 8 | Student level | One-time class picker: Class 6 to 12, or College. Changeable later. |
 | 9 | Meter | Four named bands with a fill bar, no number. |
-| 10 | Report language | English labels; explanations mirror the student's mix in Roman script; exam-ready answer in English. 2026-11-29: the mix is measured from the transcript (src/core/language.ts) and given to every explanation prompt as a proportion ("about 60% English, 40% Hindi"; "English only: no Hindi words"). |
+| 10 | Report language | English labels; explanations mirror the student's mix in Roman script; exam-ready answer in English. 2026-11-29: the mix is measured from the transcript (src/core/language.ts) and given to every explanation prompt as a proportion ("about 60% English, 40% Hindi"; "English only: no Hindi words"). 2026-11-29, with decision 3's new languages: Hindi stays in Roman script; Bengali, Marathi, Gujarati, Tamil, Telugu and Kannada are written in their own scripts with English terms in English letters, because gpt-oss-120b wrote Tamil in Tamil script even when told Roman, and its Romanised Marathi was poor (`INDIAN_WRITING.roman` in src/server/analysis/prompts.ts switches a language). |
 | 11 | Theme | Follow system light/dark; session screen always true black. |
 | 12 | Max session length | 30 minutes. Server enforces; client auto-stops into a report. |
 | 13 | Authorisations | Local git commits, package installs, deploy (moot: owner said no deploy), paid API calls (moot: see 18). |
-| 14 | Speech provider | Owner picked Soniox, then switched to **Deepgram Nova-3 multilingual** (`model=nova-3&language=multi`) because Soniox ended free credits (Oct 2025) and Deepgram gives a free $200 signup credit. |
+| 14 | Speech provider | Owner picked Soniox, then switched to **Deepgram Nova-3 multilingual** (`model=nova-3&language=multi`) because Soniox ended free credits (Oct 2025) and Deepgram gives a free $200 signup credit. Since 2026-10-23 `multi` is a 55-language model; since 2026-11-29 the stream sends one `language_hint` for English and each supported Indian language (`deepgramLiveUrl`, src/shared/speech.ts). |
 | 15 | Report model | `@cf/openai/gpt-oss-120b` on Cloudflare Workers AI; photos `@cf/google/gemma-4-26b-a4b-it`; `AI_MODEL` overrides. History, 2026-11-29: `claude-opus-5-5`, then `gemini-4-hydrogen` (free tier: 20 requests a day), then Workers AI (free 10,000 Neurons a day, no key, no training on inputs). |
 | 16 | Live transcript | Hidden, with a Peek toggle. Never announced. |
 | 17 | Doubt acknowledgement | On-screen counter tick plus a short vibration (`navigator.vibrate(30)` where supported; iOS has none). No sound, no announcement. |

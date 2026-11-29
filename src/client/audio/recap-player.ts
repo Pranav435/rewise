@@ -2,7 +2,7 @@
  * Reads the two-minute recap aloud. Two players behind one interface (pure of React; tests inject fakes):
  *  - createNeuralRecapPlayer: a Piper neural voice running on the phone (src/client/audio/piper), one clip a sentence.
  *  - createRecapPlayer: the phone's own speechSynthesis, one utterance per sentence (iOS cuts long utterances).
- * Both read a speech script (src/shared/controller.ts RecapVoice: Hindi in Devanagari) while the shown text stays in
+ * Both read a speech script (src/shared/controller.ts RecapVoice: Hindi in Devanagari, Tamil in Tamil script, ...) while the shown text stays in
  * Roman script, sentence for sentence, so the sentence being read can be highlighted. See GLOSSARY.md: audio recap.
  */
 

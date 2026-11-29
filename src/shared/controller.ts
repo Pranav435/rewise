@@ -108,7 +108,7 @@ export interface SessionController {
 
   /**
    * Gets a finished recap ready to be read aloud: its speech script (one sentence for each displayed sentence, written
-   * in the voice's own script: Hindi and the English terms in it in Devanagari) and the voice language. Never rejects
+   * in the voice's own script: Hindi and the English terms in it in Devanagari, Tamil in Tamil script, ...) and the voice language. Never rejects
    * except on abort: with no network it resolves with the displayed text. The sample report never reaches the network.
    */
   prepareRecapVoice(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapVoice>;

@@ -90,7 +90,7 @@ export default function PrimingScreen() {
             </h1>
             <ul className="tips">
               <li>Put the phone on the desk.</li>
-              <li>Explain in any mix of Hindi and English.</li>
+              <li>Explain in English, your own language, or a mix of both.</li>
               <li>Rewise stays silent until you stop.</li>
               <li>
                 Say <strong>“doubt”</strong> to park a question.

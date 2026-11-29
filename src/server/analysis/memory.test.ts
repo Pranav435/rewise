@@ -60,7 +60,9 @@ describe("prompts without memory are exactly what they were", () => {
     expect(text(topicPrompt({ ...topicInput, student: { memories: [] } }))).toBe(text(topicPrompt(topicInput)));
     expect(text(doubtsPrompt({ ...doubtInput, student: { memories: [] } }))).toBe(text(doubtsPrompt(doubtInput)));
     expect(text(topicPrompt(topicInput))).toContain(`${"English only"}`);
-    expect(text(topicPrompt(topicInput))).toMatch(/Do not add any Hindi or Hinglish words or phrases, not even friendly ones such as "dekho", "yaar", "samjho", "chalo" or "accha"\.\n\nTopic to check/);
+    expect(text(topicPrompt(topicInput))).toMatch(
+      /Do not add any Hindi or Hinglish words or phrases, or words from any other Indian language, not even friendly ones such as "dekho", "yaar", "samjho", "chalo" or "accha"\.\n\nTopic to check/,
+    );
   });
 });
 
