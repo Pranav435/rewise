@@ -12,6 +12,8 @@ export interface Env {
   AUTH_RATE_LIMIT?: RateLimit;
   /** "1" forces mock mode for every provider. */
   FORCE_MOCK?: string;
+  /** "1": reports in demo mode because this machine has no Cloudflare login (local dev only; scripts/sync-dev-vars.ts). */
+  AI_OFFLINE?: string;
 
   /** Accounts, saved reports and cached syllabi (wrangler.jsonc "d1_databases"). Without it, sign-in is off. */
   DB?: D1Database;

@@ -6,6 +6,8 @@ export type AnalysisMode = "live" | "mock";
 
 export interface LlmEnv {
   FORCE_MOCK?: string;
+  /** Local dev without a Cloudflare login (scripts/sync-dev-vars.ts): Workers AI is out of reach. */
+  AI_OFFLINE?: string;
   AI?: AiBinding;
   AI_MODEL?: string;
 }
@@ -18,10 +20,10 @@ export async function pdfToMarkdown(ai: AiBinding, base64: string): Promise<stri
   return out.data;
 }
 
-/** FORCE_MOCK=1 -> mock; an AI binding -> live (Workers AI); else mock. */
+/** FORCE_MOCK=1 or AI_OFFLINE=1 -> mock; an AI binding -> live (Workers AI); else mock. */
 export function resolveLlm(env: LlmEnv): { llm: LlmClient; mode: AnalysisMode } {
   const ai = env.AI;
-  if (env.FORCE_MOCK === "1" || !ai) return { llm: createFakeLlm(), mode: "mock" };
+  if (env.FORCE_MOCK === "1" || env.AI_OFFLINE === "1" || !ai) return { llm: createFakeLlm(), mode: "mock" };
   const model = env.AI_MODEL?.trim();
   return {
     llm: createWorkersAiLlm({

@@ -433,6 +433,9 @@ export default function HomeScreen() {
           Speak in any mix of Hindi and English. Rewise listens, then marks what you know and where the gaps are.
         </p>
         {config?.speech === "mock" && <p className="demo-chip">Demo mode: speech is simulated</p>}
+        {config?.speech === "live" && config.analysis === "mock" && (
+          <p className="demo-chip">Demo mode: reports are examples</p>
+        )}
       </section>
       <Steps />
       {/* Rendered once IndexedDB answers, below the shell's content, so nothing above it shifts. */}

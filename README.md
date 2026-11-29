@@ -43,10 +43,12 @@ Each provider is independent. A blank key never blocks anything; that provider r
 | Provider | Live when | Otherwise |
 |---|---|---|
 | Speech-to-text (Deepgram Nova-3, Hindi-English code-switching) | `DEEPGRAM_API_KEY` is set | Fake speech replays fixture transcripts on a timer |
-| Report analysis (Workers AI, default `@cf/openai/gpt-oss-120b`) | The Worker has its `AI` binding (always, outside mock builds) | Fixture reports |
+| Report analysis (Workers AI, default `@cf/openai/gpt-oss-120b`) | The Worker has its `AI` binding (always, outside mock builds); locally, also a Cloudflare login (`npx wrangler login`) | Fixture reports for the bundled example, an honest demo report for anything else |
 | Recap voice (Piper neural voices, run on the phone) | Always: no key; the phone downloads the voice once | The phone's own voice (speechSynthesis) when the phone cannot run it, Data Saver is on, or the download fails |
 
-The home screen says "Demo mode: speech is simulated" when speech is fake. The bundled sample report works with no keys, no microphone and no network.
+The home screen says "Demo mode: speech is simulated" when speech is fake, and "Demo mode: reports are examples" when speech is live but reports are not.
+
+Without a Cloudflare login, local runs (`npm run dev`, `preview`, `serve:https`) still start: `scripts/sync-dev-vars.ts` asks wrangler whether this machine is logged in (`wrangler auth token`, exit code only; a yes is remembered for 12 hours) and, if not, prints a notice and writes `AI_OFFLINE=1` into `.dev.vars`, so nothing connects to Cloudflare and reports run in demo mode. Accounts, sign-in and everything else work as usual. Log in and restart for real reports. `AI_OFFLINE=0 npm run dev` skips the check; builds keep the `AI` binding either way. The bundled sample report works with no keys, no microphone and no network.
 
 ## Accounts, profile and syllabus
 
