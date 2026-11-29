@@ -1,53 +1,28 @@
 import type { LlmClient } from "@shared/llm";
-import { createAnthropicLlm } from "./anthropic";
-import { checkBridgeHealth, createBridgeLlm } from "./bridge";
 import { createFakeLlm } from "./fake";
+import { createGeminiLlm } from "./gemini";
 
-export type AnalysisMode = "live" | "bridge" | "mock";
+export type AnalysisMode = "live" | "mock";
 
 export interface LlmEnv {
   FORCE_MOCK?: string;
-  ANTHROPIC_API_KEY?: string;
-  CLAUDE_BRIDGE_URL?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
 }
 
 export interface ResolveOptions {
   fetch?: typeof fetch;
-  now?: () => number;
 }
 
-const HEALTH_TTL_MS = 30_000;
-/** Isolate-wide cache of the bridge health probe (not request data). */
-const healthCache = new Map<string, { ok: boolean; at: number }>();
-
-export function resetBridgeHealthCache(): void {
-  healthCache.clear();
-}
-
-async function bridgeReachable(url: string, options: ResolveOptions): Promise<boolean> {
-  const now = options.now ?? Date.now;
-  const hit = healthCache.get(url);
-  if (hit && now() - hit.at < HEALTH_TTL_MS) return hit.ok;
-  const ok = await checkBridgeHealth(url, options.fetch ?? fetch, 1500);
-  healthCache.set(url, { ok, at: now() });
-  return ok;
-}
-
-/** FORCE_MOCK=1 -> mock; ANTHROPIC_API_KEY -> live; reachable bridge -> bridge; else mock. */
-export async function resolveLlm(
-  env: LlmEnv,
-  options: ResolveOptions = {},
-): Promise<{ llm: LlmClient; mode: AnalysisMode }> {
+/** FORCE_MOCK=1 -> mock; GEMINI_API_KEY -> live (Gemini); else mock. */
+export function resolveLlm(env: LlmEnv, options: ResolveOptions = {}): { llm: LlmClient; mode: AnalysisMode } {
   if (env.FORCE_MOCK === "1") return { llm: createFakeLlm(), mode: "mock" };
-  const apiKey = env.ANTHROPIC_API_KEY?.trim();
+  const apiKey = env.GEMINI_API_KEY?.trim();
   if (apiKey) {
-    return { llm: createAnthropicLlm({ apiKey, ...(options.fetch ? { fetch: options.fetch } : {}) }), mode: "live" };
-  }
-  const bridgeUrl = env.CLAUDE_BRIDGE_URL?.trim();
-  if (bridgeUrl && (await bridgeReachable(bridgeUrl, options))) {
+    const model = env.GEMINI_MODEL?.trim();
     return {
-      llm: createBridgeLlm({ baseUrl: bridgeUrl, ...(options.fetch ? { fetch: options.fetch } : {}) }),
-      mode: "bridge",
+      llm: createGeminiLlm({ apiKey, ...(model ? { model } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) }),
+      mode: "live",
     };
   }
   return { llm: createFakeLlm(), mode: "mock" };

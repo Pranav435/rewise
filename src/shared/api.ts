@@ -37,8 +37,8 @@ export const HealthResponseSchema = z.object({ ok: z.literal(true) });
 /** Which mode each provider is in. Never contains key values or key variable names. */
 export const ConfigResponseSchema = z.object({
   speech: z.enum(["live", "mock"]),
-  /** live = Anthropic API; bridge = local Claude Code bridge; mock = fixture reports. */
-  analysis: z.enum(["live", "bridge", "mock"]),
+  /** live = Gemini API; mock = fixture reports. */
+  analysis: z.enum(["live", "mock"]),
   maxSessionMs: z.number().int().positive(),
 });
 export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;

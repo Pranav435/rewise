@@ -10,7 +10,7 @@ The build was not deployed (you asked to build and test only). To use it on your
 2. On the phone, on the same Wi-Fi, open `https://<this Mac's address>:8787` (the address printed by the command, for example `https://10.1.16.163:8787`). The certificate is self-signed: accept the warning once.
 3. For a public HTTPS address instead, with no account: in a second terminal run `npx cloudflared tunnel --url https://localhost:8787 --no-tls-verify` and open the `trycloudflare.com` address it prints.
 
-For real reports on your Claude subscription, run `npm run bridge` in another terminal first and start the server with `CLAUDE_BRIDGE_URL=http://127.0.0.1:8790 npm run serve:https`. For real speech, put a free Deepgram key in `.env` as `DEEPGRAM_API_KEY` (signup gives free credit). Without keys, speech is simulated and the home screen says so.
+For real reports, put a Gemini API key in `.env` as `GEMINI_API_KEY` (free tier at https://aistudio.google.com/apikey). For real speech, put a free Deepgram key in `.env` as `DEEPGRAM_API_KEY` (signup gives free credit). Without keys, speech is simulated and the home screen says so.
 
 ## Two things about this Mac
 

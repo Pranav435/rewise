@@ -3,8 +3,7 @@
  * One real check per provider whose key is in .env (or the environment); others are skipped.
  *  - Deepgram: mint a short-lived token (/v1/auth/grant), stream fixtures/audio/fixture1.wav over the
  *    live WebSocket at real time, report the transcript and the % of key terms found (AC3 needs >= 90%).
- *  - Anthropic: one tiny structured call.
- *  - Bridge (if reachable): GET /health.
+ *  - Gemini: one tiny structured call on the configured model (GEMINI_MODEL, else the default).
  * Exit 0 when every attempted check passes.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -87,30 +86,22 @@ async function checkDeepgram(apiKey: string): Promise<Result> {
   return { name, status: percent >= AC3_MIN_PERCENT ? "passed" : "failed", detail };
 }
 
-async function checkAnthropic(apiKey: string): Promise<Result> {
-  const { createAnthropicLlm } = await import("../src/server/llm/anthropic");
+async function checkGemini(apiKey: string): Promise<Result> {
+  const { createGeminiLlm } = await import("../src/server/llm/gemini");
+  const { toJsonSchema } = await import("../src/server/llm/json-schema");
+  const { ANALYSIS_MODEL } = await import("../src/shared/config");
+  const model = envVar("GEMINI_MODEL") ?? ANALYSIS_MODEL;
   const schema = z.object({ answer: z.number() });
-  const out = await createAnthropicLlm({ apiKey }).structured({
+  const out = await createGeminiLlm({ apiKey, model }).structured({
     purpose: "smoke",
     system: "Answer arithmetic through the schema.",
     content: [{ type: "text", text: "What is 2+3?" }],
     schema,
-    jsonSchema: z.toJSONSchema(schema) as Record<string, unknown>,
+    jsonSchema: toJsonSchema(schema),
     effort: "low",
-    maxTokens: 200,
+    maxTokens: 2000,
   });
-  return { name: "Anthropic", status: out.answer === 5 ? "passed" : "failed", detail: `structured call returned ${JSON.stringify(out)}` };
-}
-
-async function checkBridge(): Promise<Result | null> {
-  const base = (envVar("CLAUDE_BRIDGE_URL") ?? `http://127.0.0.1:${process.env.BRIDGE_PORT ?? 8790}`).replace(/\/$/, "");
-  try {
-    const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) });
-    const body = (await res.json()) as { ok?: boolean; via?: string };
-    return { name: "Bridge", status: res.ok && body.ok === true ? "passed" : "failed", detail: `${base}/health -> ${JSON.stringify(body)}` };
-  } catch {
-    return null;
-  }
+  return { name: "Gemini", status: out.answer === 5 ? "passed" : "failed", detail: `${model} structured call returned ${JSON.stringify(out)}` };
 }
 
 async function attempt(name: string, fn: () => Promise<Result>): Promise<Result> {
@@ -125,10 +116,8 @@ async function main(): Promise<void> {
   const results: Result[] = [];
   const dg = envVar("DEEPGRAM_API_KEY");
   results.push(dg ? await attempt("Deepgram", () => checkDeepgram(dg)) : { name: "Deepgram", status: "skipped", detail: "DEEPGRAM_API_KEY not set" });
-  const an = envVar("ANTHROPIC_API_KEY");
-  results.push(an ? await attempt("Anthropic", () => checkAnthropic(an)) : { name: "Anthropic", status: "skipped", detail: "ANTHROPIC_API_KEY not set" });
-  const bridge = await checkBridge();
-  results.push(bridge ?? { name: "Bridge", status: "skipped", detail: "not reachable (start it with npm run bridge)" });
+  const gm = envVar("GEMINI_API_KEY");
+  results.push(gm ? await attempt("Gemini", () => checkGemini(gm)) : { name: "Gemini", status: "skipped", detail: "GEMINI_API_KEY not set" });
 
   for (const r of results) console.log(`${r.status.toUpperCase().padEnd(7)} ${r.name}: ${r.detail}`);
   const ran = results.filter((r) => r.status !== "skipped");

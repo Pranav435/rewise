@@ -1,9 +1,10 @@
 /**
  * JSON Schema for structured outputs, derived from a zod schema.
- * Anthropic structured outputs reject numeric and string constraints (minimum, maxLength, ...) and
- * need `additionalProperties: false` on objects; zod already emits the latter. We strip the
- * rest and the `$schema` marker, and the caller still validates the parsed output with zod.
- * Source: claude-api skill, shared/tool-use-concepts.md -> Structured Outputs -> JSON Schema Limitations.
+ * Gemini's responseJsonSchema ignores string and object size constraints (minLength, maxLength,
+ * minProperties, uniqueItems, ...) and its docs say nothing about `$schema`. We strip those and the
+ * numeric and array bounds so the schema sent is the plain shape (type, properties, required,
+ * additionalProperties, enum, items, description); the caller still validates the output with zod.
+ * Source: aistudio.google.com/docs/structured-output, read 2026-11-29.
  */
 import { z } from "zod";
 

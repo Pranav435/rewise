@@ -26,14 +26,9 @@ npm run serve:https            # builds, then serves https://<this-mac's-LAN-IP>
 npm run serve:https & npx cloudflared tunnel --url https://localhost:8787 --no-tls-verify
 ```
 
-### Real reports on your Claude subscription (no API key)
+### Real reports
 
-```sh
-npm run bridge                 # terminal 1: local bridge to Claude Code (`claude -p`, Opus 5.5) on 127.0.0.1:8790
-CLAUDE_BRIDGE_URL=http://127.0.0.1:8790 npm run serve:https   # terminal 2 (or put CLAUDE_BRIDGE_URL in .env)
-```
-
-The bridge runs only on this computer and uses your Claude Code login. A deployed Worker cannot reach it; a deploy needs `ANTHROPIC_API_KEY`.
+Put a Gemini API key in `.env` as `GEMINI_API_KEY` (free tier: https://aistudio.google.com/apikey). Reports are written by `gemini-4-hydrogen` unless `GEMINI_MODEL` names another model.
 
 Variables are copied into `.dev.vars` before every build (the local Worker reads the copy inside `dist/`), so set them in `.env` or on the command line of `npm run serve:https` / `npm run build`, not only on `npm run preview`.
 
@@ -44,7 +39,7 @@ Each provider is independent. A blank key never blocks anything; that provider r
 | Provider | Live when | Otherwise |
 |---|---|---|
 | Speech-to-text (Deepgram Nova-3, Hindi-English code-switching) | `DEEPGRAM_API_KEY` is set | Fake speech replays fixture transcripts on a timer |
-| Report analysis (Claude Opus 5.5) | `ANTHROPIC_API_KEY` is set, or the local bridge is running and `CLAUDE_BRIDGE_URL` is set | Fixture reports |
+| Report analysis (Gemini, default `gemini-4-hydrogen`) | `GEMINI_API_KEY` is set | Fixture reports |
 
 The home screen says "Demo mode: speech is simulated" when speech is fake. The bundled sample report works with no keys, no microphone and no network.
 
@@ -55,11 +50,11 @@ Copy `.env.example` to `.env`. `.env` is git-ignored. `npm run dev` / `preview` 
 | Variable | Needed for | Where to get it |
 |---|---|---|
 | `DEEPGRAM_API_KEY` | Live transcription | https://console.deepgram.com/signup (free signup credit). Use a key with the Member role or higher so the server can mint short-lived browser tokens. |
-| `ANTHROPIC_API_KEY` | Live report analysis from the Worker | https://platform.claude.com/settings/keys (paid) |
-| `CLAUDE_BRIDGE_URL` | Report analysis through the local Claude Code bridge | `http://127.0.0.1:8790` while `npm run bridge` runs |
+| `GEMINI_API_KEY` | Live report analysis | https://aistudio.google.com/apikey (free tier; see Privacy) |
+| `GEMINI_MODEL` | Optional: the model that writes reports. Default `gemini-4-hydrogen` (free tier). `gemini-4-carbon` is stronger but paid only | — |
 | `FORCE_MOCK` | Tests: set to `1` to force every provider into mock mode | — |
 
-Provider keys never reach the browser: the Worker mints short-lived Deepgram tokens and calls Claude itself.
+Provider keys never reach the browser: the Worker mints short-lived Deepgram tokens and calls Gemini itself.
 
 ## Test
 
@@ -68,7 +63,7 @@ npm run typecheck
 npm run lint
 npm test               # unit and component tests (Vitest)
 npm run test:e2e       # Playwright: Pixel (Chromium, fake microphone fed from a WAV) and iPhone (WebKit)
-npm run eval           # golden-transcript evals of the analysis prompts (real Claude: API key, else Claude Code CLI)
+npm run eval           # golden-transcript evals of the analysis prompts (real Gemini: needs GEMINI_API_KEY)
 npm run eval -- --only g01,g03     # a subset
 npm run eval -- --llm fake         # free plumbing check
 npm run smoke:live     # one real check per provider whose key is present
@@ -85,7 +80,7 @@ Before a public deploy, add per-IP rate limiting (a Workers rate-limiting bindin
 ```sh
 npx wrangler login
 npx wrangler secret put DEEPGRAM_API_KEY
-npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put GEMINI_API_KEY
 npm run build && npx wrangler deploy
 npm run deploy:dry     # validates the bundle without an account
 ```
@@ -95,11 +90,10 @@ npm run deploy:dry     # validates the bundle without an account
 - `src/shared/` contracts: report, session state machine, speech provider, storage, API, LLM seam, config constants
 - `src/core/` pure logic: meter and band, doubt detection, evidence check
 - `src/client/` React app: `ui/` screens, `session/` reducer and engine, `capture/` microphone and AudioWorklet, `speech/` Deepgram and fake, `storage/` IndexedDB, `api/` typed client, `pwa/` service worker and install
-- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Anthropic, bridge and fake adapters, `link/` guarded web-page and YouTube-caption reader
-- `src/node/`, `scripts/bridge.ts` Claude Code CLI adapter and local bridge
+- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Gemini and fake adapters, `link/` guarded web-page and YouTube-caption reader
 - `evals/` golden transcripts, scorer, runner
 - `docs/SPEC.md` decisions and contracts, `docs/RUNLOG.md` build log, `docs/HANDOFF.md` screens, demo script, install steps and device checks, `GLOSSARY.md` vocabulary
 
 ## Privacy
 
-Audio is streamed to the speech provider to become text and is never stored. Transcripts and reports live only in the phone's IndexedDB. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.
+Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Gemini to write the report. On Gemini's free tier, Google may use that content to improve its products and human reviewers may read it; turn on billing for the key's Google Cloud project before real students use the app. Transcripts and reports live only in the phone's IndexedDB. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.

@@ -323,7 +323,7 @@ describe("readLink (web pages)", () => {
 const post = (app: ReturnType<typeof createApp>, body: unknown, env: Record<string, string> = { FORCE_MOCK: "1" }) =>
   app.request("/api/material/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, env);
 const base = { sessionId: "s1", level: "class-10" };
-const live = { ANTHROPIC_API_KEY: "k" };
+const live = { GEMINI_API_KEY: "k" };
 
 describe("POST /api/material/link", () => {
   const noFetch = () => {

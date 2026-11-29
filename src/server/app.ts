@@ -38,7 +38,7 @@ import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText 
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
 
 export interface AppOptions {
-  /** Injected in tests (Deepgram grant, bridge health, Anthropic). Defaults to the global fetch. */
+  /** Injected in tests (Deepgram grant, Gemini). Defaults to the global fetch. */
   fetch?: typeof fetch;
   /** Structured log sink. Counts, sizes, timings and modes only. */
   log?: (event: string, data: Record<string, number | string | boolean>) => void;
@@ -104,15 +104,15 @@ export function createApp(options: AppOptions = {}) {
   const tooLarge = (c: Context) => fail(c, 413, "too_large", "That request is too large.");
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
 
-  const analysisDeps = async (env: Env): Promise<{ deps: AnalysisDeps; mode: string }> => {
-    const { llm, mode } = await resolveLlm(env, { fetch: doFetch, now });
+  const analysisDeps = (env: Env): { deps: AnalysisDeps; mode: string } => {
+    const { llm, mode } = resolveLlm(env, { fetch: doFetch });
     return { deps: { llm, log }, mode };
   };
 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
-  app.get("/api/config", async (c) => {
-    const { mode } = await resolveLlm(c.env, { fetch: doFetch, now });
+  app.get("/api/config", (c) => {
+    const { mode } = resolveLlm(c.env, { fetch: doFetch });
     const body: ConfigResponse = {
       speech: c.env.DEEPGRAM_API_KEY?.trim() && c.env.FORCE_MOCK !== "1" ? "live" : "mock",
       analysis: mode,
@@ -170,7 +170,7 @@ export function createApp(options: AppOptions = {}) {
     const words = joinTranscript(request.segments).split(/\s+/).filter(Boolean).length;
     if (words > MAX_TRANSCRIPT_WORDS) return fail(c, 413, "too_large", "That transcript is too long to analyse.");
 
-    const { deps, mode } = await analysisDeps(c.env);
+    const { deps, mode } = analysisDeps(c.env);
     log("analyse.start", { mode, segments: request.segments.length, words, durationMs: request.durationMs });
     const encoder = new TextEncoder();
     const abort = new AbortController();
@@ -235,7 +235,7 @@ export function createApp(options: AppOptions = {}) {
     if (!isPdf && !hasImageMagic(bytes, mediaType)) {
       return fail(c, 415, "unsupported_media", "That file does not look like the image type it claims to be.");
     }
-    const { deps, mode } = await analysisDeps(c.env);
+    const { deps, mode } = analysisDeps(c.env);
     try {
       const digest = await digestMaterial(
         { bytes, mediaType, fileName: file.name || (isPdf ? "material.pdf" : "material") },
@@ -266,7 +266,7 @@ export function createApp(options: AppOptions = {}) {
     const url = parseSafeUrl(parsed.data.url);
     if (!url) return fail(c, 400, "bad_request", LINK_REFUSED_MESSAGE);
 
-    const { deps, mode } = await analysisDeps(c.env);
+    const { deps, mode } = analysisDeps(c.env);
     const started = now();
     try {
       // Mock mode never touches the network: the fake LLM digests a stand-in text.
@@ -305,7 +305,7 @@ export function createApp(options: AppOptions = {}) {
     if (parsed.data.transcript.split(/\s+/).filter(Boolean).length > MAX_RESOURCE_WORDS) {
       return fail(c, 413, "too_large", "That transcript is too long.");
     }
-    const { deps, mode } = await analysisDeps(c.env);
+    const { deps, mode } = analysisDeps(c.env);
     log("resource.start", { mode, kind: parsed.data.kind });
     const abort = new AbortController();
     const iterator = streamResourceText(parsed.data, deps, AbortSignal.any([c.req.raw.signal, abort.signal]))[

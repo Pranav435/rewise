@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   ApiErrorSchema,
   ConfigResponseSchema,
@@ -10,7 +10,6 @@ import { MAX_SESSION_MS } from "@shared/config";
 import type { Report } from "@shared/report";
 import { createApp } from "./app";
 import type { Env } from "./env";
-import { resetBridgeHealthCache } from "./llm/select";
 import { loadJson, loadText, type SegmentFixture } from "./analysis/test-helpers";
 
 const json = (body: unknown, status = 200) =>
@@ -28,7 +27,6 @@ async function analyseBody(over: Record<string, unknown> = {}) {
   return { sessionId: "s1", level: "class-10", durationMs: 12_200, segments: f.segments, gaps: [], material: null, ...over };
 }
 
-beforeEach(() => resetBridgeHealthCache());
 
 describe("GET /api/health and /api/config", () => {
   const app = createApp({ fetch: noNetwork, log: () => undefined });
@@ -39,29 +37,20 @@ describe("GET /api/health and /api/config", () => {
   });
 
   it("FORCE_MOCK wins over every key", async () => {
-    const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", ANTHROPIC_API_KEY: "k", DEEPGRAM_API_KEY: "d" });
+    const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", GEMINI_API_KEY: "k", DEEPGRAM_API_KEY: "d" });
     expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS });
   });
 
   it("keys make providers live and never leak", async () => {
-    const res = await app.request("/api/config", {}, { ANTHROPIC_API_KEY: "sk-secret", DEEPGRAM_API_KEY: "dg-secret" });
+    const res = await app.request("/api/config", {}, { GEMINI_API_KEY: "AIza-secret", DEEPGRAM_API_KEY: "dg-secret" });
     const text = await res.text();
     expect(ConfigResponseSchema.parse(JSON.parse(text))).toMatchObject({ speech: "live", analysis: "live" });
     expect(text).not.toMatch(/secret|KEY/);
   });
 
   it("blank keys are mock", async () => {
-    const res = await app.request("/api/config", {}, { ANTHROPIC_API_KEY: " ", DEEPGRAM_API_KEY: "" });
+    const res = await app.request("/api/config", {}, { GEMINI_API_KEY: " ", DEEPGRAM_API_KEY: "" });
     expect(await res.json()).toMatchObject({ speech: "mock", analysis: "mock" });
-  });
-
-  it("bridge reachable -> bridge, unreachable -> mock", async () => {
-    const up = createApp({ fetch: async () => json({ ok: true }), log: () => undefined });
-    const down = createApp({ fetch: noNetwork, log: () => undefined });
-    const env = { CLAUDE_BRIDGE_URL: "http://127.0.0.1:8788" };
-    expect(await (await up.request("/api/config", {}, env)).json()).toMatchObject({ analysis: "bridge" });
-    resetBridgeHealthCache();
-    expect(await (await down.request("/api/config", {}, env)).json()).toMatchObject({ analysis: "mock" });
   });
 
   it("unknown /api routes are JSON 404s", async () => {

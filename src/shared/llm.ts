@@ -1,10 +1,8 @@
 /**
  * Server-side LLM seam. Owned by the orchestrator.
  * Adapters (src/server/llm/):
- *   - anthropic.ts: official @anthropic-ai/sdk, structured outputs, model = ANALYSIS_MODEL.
- *   - bridge.ts:    HTTP to the local Claude Code bridge (scripts/bridge.ts) when CLAUDE_BRIDGE_URL is set.
- *   - fake.ts:      fixture responses, used when no key and no bridge (mock mode).
- * Node-only (eval runner and the bridge itself): src/node/claude-cli.ts runs `claude -p`.
+ *   - gemini.ts: Gemini API over fetch, structured outputs, model = GEMINI_MODEL or ANALYSIS_MODEL.
+ *   - fake.ts:   fixture responses, used when there is no key (mock mode).
  * The analysis pipeline depends only on this interface.
  */
 import type { z } from "zod";
@@ -49,7 +47,7 @@ export class LlmError extends Error {
 }
 
 export interface LlmClient {
-  readonly kind: "anthropic" | "bridge" | "cli" | "fake";
+  readonly kind: "gemini" | "fake";
   /** Resolves with schema-validated output or rejects with LlmError. */
   structured<T>(request: LlmStructuredRequest<T>, signal?: AbortSignal): Promise<T>;
   /** Yields text deltas. Throws LlmError on failure. */

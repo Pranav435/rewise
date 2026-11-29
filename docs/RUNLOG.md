@@ -122,3 +122,9 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 
 ## Skills missing
 - none; every named skill was available. The Vercel web-design-guidelines rules could not be fetched by the a11y QA agent; it used the known rule set.
+
+## 2026-11-29: Gemini replaces Claude for analysis
+
+- New `src/server/llm/gemini.ts`: plain fetch to `streamGenerateContent?alt=sse`, `responseJsonSchema` for structured calls, effort mapped to `thinkingConfig.thinkingLevel`, thought parts skipped, declines (SAFETY, RECITATION, blocked prompt) not retried. Default model `gemini-4-hydrogen` (free tier); `GEMINI_MODEL` overrides.
+- Removed the Anthropic adapter, the Claude Code bridge (`npm run bridge`) and the `claude -p` CLI adapter, and the `@anthropic-ai/sdk` dependency. `/api/config` analysis mode is now `live | mock`.
+- Env: `ANTHROPIC_API_KEY` and `CLAUDE_BRIDGE_URL` replaced by `GEMINI_API_KEY` and optional `GEMINI_MODEL`. Evals and `smoke:live` use Gemini.

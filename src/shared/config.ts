@@ -1,7 +1,10 @@
 /** Run-wide constants. Owned by the orchestrator. Change values here only. */
 
-/** Decision 15. The one place the analysis model ID is set. */
-export const ANALYSIS_MODEL = "claude-opus-5-5";
+/**
+ * Decision 15 (revised 2026-11-29: Gemini replaces Claude). The default analysis model: the strongest Gemini
+ * model on the free tier. The GEMINI_MODEL variable overrides it (e.g. gemini-4-carbon, paid tier only).
+ */
+export const ANALYSIS_MODEL = "gemini-4-hydrogen";
 
 /** Decision 12: 30-minute cap, enforced by the server and auto-stopped by the client. */
 export const MAX_SESSION_MS = 30 * 60 * 1000;

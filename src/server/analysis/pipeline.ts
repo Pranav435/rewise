@@ -493,7 +493,7 @@ export async function digestMaterial(file: MaterialFile, level: Level, deps: Ana
   const out = await structured(
     deps,
     "material",
-    // the file goes before the text block (claude-api skill: documents before text)
+    // the file goes before the text block: documents first, then the instructions
     { system: prompt.system, content: [block, ...prompt.content] },
     MaterialOutputSchema,
     "low",

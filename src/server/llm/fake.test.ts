@@ -32,7 +32,7 @@ describe("fake LLM", () => {
     }
     expect(kps[0]!.evidence).toBe("Newton ka first law kehta hai");
     expect(report.doubts).toHaveLength(1);
-    expect(report.doubts[0]!.answer).toBe("Demo mode: connect Claude to get a real answer.");
+    expect(report.doubts[0]!.answer).toBe("Demo mode: connect Gemini to get a real answer.");
   });
 
   it("digests the elodea material from the g11 golden and anything else generically", async () => {
