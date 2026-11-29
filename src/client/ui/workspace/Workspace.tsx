@@ -39,6 +39,8 @@ interface Props {
   /** Phones: show the Notes tab while notes upload; on a report, return to the report once they are read. */
   followMaterial: "home" | "report";
   className?: string;
+  /** The top bar's Light/Dark switch. Off where Settings offers it instead (home, with accounts). */
+  themeButton?: boolean;
 }
 
 export function Workspace({
@@ -54,6 +56,7 @@ export function Workspace({
   dockOnAllTabs = false,
   followMaterial,
   className,
+  themeButton = true,
 }: Props) {
   const [active, setActive] = useState<PanelId>("main");
   const id = useId();
@@ -82,7 +85,7 @@ export function Workspace({
           <div className="ws-top__brand">{brand}</div>
           <div className="ws-top__actions">
             {actions}
-            <ThemeButton />
+            {themeButton && <ThemeButton />}
           </div>
         </header>
         <main className="ws-grid">

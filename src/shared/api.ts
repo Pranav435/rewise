@@ -10,6 +10,7 @@ import { LevelSchema } from "./level";
 import { MaterialDigestSchema } from "./material";
 import { LanguageProfileSchema } from "./language";
 import { RECAP_MAX_SENTENCE_CHARS } from "./config";
+import { CurriculumSchema } from "./syllabus";
 import { KnownMemorySchema, MAX_MEMORIES, MemoryObservationSchema, MAX_OBSERVATIONS, StudentContextSchema } from "./memory";
 
 // ---------------------------------------------------------------- errors
@@ -24,6 +25,11 @@ export const API_ERROR_CODES = [
   "upstream_unavailable",
   "rate_limited",
   "internal",
+  // accounts (src/server/accounts/routes.ts)
+  "unauthorized",
+  "forbidden",
+  "conflict",
+  "not_configured",
 ] as const;
 export const ApiErrorSchema = z.object({
   error: z.enum(API_ERROR_CODES),
@@ -110,6 +116,8 @@ export const AnalyseRequestSchema = z.object({
    * "hearing" notes, to read garbled words; doubt answers use the rest. Never changes a verdict.
    */
   student: StudentContextSchema.optional(),
+  /** The student's board, when they chose one: the Worker holds the report to that board's cached syllabus. */
+  curriculum: CurriculumSchema.optional(),
 });
 export type AnalyseRequest = z.infer<typeof AnalyseRequestSchema>;
 
@@ -166,6 +174,8 @@ const ResourceBase = {
   language: LanguageProfileSchema.optional(),
   /** What Rewise knows about the student (memory), when it is on: notes, and earlier results on these topics. */
   student: StudentContextSchema.optional(),
+  /** The student's board, when they chose one (as for /api/analyse). */
+  curriculum: CurriculumSchema.optional(),
 };
 
 export const ResourceRequestSchema = z.discriminatedUnion("kind", [
@@ -242,4 +252,5 @@ export const API_ROUTES = {
   resource: "/api/resource",
   recapSpeech: "/api/recap/speech",
   memoryLearn: "/api/memory/learn",
+  syllabus: "/api/syllabus",
 } as const;

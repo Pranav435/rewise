@@ -47,6 +47,10 @@ export interface MemoryDeps {
   settled(): Promise<unknown>;
   /** True for a session the student deleted in this run. */
   isDeleted(sessionId: string): boolean;
+  /** Whose notes these are: DEVICE_OWNER, or `user:<id>` when signed in. Default DEVICE_OWNER. */
+  owner?: string;
+  /** Without an account nothing is kept, so memory stays off (and is never switched on). */
+  keepNothing?: boolean;
 }
 
 /** The sample report is canned: it never teaches Rewise anything and never has earlier results. */
@@ -92,7 +96,7 @@ export type MemoryEngine = SessionController["memory"] & {
 };
 
 export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
-  const owner = DEVICE_OWNER;
+  const owner = deps.owner ?? DEVICE_OWNER;
   let snap: MemorySnapshot = { enabled: DEFAULT_MEMORY_PREFS.enabled, loaded: false, items: [], learning: {} };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<MemorySnapshot>): void => {
@@ -228,7 +232,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
           return [] as Memory[];
         }),
       ]);
-      set({ enabled: prefs.enabled, items: notes, loaded: true });
+      set({ enabled: deps.keepNothing ? false : prefs.enabled, items: deps.keepNothing ? [] : notes, loaded: true });
     },
 
     learningAtStop: () => (snap.enabled ? "pending" : "skipped"),
@@ -270,6 +274,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
     },
 
     async setEnabled(enabled) {
+      if (deps.keepNothing) return;
       await deps.memories.saveMemoryPrefs(owner, { enabled });
       set({ enabled });
     },

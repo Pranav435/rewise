@@ -2,7 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ConfigResponse } from "@shared/api";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings, SessionRecord } from "@shared/storage";
+import { useAccount, useAccountStore } from "../account/store";
 import { useMaterialState, useMemory, useOrphan, useSessionController } from "../session/context";
+import { Avatar, ProfilePage } from "./account/ProfilePage";
+import { SettingsPage } from "./account/SettingsPage";
 import { MemoryCard } from "./memory/MemoryCards";
 import {
   ArtDoubt,
@@ -12,10 +15,20 @@ import {
   IconChevron,
   IconMic,
   IconMissed,
+  IconSettings,
   IconSolid,
   IconWrong,
 } from "./icons";
-import { closeHomeSubview, isHomeSubviewOpen, openHomeSubview, subscribeHomeSubview } from "./navigation";
+import {
+  closeHomePage,
+  closeHomeSubview,
+  currentHomePage,
+  isHomeSubviewOpen,
+  openHomePage,
+  openHomeSubview,
+  subscribeHomeSubview,
+  type HomePage,
+} from "./navigation";
 import { SessionRows } from "./history/SessionList";
 import { useDeleteSession } from "./history/useDeleteSession";
 import { useSessionHistory } from "./history/useSessionHistory";
@@ -50,6 +63,8 @@ function formatStart(ms: number): string {
 
 function ClassPicker({ current, onDone }: { current: Level | null; onDone: (saved: Level | null) => void }) {
   const controller = useSessionController();
+  const account = useAccount();
+  const accounts = useAccountStore();
   const [value, setValue] = useState<Level | null>(current);
   const [saving, setSaving] = useState(false);
 
@@ -58,6 +73,8 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
     setSaving(true);
     try {
       await controller.settings.save({ level: value });
+      // Signed in: the class is part of the profile, so other devices get it too. Offline, this phone's copy stands.
+      if (accounts && account?.mode === "signed-in") await accounts.updateProfile({ level: value }).catch(() => undefined);
       onDone(value);
     } finally {
       setSaving(false);
@@ -208,8 +225,16 @@ export default function HomeScreen() {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const sessionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const seeAllRef = useRef<HTMLButtonElement>(null);
-  const allView = useSyncExternalStore(subscribeHomeSubview, isHomeSubviewOpen, () => false);
-  const wasAllView = useRef(allView);
+  const page = useSyncExternalStore(subscribeHomeSubview, currentHomePage, () => null);
+  const allView = page === "sessions";
+  const wasPage = useRef<HomePage | null>(page);
+  const pageHeadingRef = useRef<HTMLHeadingElement>(null);
+  const settingsRef = useRef<HTMLButtonElement>(null);
+  const profileRef = useRef<HTMLButtonElement>(null);
+  const account = useAccount();
+  const accounts = useAccountStore();
+  const session = account?.mode === "signed-in" ? account.session : null;
+  const guest = account?.mode === "guest";
   const history = useSessionHistory(allView ? Infinity : HOME_ROWS);
   const sessions = history.sessions;
   const del = useDeleteSession(history.refresh, () => {
@@ -249,12 +274,15 @@ export default function HomeScreen() {
   useEffect(() => {
     const target = isHomeSubviewOpen()
       ? sessionsHeadingRef.current
+      : currentHomePage()
+        ? pageHeadingRef.current
       : startIntent
         ? startRef.current
         : headingRef.current;
     target?.focus({ preventScroll: true });
   }, [startIntent]);
 
+  const kept: Kept = session ? "account" : guest ? "nothing" : "phone";
   const level = settings?.level ?? null;
   const pickingLevel = settings !== null && (level === null || editingLevel);
 
@@ -270,12 +298,23 @@ export default function HomeScreen() {
     if (r) controller.dispatch({ type: "OPEN_REPORT", report: r });
   }
 
-  // Focus: entering the full list lands on its heading; leaving it lands back on "See all sessions".
+  // Focus: opening a page lands on its heading; leaving it lands back on the control that opened it.
   useEffect(() => {
-    if (allView && !wasAllView.current) sessionsHeadingRef.current?.focus({ preventScroll: true });
-    if (!allView && wasAllView.current) (seeAllRef.current ?? headingRef.current)?.focus({ preventScroll: true });
-    wasAllView.current = allView;
-  }, [allView]);
+    const was = wasPage.current;
+    wasPage.current = page;
+    if (page === was) return;
+    if (page === "sessions") sessionsHeadingRef.current?.focus({ preventScroll: true });
+    else if (page) pageHeadingRef.current?.focus({ preventScroll: true });
+    else {
+      const opener = was === "sessions" ? seeAllRef.current : was === "settings" ? settingsRef.current : profileRef.current;
+      (opener ?? headingRef.current)?.focus({ preventScroll: true });
+    }
+  }, [page]);
+
+  // The profile is for an account; without one (or after signing out elsewhere) there is nothing to show.
+  useEffect(() => {
+    if (page === "profile" && !session) closeHomePage();
+  }, [page, session]);
 
   // Deleting the last session while in the full list: nothing left to show, go home.
   useEffect(() => {
@@ -285,7 +324,7 @@ export default function HomeScreen() {
   if (pickingLevel) {
     return (
       <main className="screen screen--onboard">
-        {showNote && <PrivacyNote onDismiss={dismissNote} />}
+        {showNote && <PrivacyNote onDismiss={dismissNote} kept={kept} />}
         <ClassPicker
           current={level}
           onDone={(saved) => {
@@ -307,7 +346,42 @@ export default function HomeScreen() {
     </button>
   );
 
-  const main = allView ? (
+  // Accounts wired (the app, not component tests): Settings and the profile or Sign in sit in the top bar, and
+  // the theme moves into Settings so the bar fits a phone.
+  const accountActions = account && (
+    <>
+      {session ? (
+        <button
+          type="button"
+          className="btn btn--icon avatar-btn"
+          ref={profileRef}
+          aria-label="Your profile"
+          onClick={() => openHomePage("profile")}
+        >
+          <Avatar user={session.user} size="sm" />
+        </button>
+      ) : (
+        <button type="button" className="btn btn--quiet topbar-signin" onClick={() => accounts?.leaveGuest()}>
+          Sign in
+        </button>
+      )}
+      <button
+        type="button"
+        className="btn btn--icon"
+        ref={settingsRef}
+        aria-label="Settings"
+        onClick={() => openHomePage("settings")}
+      >
+        <IconSettings />
+      </button>
+    </>
+  );
+
+  const main = page === "settings" ? (
+    <SettingsPage headingRef={pageHeadingRef} />
+  ) : page === "profile" && session ? (
+    <ProfilePage session={session} headingRef={pageHeadingRef} />
+  ) : allView ? (
     <div className="ws-main">
       <div className="subview-head">
         <button type="button" className="btn btn--quiet" onClick={closeHomeSubview}>
@@ -333,7 +407,8 @@ export default function HomeScreen() {
     </div>
   ) : (
     <div className="ws-main">
-      {showNote && <PrivacyNote onDismiss={dismissNote} />}
+      {showNote && <PrivacyNote onDismiss={dismissNote} kept={kept} />}
+      {guest && <GuestCard onSignIn={() => accounts?.leaveGuest()} />}
       {orphan && (
         <section className="card" aria-labelledby="orphan-title">
           <div className="card__head">
@@ -369,7 +444,7 @@ export default function HomeScreen() {
   );
 
   const recents =
-    !allView && sessions && sessions.length > 0 ? (
+    !page && sessions && sessions.length > 0 ? (
       <section aria-labelledby="sessions-heading" className="sessions">
         <h2 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
           Your sessions
@@ -396,7 +471,7 @@ export default function HomeScreen() {
         brand={
           <span className="brand">
             <LogoMark />
-            {allView ? (
+            {page ? (
               <span className="brand__name">Rewise</span>
             ) : (
               <h1 className="brand__name" ref={headingRef} tabIndex={-1}>
@@ -405,14 +480,20 @@ export default function HomeScreen() {
             )}
           </span>
         }
-        actions={classChip}
+        actions={
+          <>
+            {classChip}
+            {accountActions}
+          </>
+        }
+        themeButton={!account}
         main={main}
         mainLabel="Session"
         mainIcon={<IconMic />}
         notes={<NotesPanel mode="home" />}
         tools={<ToolsPanel report={null} />}
         recents={recents}
-        dock={allView ? undefined : <StartBar startIntent={startIntent} startRef={startRef} />}
+        dock={page ? undefined : <StartBar startIntent={startIntent} startRef={startRef} />}
         dockOnAllTabs
         followMaterial="home"
       />
@@ -421,16 +502,39 @@ export default function HomeScreen() {
   );
 }
 
-function PrivacyNote({ onDismiss }: { onDismiss: () => void }) {
+/** Where a session's results are kept: this phone (no accounts wired), the student's account, or nowhere (guest). */
+type Kept = "phone" | "account" | "nothing";
+const KEPT_TEXT: Record<Kept, string> = {
+  phone: "transcripts, reports and what Rewise learns about you stay on this phone.",
+  account: "transcripts stay on this phone; your reports and what Rewise learns about you are saved to your account.",
+  nothing: "without an account nothing is kept after you close Rewise.",
+};
+
+function PrivacyNote({ onDismiss, kept }: { onDismiss: () => void; kept: Kept }) {
   return (
     <section className="card card--note" aria-label="Privacy">
       <p className="small">
         Rewise listens only while a session is running. Your voice goes to a speech service to become text and is not
-        kept; transcripts, reports and what Rewise learns about you stay on this phone.
+        kept; {KEPT_TEXT[kept]}
       </p>
       <div className="row">
         <button type="button" className="btn btn--outline" onClick={onDismiss}>
           Got it
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Without an account: one line on what that means, and the way back to signing in. */
+function GuestCard({ onSignIn }: { onSignIn: () => void }) {
+  return (
+    <section className="card guest-card" aria-labelledby="guest-card-h">
+      <h2 id="guest-card-h">You're not signed in</h2>
+      <p className="small muted">Your reports won't be saved. Sign in to keep them and pick up on any device.</p>
+      <div className="row">
+        <button type="button" className="btn btn--outline" onClick={onSignIn}>
+          Sign in or create an account
         </button>
       </div>
     </section>

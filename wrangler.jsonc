@@ -10,7 +10,15 @@
   // Per-IP limits on the routes that spend provider credit (src/server/app.ts). Period must be 10 or 60 s.
   "ratelimits": [
     { "name": "LLM_RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "SPEECH_RATE_LIMIT", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+    { "name": "SPEECH_RATE_LIMIT", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
+    // Sign-up, sign-in and Google/Microsoft sign-in starts (src/server/accounts/routes.ts).
+    { "name": "AUTH_RATE_LIMIT", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
+  ],
+  // Accounts, saved reports and cached syllabi (src/server/accounts/store.ts creates the tables on first use).
+  // Local dev and preview use a local SQLite copy under .wrangler/state. Before a real deploy:
+  // `npx wrangler d1 create rewise` and put the id it prints here.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "rewise", "database_id": "00000000-0000-4000-8000-000000000000" }
   ],
   "assets": {
     "not_found_handling": "single-page-application",

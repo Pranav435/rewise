@@ -1,6 +1,7 @@
 import type { Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import { useEffect, useRef } from "react";
+import { useAccount } from "../../account/store";
 import { Sheet } from "../Sheet";
 import { IconTrash } from "../icons";
 import { bandNames, formatDuration, formatWhen } from "./format";
@@ -143,9 +144,14 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
 }
 
 export function DeleteSessionSheet({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+  const signedIn = useAccount()?.mode === "signed-in";
   return (
     <Sheet title="Delete this session?" onClose={onCancel} showClose={false}>
-      <p className="muted">Its transcript and report are removed from this phone.</p>
+      <p className="muted">
+        {signedIn
+          ? "Its transcript and report are removed from this phone, and the report from your account."
+          : "Its transcript and report are removed from this phone."}
+      </p>
       <div className="stack">
         <button type="button" className="btn btn--danger btn--block" onClick={onConfirm}>
           Delete

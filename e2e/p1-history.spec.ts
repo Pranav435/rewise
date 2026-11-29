@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import fixtureRaw from "../fixtures/reports/g01-photosynthesis.report.json" with { type: "json" };
 import {
   expectFixture1CallOuts,
+  onboard,
   peekUntil,
   reportHeading,
   runSessionToReport,
@@ -16,7 +17,7 @@ const rows = (page: Page) =>
   page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Delete session/ }) });
 
 test("P1 history: two sessions, newest first, open the older, back, delete one", async ({ page }) => {
-  await runSessionToReport(page);
+  await runSessionToReport(page, undefined, "account");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(sessionsHeading(page)).toBeVisible();
   await expect(rows(page)).toHaveCount(1);
@@ -41,7 +42,7 @@ test("P1 history: two sessions, newest first, open the older, back, delete one",
   // sessions can straddle a minute boundary.
   await rows(page).nth(1).getByRole("button", { name: /^Delete session/ }).click();
   const sheet = page.getByRole("dialog", { name: "Delete this session?" });
-  await expect(sheet).toContainText("Its transcript and report are removed from this phone.");
+  await expect(sheet).toContainText("removed from this phone, and the report from your account.");
   await sheet.getByRole("button", { name: "Delete" }).click();
   await expect(rows(page)).toHaveCount(1);
   await expect(sessionsHeading(page)).toBeFocused();
@@ -53,14 +54,15 @@ test("P1 history: two sessions, newest first, open the older, back, delete one",
 
 test("P1 history: 200 worst-case sessions, full list, no overflow at 360 px and 200% text", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Got it" }).click();
-  await page.getByRole("radio", { name: "Class 10" }).check();
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("button", { name: "Start session" })).toBeVisible();
+  await onboard(page, "/", "account");
+  // The seeded sessions belong to this account; keep the 200 uploads that would follow off the server.
+  await page.route("**/api/sync/reports/*", (r) =>
+    r.request().method() === "PUT" ? r.fulfill({ contentType: "application/json", body: '{"ok":true}' }) : r.fallback(),
+  );
+  const owner = await page.evaluate(() => `user:${JSON.parse(localStorage.getItem("rewise:account") ?? "{}").user.id}`);
 
   const report = fixtureRaw;
-  await page.evaluate(async (base) => {
+  await page.evaluate(async ({ base, owner }) => {
     const titles = [
       "Photosynthesis".repeat(30),
       "प्रकाश संश्लेषण और पौधों में श्वसन की प्रक्रिया का विस्तृत वर्णन और उदाहरण",
@@ -88,6 +90,7 @@ test("P1 history: 200 worst-case sessions, full list, no overflow at 360 px and 
         material: null,
         doubtCount: 0,
         title: pending ? null : titles[i % titles.length],
+        owner,
       });
       if (!pending) {
         const topics = Array.from({ length: 6 }, (_, k) => ({ ...base.topics[0], id: `t${k}`, band: k % 4 }));
@@ -96,7 +99,7 @@ test("P1 history: 200 worst-case sessions, full list, no overflow at 360 px and 
     }
     await new Promise((res) => (tx.oncomplete = res));
     db.close();
-  }, report);
+  }, { base: report, owner });
   await page.reload();
   await expect(sessionsHeading(page)).toBeVisible();
 

@@ -1,0 +1,252 @@
+// @vitest-environment jsdom
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi, type Mock } from "vitest";
+import { EMPTY_STUDY_PROFILE, type AccountSession, type ProfileUpdate } from "@shared/account";
+import { AccountError, type AccountApi } from "../../account/api";
+import { AccountContext, createAccountStore, readAccountBoot, type AccountSnapshot, type AccountStore } from "../../account/store";
+import { SessionControllerContext } from "../../session/context";
+import HomeScreen from "../HomeScreen";
+import { closeHomePage } from "../navigation";
+import { createFakeController, type FakeController } from "../testing/fake-controller";
+import AuthScreen from "./AuthScreen";
+
+const SESSION: AccountSession = {
+  user: { id: "u1", email: "asha@example.com", name: "Asha", avatarUrl: null, methods: ["password"], createdAt: 1 },
+  profile: { ...EMPTY_STUDY_PROFILE, level: "class-10" },
+};
+
+function fakeApi(overrides: Partial<AccountApi> = {}): AccountApi & { updates: ProfileUpdate[] } {
+  const updates: ProfileUpdate[] = [];
+  let session = SESSION;
+  const api = {
+    updates,
+    providers: vi.fn(async () => ({ email: true, google: false, microsoft: false })),
+    session: vi.fn(async () => session),
+    signup: vi.fn(async () => SESSION),
+    login: vi.fn(async () => SESSION),
+    logout: vi.fn(async () => undefined),
+    updateProfile: vi.fn(async (patch: ProfileUpdate) => {
+      updates.push(patch);
+      const { name, ...study } = patch;
+      session = { user: { ...session.user, ...(name ? { name } : {}) }, profile: { ...session.profile, ...study } };
+      return session;
+    }),
+    changePassword: vi.fn(async () => session),
+    deleteAccount: vi.fn(async () => undefined),
+    listReports: vi.fn(async () => []),
+    getReport: vi.fn(async () => {
+      throw new Error("none");
+    }),
+    putReport: vi.fn(async () => undefined),
+    deleteReport: vi.fn(async () => undefined),
+    getMemory: vi.fn(async () => null),
+    putMemory: vi.fn(async () => null),
+    syllabus: vi.fn(async () => ({ status: "unsupported" as const })),
+    ...overrides,
+  };
+  return api as AccountApi & { updates: ProfileUpdate[] };
+}
+
+const snapshot = (mode: AccountSnapshot["mode"], patch: Partial<AccountSnapshot> = {}): AccountSnapshot => ({
+  mode,
+  session: mode === "signed-in" ? SESSION : null,
+  signInOutcome: null,
+  ...patch,
+});
+
+let c: FakeController;
+let reload: Mock<() => void>;
+let navigate: Mock<(url: string) => void>;
+
+beforeEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = '<div id="rewise-announcer"></div>';
+  c = createFakeController();
+  reload = vi.fn<() => void>();
+  navigate = vi.fn<(url: string) => void>();
+  // The syllabus line asks the server directly; answer "not supported" without a network.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ status: "unsupported" }), { headers: { "content-type": "application/json" } })),
+  );
+});
+afterEach(() => {
+  act(() => closeHomePage());
+  vi.unstubAllGlobals();
+});
+
+function storeFor(boot: AccountSnapshot, api = fakeApi()): AccountStore {
+  return createAccountStore({ api, reload, navigate }, boot);
+}
+
+function mountHome(store: AccountStore) {
+  return render(
+    <AccountContext.Provider value={store}>
+      <SessionControllerContext.Provider value={c}>
+        <HomeScreen />
+      </SessionControllerContext.Provider>
+    </AccountContext.Provider>,
+  );
+}
+
+describe("account store", () => {
+  test("launch state comes from this phone: chooser, guest, or the cached account", () => {
+    expect(readAccountBoot("").mode).toBe("chooser");
+    localStorage.setItem("rewise:guest", "1");
+    expect(readAccountBoot("").mode).toBe("guest");
+    localStorage.setItem("rewise:account", JSON.stringify(SESSION));
+    expect(readAccountBoot("?signin=cancelled")).toMatchObject({ mode: "signed-in", signInOutcome: "cancelled" });
+  });
+
+  test("signing up caches the account, leaves guest mode and restarts the app", async () => {
+    localStorage.setItem("rewise:guest", "1");
+    const store = storeFor(snapshot("guest"));
+    await store.signUp({ name: "Asha", email: "asha@example.com", password: "long enough" });
+    expect(JSON.parse(localStorage.getItem("rewise:account")!)).toEqual(SESSION);
+    expect(localStorage.getItem("rewise:guest")).toBeNull();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  test("a session that ended elsewhere signs this phone out; offline keeps it", async () => {
+    localStorage.setItem("rewise:account", JSON.stringify(SESSION));
+    const offline = storeFor(snapshot("signed-in"), fakeApi({ session: vi.fn(async () => Promise.reject(new Error("offline"))) }));
+    await offline.verify();
+    expect(reload).not.toHaveBeenCalled();
+    const ended = storeFor(snapshot("signed-in"), fakeApi({ session: vi.fn(async () => null) }));
+    await ended.verify();
+    expect(localStorage.getItem("rewise:account")).toBeNull();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  test("Google and Microsoft leave for the server's start route; deleting runs the local clean-up first", async () => {
+    const api = fakeApi();
+    const store = storeFor(snapshot("signed-in"), api);
+    store.signInWith("microsoft");
+    expect(navigate).toHaveBeenCalledWith("/api/auth/oauth/microsoft/start");
+    const order: string[] = [];
+    vi.mocked(api.deleteAccount).mockImplementation(async () => void order.push("server"));
+    await store.deleteAccount(async () => void order.push("phone"));
+    expect(order).toEqual(["server", "phone"]);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+describe("sign-in screen", () => {
+  function mountAuth(store: AccountStore, api = fakeApi()) {
+    return render(
+      <AccountContext.Provider value={store}>
+        <AuthScreen api={api} />
+      </AccountContext.Provider>,
+    );
+  }
+
+  test("Google and Microsoft say they are not set up yet until their keys exist; guest mode is one tap", async () => {
+    const user = userEvent.setup();
+    const store = storeFor(snapshot("chooser"));
+    mountAuth(store);
+    const google = await screen.findByRole("button", { name: /Continue with Google/ });
+    await waitFor(() => expect(google).toBeDisabled());
+    expect(google).toHaveAccessibleDescription("Not set up yet");
+    expect(screen.getByRole("button", { name: /Continue with Microsoft/ })).toBeDisabled();
+    expect(screen.getByRole("heading", { level: 1, name: "Welcome to Rewise" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Continue without an account" }));
+    expect(localStorage.getItem("rewise:guest")).toBe("1");
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  test("configured providers are enabled and start their sign-in", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({ providers: vi.fn(async () => ({ email: true, google: true, microsoft: true })) });
+    const store = storeFor(snapshot("chooser"), api);
+    mountAuth(store, api);
+    const google = screen.getByRole("button", { name: /Continue with Google/ });
+    await waitFor(() => expect(google).toBeEnabled());
+    await user.click(google);
+    expect(navigate).toHaveBeenCalledWith("/api/auth/oauth/google/start");
+  });
+
+  test("create an account with name, email and password; a server error shows in an alert", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      signup: vi.fn(async () => {
+        throw new AccountError("An account with this email already exists. Sign in instead.", "conflict", 409);
+      }),
+    });
+    mountAuth(storeFor(snapshot("chooser"), api), api);
+    await user.click(screen.getByRole("button", { name: "Create account", pressed: false }));
+    await user.type(screen.getByLabelText("Your name"), "Asha");
+    await user.type(screen.getByLabelText("Email"), "asha@example.com");
+    await user.type(screen.getByLabelText("Password"), "a long password");
+    const form = screen.getByLabelText("Your name").closest("form")!;
+    await user.click(within(form).getAllByRole("button", { name: "Create account" }).at(-1)!);
+    expect(api.signup).toHaveBeenCalledWith({ name: "Asha", email: "asha@example.com", password: "a long password" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  test("a cancelled Google sign-in says so", () => {
+    mountAuth(storeFor(snapshot("chooser", { signInOutcome: "cancelled" })));
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in was cancelled");
+  });
+});
+
+describe("home with accounts", () => {
+  test("a guest sees that nothing is saved, Sign in, and Settings in place of the theme button", async () => {
+    const user = userEvent.setup();
+    const store = storeFor(snapshot("guest"));
+    mountHome(store);
+    expect(await screen.findByRole("heading", { name: "You're not signed in" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Theme/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  test("Settings opens as a page; a guest's board is saved on this phone; Back returns focus to Settings", async () => {
+    const user = userEvent.setup();
+    mountHome(storeFor(snapshot("guest")));
+    const open = await screen.findByRole("button", { name: "Settings" });
+    await user.click(open);
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Start session" })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    await user.selectOptions(await screen.findByLabelText("Board"), "cbse");
+    await waitFor(() => expect(c.calls.saved).toContainEqual({ level: "class-10", board: "cbse", speakingLanguage: null }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
+  });
+
+  test("signed in: the profile saves class, board and language to the account and to this phone", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    mountHome(storeFor(snapshot("signed-in"), api));
+    await user.click(await screen.findByRole("button", { name: "Your profile" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Your profile" })).toHaveFocus();
+    expect(screen.getByText("asha@example.com")).toBeInTheDocument();
+    expect(screen.getByText("Signs in with email and password")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Board"), "state-mh");
+    await user.selectOptions(screen.getByLabelText("Language you speak in sessions"), "en");
+    await user.click(save);
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates[0]).toMatchObject({ name: "Asha", level: "class-10", board: "state-mh", speakingLanguage: "en" });
+    await waitFor(() => expect(c.calls.saved).toContainEqual({ level: "class-10", board: "state-mh", speakingLanguage: "en" }));
+    // The form starts again from what was saved: nothing left to save.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+    expect(screen.getByLabelText("Board")).toHaveValue("state-mh");
+  });
+
+  test("deleting the account asks first, landing on the safe choice", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    mountHome(storeFor(snapshot("signed-in"), api));
+    await user.click(await screen.findByRole("button", { name: "Your profile" }));
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    expect(screen.getByRole("button", { name: "Keep my account" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    await waitFor(() => expect(api.deleteAccount).toHaveBeenCalledOnce());
+    await waitFor(() => expect(c.calls.forgotAll).toBe(1));
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});

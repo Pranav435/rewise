@@ -1,8 +1,35 @@
 import { expect, type Page } from "@playwright/test";
 
-/** Fresh-start onboarding: dismiss the privacy note and pick Class 10. Leaves the home screen. */
-export async function onboard(page: Page, url = "/"): Promise<void> {
+/** How a test uses Rewise: without an account (nothing kept between visits) or with a fresh account (kept). */
+export type Who = "guest" | "account";
+
+/** The sign-in screen: continue without an account. The app restarts on the same address. */
+export async function continueAsGuest(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Continue without an account" }).click();
+  await expect(page.getByRole("button", { name: "Got it" })).toBeVisible();
+}
+
+let accounts = 0;
+/** The sign-in screen: create a new account with email and password. The app restarts signed in. */
+export async function createAccount(page: Page): Promise<string> {
+  const email = `e2e-${Date.now().toString(36)}-${process.pid}-${++accounts}@example.com`;
+  await page.getByRole("group", { name: "Sign in or create an account" }).getByRole("button", { name: "Create account" }).click();
+  await page.getByLabel("Your name").fill("Test Student");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
+  await page.locator("form").getByRole("button", { name: "Create account" }).last().click();
+  await expect(page.getByRole("button", { name: "Got it" })).toBeVisible({ timeout: 15_000 });
+  return email;
+}
+
+/**
+ * Fresh-start onboarding: choose how to use Rewise, dismiss the privacy note and pick Class 10. Leaves the home
+ * screen. Tests that need reports to outlive a reload pass "account".
+ */
+export async function onboard(page: Page, url = "/", who: Who = "guest"): Promise<void> {
   await page.goto(url);
+  if (who === "account") await createAccount(page);
+  else await continueAsGuest(page);
   await page.getByRole("button", { name: "Got it" }).click();
   await page.getByRole("radio", { name: "Class 10" }).check();
   await page.getByRole("button", { name: "Save" }).click();
@@ -44,8 +71,8 @@ export async function waitForReport(page: Page, name: string | RegExp = "Your re
 }
 
 /** Onboard, run a whole mock session (fast speech) and wait for the report. */
-export async function runSessionToReport(page: Page, query = "speech=fast"): Promise<void> {
-  await onboard(page, `/?${query}`);
+export async function runSessionToReport(page: Page, query = "speech=fast", who: Who = "guest"): Promise<void> {
+  await onboard(page, `/?${query}`, who);
   await startSession(page);
   await peekUntil(page, "stomata kya karte hain");
   await stopSession(page);

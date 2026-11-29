@@ -56,18 +56,26 @@ export function registerSheet(close: () => void): () => void {
   };
 }
 
-/** Home sub-view (the full session list). State outlives HomeScreen so a report opened from it returns to it. */
+/**
+ * Home sub-views (pages over home: the full session list, the profile, settings). State outlives HomeScreen so a
+ * report opened from the session list returns to it. One page at a time; each owns one history entry, so the back
+ * gesture closes it.
+ */
+export type HomePage = "sessions" | "profile" | "settings";
+let page: HomePage | null = null;
+/** Kept for the sheet bookkeeping above: any page open. */
 let subview = false;
 let navWin: Window | null = null;
 const subviewListeners = new Set<() => void>();
-const setSubview = (open: boolean) => {
-  if (subview === open) return;
-  subview = open;
+const setPage = (next: HomePage | null) => {
+  if (page === next) return;
+  page = next;
+  subview = next !== null;
   subviewListeners.forEach((l) => l());
 };
 
-export function isHomeSubviewOpen(): boolean {
-  return subview;
+export function currentHomePage(): HomePage | null {
+  return page;
 }
 
 export function subscribeHomeSubview(listener: () => void): () => void {
@@ -75,18 +83,30 @@ export function subscribeHomeSubview(listener: () => void): () => void {
   return () => subviewListeners.delete(listener);
 }
 
-export function openHomeSubview(): void {
-  if (subview) return;
-  navWin?.history.pushState({ rewise: "sessions" }, "");
-  setSubview(true);
+export function openHomePage(next: HomePage): void {
+  if (page === next) return;
+  if (page === null) navWin?.history.pushState({ rewise: next }, "");
+  else navWin?.history.replaceState({ rewise: next }, "");
+  setPage(next);
 }
 
 /** The visible Back button: same effect as the back gesture. */
-export function closeHomeSubview(): void {
-  if (!subview) return;
+export function closeHomePage(): void {
+  if (page === null) return;
   if (navWin)
     navWin.history.back(); // onPop closes it, so the entry stack stays in step
-  else setSubview(false);
+  else setPage(null);
+}
+
+/** The full session list (the original home sub-view). */
+export function isHomeSubviewOpen(): boolean {
+  return page === "sessions";
+}
+export function openHomeSubview(): void {
+  openHomePage("sessions");
+}
+export function closeHomeSubview(): void {
+  if (page === "sessions") closeHomePage();
 }
 
 export interface NavigationOptions {
@@ -133,12 +153,12 @@ export function installNavigation({ getStatus, dispatch, win = window }: Navigat
       if (sheet) {
         if (subview) {
           sheet();
-          win.history.pushState({ rewise: "sessions" }, ""); // the list keeps its entry
+          win.history.pushState({ rewise: page }, ""); // the page keeps its entry
         } else {
           homeSheetEntry = false; // the sheet's entry was just consumed
           sheet();
         }
-      } else if (subview) setSubview(false);
+      } else if (subview) setPage(null);
       return; // home: let the browser leave the app
     }
     const status = getStatus();
@@ -173,7 +193,7 @@ export function installNavigation({ getStatus, dispatch, win = window }: Navigat
       navPushed = false;
       navIgnorePop = false;
       homeSheetEntry = false;
-      setSubview(false);
+      setPage(null);
     },
   };
 }

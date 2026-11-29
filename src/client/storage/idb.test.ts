@@ -80,7 +80,13 @@ describe("idb repository", () => {
     expect((await repo.getSettings()).level).toBeNull();
     await repo.saveSettings({ level: "class-8" });
     await repo.saveSettings({ privacyNoteSeen: true });
-    expect(await repo.getSettings()).toEqual({ level: "class-8", privacyNoteSeen: true, installOfferShown: false });
+    expect(await repo.getSettings()).toEqual({
+      level: "class-8",
+      board: null,
+      speakingLanguage: null,
+      privacyNoteSeen: true,
+      installOfferShown: false,
+    });
   });
 
   it("does not cache a rejected open forever", async () => {

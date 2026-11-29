@@ -5,7 +5,17 @@
 // every build (package.json "build") as well as before dev/preview.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-const KEYS = ["DEEPGRAM_API_KEY", "AI_MODEL", "FORCE_MOCK"];
+const KEYS = [
+  "DEEPGRAM_API_KEY",
+  "AI_MODEL",
+  "FORCE_MOCK",
+  // Sign in with Google / Microsoft (src/server/accounts/oauth.ts). Blank: that button says it is not set up yet.
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "MICROSOFT_CLIENT_ID",
+  "MICROSOFT_CLIENT_SECRET",
+  "MICROSOFT_TENANT",
+];
 const vars = new Map<string, string>();
 
 if (existsSync(".env")) {

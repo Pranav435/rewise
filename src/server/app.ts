@@ -35,10 +35,17 @@ import {
   learnFromSession,
   recapSpeechScript,
   streamResourceText,
+  toBase64,
   type AnalysisDeps,
 } from "./analysis/pipeline";
 import type { Env } from "./env";
-import { resolveLlm } from "./llm/select";
+import { pdfToMarkdown, resolveLlm } from "./llm/select";
+import { BoardSchema, DEEPGRAM_LANGUAGE, SpeakingLanguageSchema, type BoardId } from "@shared/account";
+import type { Level } from "@shared/level";
+import type { Syllabus } from "@shared/syllabus";
+import { accountRoutes } from "./accounts/routes";
+import { createD1Store, type AccountStore } from "./accounts/store";
+import { getSyllabus, type SyllabusDeps } from "./syllabus/service";
 import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText } from "./link";
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
 
@@ -50,6 +57,8 @@ export interface AppOptions {
   now?: () => number;
   /** Test hook: overrides LINK_FETCH_TIMEOUT_MS. */
   linkTimeoutMs?: number;
+  /** Account store. Default: D1 when the DB binding exists, else none (sign-in off). Tests inject an in-memory one. */
+  accountStore?: AccountStore | null;
 }
 
 const ANALYSE_BODY_LIMIT = 2 * 1024 * 1024;
@@ -143,6 +152,57 @@ export function createApp(options: AppOptions = {}) {
     return { deps: { llm, log }, mode };
   };
 
+  // ------------------------------------------------------------ accounts and syllabi
+  const accountStore = (env: Env): AccountStore | null =>
+    options.accountStore !== undefined ? options.accountStore : env.DB ? createD1Store(env.DB) : null;
+
+  const syllabusDeps = (env: Env): SyllabusDeps => {
+    const { llm, mode } = resolveLlm(env);
+    const ai = env.AI;
+    return {
+      store: accountStore(env),
+      llm,
+      mode,
+      fetch: doFetch,
+      ...(ai && mode === "live" ? { pdfToText: (bytes: Uint8Array) => pdfToMarkdown(ai, toBase64(bytes)) } : {}),
+      log,
+      now,
+    };
+  };
+
+  /**
+   * The cached syllabus for a session's board and class. Never waits on a board's website: on a miss the session
+   * goes on without it, and the cache is filled in the background for next time.
+   */
+  const sessionSyllabus = async (c: Context<{ Bindings: Env }>, board: BoardId, level: Level): Promise<Syllabus | null> => {
+    const deps = syllabusDeps(c.env);
+    try {
+      const cached = await getSyllabus(board, level, deps, "cache-only");
+      if (cached.status === "ready") return cached.syllabus;
+      if (cached.status === "unavailable" && deps.mode === "live") {
+        try {
+          c.executionCtx.waitUntil(getSyllabus(board, level, deps, "fetch").catch(() => undefined));
+        } catch {
+          // No execution context (tests): nothing to warm.
+        }
+      }
+    } catch {
+      log("syllabus.lookup_failed", { board });
+    }
+    return null;
+  };
+
+  app.route("/", accountRoutes({ store: (env) => accountStore(env as Env), fetch: doFetch, log, now }));
+
+  app.get(API_ROUTES.syllabus, llmLimit, async (c) => {
+    const board = BoardSchema.safeParse(c.req.query("board"));
+    const level = LevelSchema.safeParse(c.req.query("level"));
+    if (!board.success || !level.success) return fail(c, 400, "bad_request", "Pick a board and a class.");
+    const result = await getSyllabus(board.data, level.data, syllabusDeps(c.env), "fetch");
+    c.header("cache-control", "no-store");
+    return c.json(result);
+  });
+
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   app.get("/api/config", (c) => {
@@ -161,6 +221,9 @@ export function createApp(options: AppOptions = {}) {
     if (!key || c.env.FORCE_MOCK === "1") {
       return fail(c, 503, "speech_unavailable", "Live speech is not configured.");
     }
+    // The student's speaking language (profile or settings): a mix uses Deepgram's code-switching model.
+    const spoken = SpeakingLanguageSchema.safeParse(c.req.query("lang"));
+    const language = spoken.success ? DEEPGRAM_LANGUAGE[spoken.data] : DEEPGRAM_LIVE_PARAMS.language;
     try {
       const response = await doFetch(DEEPGRAM_GRANT_URL, {
         method: "POST",
@@ -178,7 +241,7 @@ export function createApp(options: AppOptions = {}) {
         provider: "deepgram",
         token: grant.access_token,
         expiresAt: Math.floor(now() + ttlMs),
-        url: `wss://api.deepgram.com/v1/listen?${new URLSearchParams(DEEPGRAM_LIVE_PARAMS).toString()}`,
+        url: `wss://api.deepgram.com/v1/listen?${new URLSearchParams({ ...DEEPGRAM_LIVE_PARAMS, language }).toString()}`,
       };
       return c.json(body);
     } catch {
@@ -205,7 +268,14 @@ export function createApp(options: AppOptions = {}) {
     if (words > MAX_TRANSCRIPT_WORDS) return fail(c, 413, "too_large", "That transcript is too long to analyse.");
 
     const { deps, mode } = analysisDeps(c.env);
-    log("analyse.start", { mode, segments: request.segments.length, words, durationMs: request.durationMs });
+    if (request.curriculum) deps.syllabus = await sessionSyllabus(c, request.curriculum.board, request.level);
+    log("analyse.start", {
+      mode,
+      segments: request.segments.length,
+      words,
+      durationMs: request.durationMs,
+      syllabus: !!deps.syllabus,
+    });
     const encoder = new TextEncoder();
     const abort = new AbortController();
     const events = analyseSession(request, deps, AbortSignal.any([c.req.raw.signal, abort.signal]));
@@ -340,7 +410,8 @@ export function createApp(options: AppOptions = {}) {
       return fail(c, 413, "too_large", "That transcript is too long.");
     }
     const { deps, mode } = analysisDeps(c.env);
-    log("resource.start", { mode, kind: parsed.data.kind });
+    if (parsed.data.curriculum) deps.syllabus = await sessionSyllabus(c, parsed.data.curriculum.board, parsed.data.level);
+    log("resource.start", { mode, kind: parsed.data.kind, syllabus: !!deps.syllabus });
     const abort = new AbortController();
     const iterator = streamResourceText(parsed.data, deps, AbortSignal.any([c.req.raw.signal, abort.signal]))[
       Symbol.asyncIterator

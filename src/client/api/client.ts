@@ -3,6 +3,7 @@
  * with the shared schemas. Failures surface as `ApiRequestError`, which is ApiError-shaped
  * ({ error, message, retryable }): network failures and 5xx are retryable.
  */
+import type { SpeakingLanguage } from "@shared/account";
 import {
   API_ROUTES,
   ApiErrorSchema,
@@ -29,7 +30,8 @@ import { prepareMaterialFile } from "./material-file";
 
 export interface ApiClient {
   getConfig(signal?: AbortSignal): Promise<ConfigResponse>;
-  mintSpeechToken(): Promise<SpeechTokenResponse>;
+  /** `language`: the student's speaking language (settings); absent = the mixed Hindi-English model. */
+  mintSpeechToken(language?: SpeakingLanguage | null): Promise<SpeechTokenResponse>;
   analyse(request: AnalyseRequest, signal?: AbortSignal): AsyncIterable<ReportEvent>;
   uploadMaterial(file: File, sessionId: string, level: Level): Promise<MaterialDigest>;
   attachLinkMaterial(url: string, sessionId: string, level: Level): Promise<MaterialDigest>;
@@ -77,7 +79,8 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
 
   return {
     getConfig: (signal) => json(API_ROUTES.config, { signal }, ConfigResponseSchema),
-    mintSpeechToken: () => json(API_ROUTES.speechToken, { method: "POST" }, SpeechTokenResponseSchema),
+    mintSpeechToken: (language) =>
+      json(`${API_ROUTES.speechToken}${language ? `?lang=${encodeURIComponent(language)}` : ""}`, { method: "POST" }, SpeechTokenResponseSchema),
 
     async *analyse(request, signal) {
       const res = await call(API_ROUTES.analyse, post(request, signal));

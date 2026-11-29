@@ -11,6 +11,7 @@ import {
   useSessionState,
 } from "../session/context";
 import { isSampleReport } from "../pwa/install";
+import { useAccount, useAccountStore } from "../account/store";
 import { formatDuration as durationText } from "./history/format";
 import { announce } from "./announce";
 import { displayGaps, topicNamesLine } from "./gaps";
@@ -303,6 +304,27 @@ function ReportStats({ topics }: { topics: Topic[] }) {
   );
 }
 
+/**
+ * Without an account: this report is gone once Rewise closes. Signing in now keeps it: the account takes over this
+ * phone's sessions when it signs in (src/client/session/engine.ts syncWithAccount).
+ */
+function GuestReportNote() {
+  const account = useAccount();
+  const accounts = useAccountStore();
+  if (account?.mode !== "guest" || !accounts) return null;
+  return (
+    <section className="card guest-card" aria-labelledby="guest-report-h">
+      <h2 id="guest-report-h">This report isn't saved</h2>
+      <p className="small muted">Without an account it's gone when you close Rewise. Sign in now to keep it.</p>
+      <div className="row">
+        <button type="button" className="btn btn--outline" onClick={() => accounts.leaveGuest()}>
+          Sign in to save it
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export default function ReportScreen() {
   const controller = useSessionController();
   const state = useSessionState();
@@ -547,6 +569,7 @@ export default function ReportScreen() {
         )}
 
         {complete && report && <LearnedCard sessionId={report.sessionId} />}
+        {complete && report && !isSampleReport(report) && <GuestReportNote />}
       </div>
     );
   }

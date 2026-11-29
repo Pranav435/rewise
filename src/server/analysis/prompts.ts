@@ -9,6 +9,7 @@
 import { z } from "zod";
 import type { LlmContent } from "@shared/llm";
 import type { Level } from "@shared/level";
+import type { CurriculumPrompt } from "../syllabus/context";
 import { LEVEL_LABELS } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
 import type { Segment } from "@shared/segment";
@@ -76,8 +77,18 @@ function syllabusCeiling(level: Level): string {
   return `${scope} ${depthRule(level)} Anything deeper counts only if the student brought it up.`;
 }
 
-function levelLine(level: Level): string {
-  return `Student level: ${LEVEL_LABELS[level]}. Judge completeness at ${LEVEL_GUIDE[level]} ${syllabusCeiling(level)}`;
+function levelLine(level: Level, curriculum?: CurriculumPrompt): string {
+  if (!curriculum) {
+    return `Student level: ${LEVEL_LABELS[level]}. Judge completeness at ${LEVEL_GUIDE[level]} ${syllabusCeiling(level)}`;
+  }
+  // The student's own board: its syllabus decides what is in scope, and its chapter names are the ones they know.
+  const guide = LEVEL_GUIDE[level].replace("CBSE/NCERT", curriculum.boardLabel);
+  const scope =
+    level === "college"
+      ? "Stay at first-year intro-course depth."
+      : `Stay inside what the ${curriculum.boardLabel} syllabus for ${LEVEL_LABELS[level]} (below) covers on this topic: anything it does not include for this class is out of scope, even when it is true and related. Use its chapter and topic names when you name what the student covered or missed.`;
+  return `Student level: ${LEVEL_LABELS[level]}, ${curriculum.boardLabel} board. Judge completeness at ${guide} ${scope} ${depthRule(level)} Anything deeper counts only if the student brought it up.
+${curriculum.block}`;
 }
 
 const percent = (share: number): number => Math.max(5, Math.round(share * 20) * 5);
@@ -269,7 +280,12 @@ export const OutlineOutputSchema = z.object({
 });
 export type OutlineOutput = z.infer<typeof OutlineOutputSchema>;
 
-export function outlinePrompt(input: { level: Level; segments: readonly Segment[]; student?: StudentContext }): PromptParts {
+export function outlinePrompt(input: {
+  level: Level;
+  segments: readonly Segment[];
+  student?: StudentContext;
+  curriculum?: CurriculumPrompt;
+}): PromptParts {
   const system = `You prepare the report for Rewise, an app where a student studies out loud and gets feedback only after they stop. In this step you do two things: split the session into topics, and find the doubts the student parked.
 
 ${ABOUT_THE_TRANSCRIPT}
@@ -295,7 +311,7 @@ Return only the structured output.`;
     content: [
       {
         type: "text",
-        text: `${blocksOf(levelLine(input.level), hearingNotes(input.student))}
+        text: `${blocksOf(levelLine(input.level, input.curriculum), hearingNotes(input.student))}
 
 Transcript:
 ${formatTranscript(input.segments)}`,
@@ -330,6 +346,7 @@ export type TopicOutput = z.infer<typeof TopicOutputSchema>;
 
 export function topicPrompt(input: {
   level: Level;
+  curriculum?: CurriculumPrompt;
   topic: OutlineTopic & { segmentIds: readonly string[] };
   otherTopicTitles: readonly string[];
   segments: readonly Segment[];
@@ -380,7 +397,7 @@ Return only the structured output.`;
     content: [
       {
         type: "text",
-        text: `${levelLine(input.level)}
+        text: `${levelLine(input.level, input.curriculum)}
 ${languageRule(input.language)}
 ${notesBlock(hearingNotes(input.student))}
 Topic to check: "${input.topic.title}"
@@ -410,6 +427,7 @@ export type DoubtsOutput = z.infer<typeof DoubtsOutputSchema>;
 
 export function doubtsPrompt(input: {
   level: Level;
+  curriculum?: CurriculumPrompt;
   doubts: readonly OutlineDoubt[];
   segments: readonly Segment[];
   material: MaterialDigest | null;
@@ -435,7 +453,7 @@ Return one answer per doubt id, as structured output.`;
     content: [
       {
         type: "text",
-        text: `${levelLine(input.level)}
+        text: `${levelLine(input.level, input.curriculum)}
 ${languageRule(input.language)}
 ${notesBlock(studentNotes(input.student, DOUBT_NOTES), hearingNotes(input.student))}
 Doubts to answer:
@@ -510,7 +528,7 @@ const PLAIN_TEXT_RULES = `Output plain text only: no markdown symbols (#, *, **,
  */
 const STAY_AT_LEVEL = `Stay inside the syllabus ceiling in the level line in everything you write, including examples and what to study next: no term, mechanism or topic first taught in a later class, not even as a preview, unless the student raised it.`;
 
-export function resourcePrompt(request: ResourceRequest): PromptParts {
+export function resourcePrompt(request: ResourceRequest, curriculum?: CurriculumPrompt): PromptParts {
   const materialText = formatMaterial(request.material);
   const student = request.student;
   const language = languageRule(pickLanguage(request.language ?? languageProfileOfText(request.transcript), student?.usualLanguage));
@@ -531,7 +549,7 @@ ${PLAIN_TEXT_RULES}`;
         content: [
           {
             type: "text",
-            text: `${levelLine(request.level)}
+            text: `${levelLine(request.level, curriculum)}
 Topic: ${request.topic.title}
 ${notesBlock(studentNotes(student, EXAM_NOTES, EXAM_USE))}
 How the student did on each key point:
@@ -560,7 +578,7 @@ ${PLAIN_TEXT_RULES}`;
         content: [
           {
             type: "text",
-            text: `${levelLine(request.level)}
+            text: `${levelLine(request.level, curriculum)}
 ${language}
 Topic: ${request.topic.title}
 Key point to fix: ${kp ? `[${kp.verdict}] ${kp.statement}${kp.evidence ? ` They said: "${kp.evidence}".` : ""}${kp.correction ? ` Correction: ${kp.correction}` : ""}` : request.keyPointId}
@@ -585,7 +603,7 @@ ${PLAIN_TEXT_RULES}`;
         content: [
           {
             type: "text",
-            text: `${levelLine(request.level)}
+            text: `${levelLine(request.level, curriculum)}
 Topic: ${request.topic.title}
 
 Key points and how the student did:
@@ -612,7 +630,7 @@ ${PLAIN_TEXT_RULES}`;
         content: [
           {
             type: "text",
-            text: `${levelLine(request.level)}
+            text: `${levelLine(request.level, curriculum)}
 ${language}
 
 Report:
