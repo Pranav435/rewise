@@ -55,7 +55,7 @@ export type Trap =
   | "doubt-negation"
   /** An Indian language other than Hindi, in its own script as the recogniser writes it. */
   | "indian-language"
-  /** A doubt parked in the student's own words, without the trigger word (decision 26). */
+  /** A doubt parked in the student's own words, without the trigger word (decision 27). */
   | "natural-doubt"
   /** Words that sound like a doubt but are not one: rhetorical questions, hedges, past confusion, word searches. */
   | "doubt-lookalike";

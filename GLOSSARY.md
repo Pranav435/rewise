@@ -21,7 +21,7 @@ A stretch of a session where listening was interrupted for longer than Rewise co
 _Avoid_: Dropout, silence
 
 **Doubt**:
-A question the student parks mid-session by saying "doubt", answered in the report.
+A question the student parks mid-session by saying "doubt", or by saying in their own words that they don't know or understand something (decision 27), answered in the report.
 _Avoid_: Query, question (on its own), flag
 
 **Language mix**:

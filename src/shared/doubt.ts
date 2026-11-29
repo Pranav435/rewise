@@ -8,7 +8,7 @@
  * trigger, either later in the same segment or at the start of the next segment.
  * Each trigger occurrence parks at most one doubt. "doubt clear ho gaya" is not a parked doubt.
  *
- * Rule 2, natural language (decision 26): a doubt is also parked where a cue (DOUBT_CUES) says the student does not
+ * Rule 2, natural language (decision 27): a doubt is also parked where a cue (DOUBT_CUES) says the student does not
  * know or understand something, or announces a question, AND a question sits next to it: at least 3 words holding a
  * question word (DOUBT_QUESTION_WORDS) or ending in "?". For an "announce" cue the question follows it, in the rest of
  * its sentence or the next one. For an "unsure" cue the question follows it in the same sentence ("I don't understand
