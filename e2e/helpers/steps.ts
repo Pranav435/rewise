@@ -9,9 +9,9 @@ export async function onboard(page: Page, url = "/"): Promise<void> {
   await expect(startButton(page)).toBeVisible();
 }
 
-/** Phones show one workspace panel at a time: open the Sources tab (a no-op where all panels show). */
-export async function openSources(page: Page): Promise<void> {
-  const tab = page.getByRole("tab", { name: "Sources" });
+/** Phones show one workspace panel at a time: open the Notes tab (a no-op where all panels show). */
+export async function openNotes(page: Page): Promise<void> {
+  const tab = page.getByRole("tab", { name: "Notes" });
   if (await tab.isVisible()) await tab.click();
 }
 

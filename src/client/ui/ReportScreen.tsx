@@ -13,10 +13,10 @@ import { isSampleReport } from "../pwa/install";
 import { formatDuration as durationText } from "./history/format";
 import { announce } from "./announce";
 import { displayGaps, topicNamesLine } from "./gaps";
-import { SourcesPanel } from "./workspace/SourcesPanel";
-import { StudioPanel } from "./workspace/StudioPanel";
+import { NotesPanel } from "./workspace/NotesPanel";
+import { ToolsPanel } from "./workspace/ToolsPanel";
 import { LogoMark, Workspace } from "./workspace/Workspace";
-import { IconAnswer, IconChevron, IconClock, IconPen, IconPlay, IconPractice, VerdictIcon } from "./icons";
+import { ArtMarks, ArtWave, IconAnswer, IconChevron, IconClock, IconPlay, IconPractice, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 import { ShareReportButton } from "./share/ShareReportButton";
 
@@ -145,7 +145,7 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
     <section className="topic" aria-labelledby={headingId}>
       <div className="stack">
         <h2 id={headingId}>{topic.title}</h2>
-        <div className="band">
+        <div className={`band band--${topic.band}`}>
           <p className="band__name">{BAND_NAMES[topic.band]}</p>
           <div
             className="bar"
@@ -261,22 +261,22 @@ function Gaps({ gaps }: { gaps: Gap[] }) {
   );
 }
 
-/** StudyFetch-style set stats: how many key points landed where, across every topic. Words, never scores. */
+/** The teacher's tally: how many key points got each mark, across every topic. Words and counts, no score. */
 function ReportStats({ topics }: { topics: Topic[] }) {
   const all = topics.flatMap((t) => t.keyPoints);
-  const solid = all.filter((k) => k.verdict === "solid").length;
-  const toFix = all.length - solid;
   if (all.length === 0) return null;
   return (
     <p className="report-stats">
-      <span className="report-stat group--solid">
-        <VerdictIcon verdict="solid" />
-        {solid} solid
-      </span>
-      <span className="report-stat group--missed">
-        <IconPen />
-        {toFix} to fix
-      </span>
+      {VERDICT_ORDER.map((v) => {
+        const n = all.filter((k) => k.verdict === v).length;
+        if (n === 0) return null;
+        return (
+          <span key={v} className={`report-stat group--${v}`}>
+            <VerdictIcon verdict={v} />
+            {n} {VERDICT_TITLE[v].toLowerCase()}
+          </span>
+        );
+      })}
     </p>
   );
 }
@@ -439,9 +439,7 @@ export default function ReportScreen() {
     main = (
       <div className="ws-main">
         <header className="report-hero">
-          <span className="report-hero__icon" aria-hidden="true">
-            <IconAnswer />
-          </span>
+          <ArtMarks />
           <div className="report-head">
             <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
               Your report
@@ -475,7 +473,8 @@ export default function ReportScreen() {
             <span className="recap-card__play" aria-hidden="true">
               <IconPlay />
             </span>
-            Listen to a 2-minute recap
+            <span className="recap-card__text">Listen to a 2-minute recap</span>
+            <ArtWave />
           </button>
         )}
 
@@ -551,9 +550,9 @@ export default function ReportScreen() {
         main={main}
         mainLabel="Report"
         mainIcon={<IconAnswer />}
-        sources={<SourcesPanel mode="report" canAdd={canCheckNotes} />}
-        studio={
-          <StudioPanel
+        notes={<NotesPanel mode="report" canAdd={canCheckNotes} />}
+        tools={
+          <ToolsPanel
             report={complete ? (report ?? null) : null}
             canRecap={canRecap}
             canCheckNotes={canCheckNotes}

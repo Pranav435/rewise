@@ -1,11 +1,11 @@
 import { useRef } from "react";
 import { useMaterialState, useSessionController } from "../../session/context";
 import { LinkField } from "../LinkField";
-import { IconDoc, IconLink, IconPaperclip, IconPlus } from "../icons";
+import { IconLink, IconNotes, IconPaperclip } from "../icons";
 import { PanelHead } from "./Workspace";
 
-/** The one file input on a screen; the home suggestion card opens it by id. */
-export const SOURCE_FILE_INPUT_ID = "source-file";
+/** The one file input on a screen; the home step card opens it by id. */
+export const NOTES_FILE_INPUT_ID = "notes-file";
 
 interface Props {
   /** "home": notes for the next session. "report": check this report against notes. */
@@ -15,10 +15,10 @@ interface Props {
 }
 
 /**
- * Sources panel, after NotebookLM: add buttons, a link box, the attached source as a row, and an empty
- * state that says what goes here. Rewise holds one source per session (a photo, a PDF or a link).
+ * Your notes: a photo, a PDF or a link that Rewise checks the explanation against. One per session.
+ * In the ink rail on wide screens, the Notes tab on phones.
  */
-export function SourcesPanel({ mode, canAdd = true }: Props) {
+export function NotesPanel({ mode, canAdd = true }: Props) {
   const controller = useSessionController();
   const material = useMaterialState();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -39,14 +39,14 @@ export function SourcesPanel({ mode, canAdd = true }: Props) {
         ? "Try another file"
         : "Add a photo or PDF";
 
-  // Home: one source per session, so the adder gives way to the attached row. Report: always offered,
+  // Home: one note per session, so the adder gives way to the attached note. Report: always offered,
   // since checking against different notes re-runs the report.
   const adder = canAdd && (mode === "report" || material.status !== "ready") && (
-    <div className="sources__add">
-      <label className="file-pick">
+    <div className="notes__add">
+      <label className="file-pick dropzone">
         <input
           ref={inputRef}
-          id={SOURCE_FILE_INPUT_ID}
+          id={NOTES_FILE_INPUT_ID}
           className="visually-hidden"
           type="file"
           accept="image/*,application/pdf"
@@ -56,8 +56,8 @@ export function SourcesPanel({ mode, canAdd = true }: Props) {
           }}
           onChange={onChange}
         />
-        <span className="btn btn--soft">
-          {mode === "report" ? <IconPaperclip /> : <IconPlus />}
+        <span className="dropzone__face">
+          <IconPaperclip />
           {fileLabel}
         </span>
       </label>
@@ -67,13 +67,13 @@ export function SourcesPanel({ mode, canAdd = true }: Props) {
 
   return (
     <div className="panel">
-      <PanelHead title="Sources" id="sources-h" />
+      <PanelHead title="Your notes" id="notes-h" />
       <p className="small muted">
         {mode === "report"
           ? canAdd
             ? "Add a photo or PDF of your notes, or a link, and Rewise checks this report against them."
             : "Notes you attach to a session show here."
-          : "Add your notes. Rewise checks what you say against them."}
+          : "Rewise checks what you say against them. Optional."}
       </p>
       {adder}
 
@@ -90,12 +90,12 @@ export function SourcesPanel({ mode, canAdd = true }: Props) {
       )}
 
       {material.status === "ready" ? (
-        <div className="source-list">
-          <div className="source-item">
-            <span className="source-item__icon" aria-hidden="true">
+        <div className="note-list">
+          <div className="note-item">
+            <span className="note-item__icon" aria-hidden="true">
               {material.digest.kind === "link" ? <IconLink /> : <IconPaperclip />}
             </span>
-            <span className="source-item__text">
+            <span className="note-item__text">
               <span className="small muted">{material.digest.kind === "link" ? "From a link" : "Notes attached"}</span>
               <span
                 className="card__title"
@@ -121,11 +121,11 @@ export function SourcesPanel({ mode, canAdd = true }: Props) {
       ) : (
         !uploading && (
           <div className="empty">
-            <IconDoc className="empty__icon" />
-            <p className="empty__title">Saved sources will appear here</p>
+            <IconNotes className="empty__icon" />
+            <p className="empty__title">No notes yet</p>
             <p className="small muted">
               {mode === "home"
-                ? "A photo of your notebook, a chapter PDF, a web page or a YouTube video."
+                ? "Snap a notebook page, add a chapter PDF, or paste a web page or YouTube link."
                 : "This report was made from what you said alone."}
             </p>
           </div>

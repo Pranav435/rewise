@@ -1,15 +1,16 @@
 import { createContext, useContext, useId, useState, type ReactNode } from "react";
 import { useMaterialState } from "../../session/context";
-import { IconDoc, IconStudio } from "../icons";
+import { IconNotes, IconTools } from "../icons";
 import { ThemeButton } from "../ThemeButton";
 
 /**
- * The workspace shell, after NotebookLM: Sources | main | Studio.
- * Wide screens show all three panels side by side. Phones show one panel at a time with a bottom tab bar.
- * DOM order is main, Sources, Studio, so the page's h1 comes first for screen readers and heading checks;
- * CSS grid areas put Sources on the left on wide screens.
+ * The workspace shell: Notes | main | Study tools.
+ * Wide screens: an ink rail on the left (the name, your notes, your recent sessions), the main area on
+ * paper, and the study tools in their own column. Phones: one area at a time, switched by a bottom tab bar.
+ * DOM order is main, recents, notes, tools, so the page's h1 comes first for screen readers and heading
+ * checks; CSS grid places them on wide screens.
  */
-export type PanelId = "sources" | "main" | "studio";
+export type PanelId = "notes" | "main" | "tools";
 
 interface WorkspaceApi {
   show: (panel: PanelId) => void;
@@ -19,21 +20,23 @@ const WorkspaceContext = createContext<WorkspaceApi>({ show: () => undefined });
 export const useWorkspace = () => useContext(WorkspaceContext);
 
 interface Props {
-  /** Left side of the top bar: the wordmark (h1 on home) or a breadcrumb. */
+  /** The rail's head: the wordmark (h1 on home) or a breadcrumb. */
   brand: ReactNode;
-  /** Right side of the top bar, before the theme control. */
+  /** Top right of the main area: class, session length, theme. */
   actions?: ReactNode;
   main: ReactNode;
   /** Label of the main tab on phones: "Session" on home, "Report" on a report. */
   mainLabel: string;
   mainIcon: ReactNode;
-  sources: ReactNode;
-  studio: ReactNode;
-  /** Pinned under the main panel: the Start bar on home, Share and Done on a report. */
+  notes: ReactNode;
+  tools: ReactNode;
+  /** Recent sessions: in the rail on wide screens, under the main area on phones. */
+  recents?: ReactNode;
+  /** Pinned under the main area: the Start bar on home, Share and Done on a report. */
   dock?: ReactNode;
   /** Phones: keep the dock on every tab (home's Start) or only on the main tab (report's Done). */
   dockOnAllTabs?: boolean;
-  /** Phones: show the Sources tab while notes upload; on a report, return to the report once they are read. */
+  /** Phones: show the Notes tab while notes upload; on a report, return to the report once they are read. */
   followMaterial: "home" | "report";
   className?: string;
 }
@@ -44,8 +47,9 @@ export function Workspace({
   main,
   mainLabel,
   mainIcon,
-  sources,
-  studio,
+  notes,
+  tools,
+  recents,
   dock,
   dockOnAllTabs = false,
   followMaterial,
@@ -59,14 +63,14 @@ export function Workspace({
   const [seenStatus, setSeenStatus] = useState(material.status);
   if (seenStatus !== material.status) {
     setSeenStatus(material.status);
-    if (material.status === "uploading" || material.status === "error") setActive("sources");
-    else if (material.status === "ready") setActive(followMaterial === "home" ? "sources" : "main");
+    if (material.status === "uploading" || material.status === "error") setActive("notes");
+    else if (material.status === "ready") setActive(followMaterial === "home" ? "notes" : "main");
   }
 
   const tabs: Array<{ id: PanelId; label: string; icon: ReactNode }> = [
-    { id: "sources", label: "Sources", icon: <IconDoc /> },
+    { id: "notes", label: "Notes", icon: <IconNotes /> },
     { id: "main", label: mainLabel, icon: mainIcon },
-    { id: "studio", label: "Studio", icon: <IconStudio /> },
+    { id: "tools", label: "Tools", icon: <IconTools /> },
   ];
   const panelId = (p: PanelId) => `${id}-${p}`;
   const showDock = dock && (dockOnAllTabs || active === "main");
@@ -85,21 +89,22 @@ export function Workspace({
           <div id={panelId("main")} className="ws-panel ws-panel--main" data-active={active === "main"}>
             {main}
           </div>
+          {recents && <div className="ws-recents">{recents}</div>}
           <section
-            id={panelId("sources")}
-            className="ws-panel ws-panel--sources"
-            data-active={active === "sources"}
-            aria-label="Sources"
+            id={panelId("notes")}
+            className="ws-panel ws-panel--notes"
+            data-active={active === "notes"}
+            aria-label="Notes"
           >
-            {sources}
+            {notes}
           </section>
           <section
-            id={panelId("studio")}
-            className="ws-panel ws-panel--studio"
-            data-active={active === "studio"}
-            aria-label="Studio"
+            id={panelId("tools")}
+            className="ws-panel ws-panel--tools"
+            data-active={active === "tools"}
+            aria-label="Study tools"
           >
-            {studio}
+            {tools}
           </section>
           {dock && (
             <div className="ws-dock" data-shown={showDock ? "true" : "false"}>
@@ -133,13 +138,15 @@ export function Workspace({
   );
 }
 
-/** The app mark: a speech bubble with voice bars, drawn as one flat glyph. */
+/** The app mark: a marigold speech bubble with ink voice bars. */
 export function LogoMark() {
   return (
     <svg className="logo-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <rect width="32" height="32" rx="9" className="logo-mark__bg" />
-      <path d="M8 9.5a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7.5L9.5 24v-3.6A3 3 0 0 1 8 17.5z" className="logo-mark__bubble" />
-      <path d="M12 12.5v3M14.7 11v6M17.3 10.5v7M20 12.5v3" className="logo-mark__bars" />
+      <path
+        d="M5 10a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5h-8.5L8 27.5V22.6A5 5 0 0 1 5 18z"
+        className="logo-mark__bubble"
+      />
+      <path d="M11 12v4M14 10v8M17 11v6M20 13v2" className="logo-mark__bars" />
     </svg>
   );
 }

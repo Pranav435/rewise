@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f2f1ee" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#1d1a33" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0e0d16" media="(prefers-color-scheme: dark)" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="Study out loud. Rewise listens." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Rewise" />
     <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
@@ -19,7 +19,7 @@
         var t = localStorage.getItem("rewise:theme");
         if (t === "light" || t === "dark") {
           document.documentElement.setAttribute("data-theme", t);
-          var c = t === "dark" ? "#121212" : "#f2f1ee";
+          var c = t === "dark" ? "#0e0d16" : "#1d1a33";
           var ms = document.querySelectorAll('meta[name="theme-color"]');
           for (var i = 0; i < ms.length; i++) ms[i].setAttribute("content", c);
         }
@@ -28,9 +28,9 @@
       try { if (localStorage.getItem("rewise:privacy-note-seen") === "1") document.documentElement.className += " note-seen"; } catch (e) {}
     </script>
     <style>
-      html, body { background: #f2f1ee; margin: 0; }
-      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]), html:not([data-theme="light"]) body { background: #121212; } }
-      html[data-theme="dark"], html[data-theme="dark"] body { background: #121212; }
+      html, body { background: #fbf7ef; margin: 0; }
+      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]), html:not([data-theme="light"]) body { background: #14131c; } }
+      html[data-theme="dark"], html[data-theme="dark"] body { background: #14131c; }
       .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       #shell button[disabled], #shell input[disabled] { opacity: 1; }
       .note-seen #shell-note { display: none; }
@@ -46,7 +46,7 @@
         <header class="ws-top">
           <div class="ws-top__brand">
             <span class="brand">
-              <svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="9" class="logo-mark__bg" /><path d="M8 9.5a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7.5L9.5 24v-3.6A3 3 0 0 1 8 17.5z" class="logo-mark__bubble" /><path d="M12 12.5v3M14.7 11v6M17.3 10.5v7M20 12.5v3" class="logo-mark__bars" /></svg>
+              <svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M5 10a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5h-8.5L8 27.5V22.6A5 5 0 0 1 5 18z" class="logo-mark__bubble" /><path d="M11 12v4M14 10v8M17 11v6M20 13v2" class="logo-mark__bars" /></svg>
               <h1 class="brand__name">Rewise</h1>
             </span>
           </div>
@@ -68,27 +68,42 @@
                   <button type="button" class="btn btn--outline" disabled>Got it</button>
                 </div>
               </section>
-              <div class="welcome">
-                <span class="welcome__icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>
-                </span>
-                <h2 class="welcome__title">Let's start your session</h2>
-                <p class="welcome__lede">
-                  Explain a topic out loud in any mix of Hindi and English. Rewise listens, then shows what you know and
-                  where the gaps are.
+              <section class="hero-card" aria-label="What are you explaining today?">
+                <h2 class="hero-card__title">What are you explaining today?</h2>
+                <p class="hero-card__lede">
+                  Speak in any mix of Hindi and English. Rewise listens, then marks what you know and where the gaps are.
                 </p>
-                <p class="welcome__ask">What would you like to do?</p>
+              </section>
+              <div class="steps-strip">
+                <div class="step">
+                  <svg class="art" viewBox="0 0 96 64" aria-hidden="true" focusable="false"><rect x="10" y="10" width="18" height="30" rx="9" class="art-ink-fill" /><path d="M6 32a13 13 0 0 0 26 0M19 45v8M13 53h12" class="art-ink-line" /><path d="M40 26v12M45.2 20v24M50.4 14v36M55.6 22v20M60.8 11v42M66 18v28M71.2 24v16M76.4 16v32M81.6 21v22M86.8 26v12" class="art-brand-line" /></svg>
+                  <span class="step__n">1</span>
+                  <span class="step__title">Explain out loud</span>
+                  <span class="step__text">Phone on the desk, talk the topic through</span>
+                </div>
+                <div class="step">
+                  <svg class="art" viewBox="0 0 96 64" aria-hidden="true" focusable="false"><path d="M14 10h56a8 8 0 0 1 8 8v20a8 8 0 0 1-8 8H40l-12 10V46H14a8 8 0 0 1-8-8V18a8 8 0 0 1 8-8z" class="art-sky-fill" /><path d="M36.5 22a5.5 5.5 0 1 1 7.6 5.1c-1.4.6-2.1 1.6-2.1 3V31M42 37v.5" class="art-sky-line" /><rect x="54" y="20" width="16" height="6" rx="3" class="art-sky-line-fill" /><rect x="54" y="30" width="10" height="6" rx="3" class="art-sky-line-fill" /><circle cx="84" cy="12" r="6" class="art-brand-fill" /></svg>
+                  <span class="step__n">2</span>
+                  <span class="step__title">Say “doubt”</span>
+                  <span class="step__text">Park a question and keep going</span>
+                </div>
+                <div class="step">
+                  <svg class="art" viewBox="0 0 96 64" aria-hidden="true" focusable="false"><rect x="18" y="4" width="62" height="56" rx="6" class="art-page" /><path d="M38 18h32M38 32h28M38 46h30" class="art-rule" /><path d="M24 18.5c1.4 1 2.6 2.4 3.6 4.2 2-4.2 4.8-7.6 8.8-10.6" class="art-solid" /><path d="M31 27.5c-4-.5-7.3 2-7.4 5.6-.1 3.4 2.6 6 6 6 3.4.1 6-2.5 6-5.7 0-3-2.2-5.2-5.2-5.8" class="art-missed" /><path d="M25 41.5l9 9.5M34 41.5l-9 9.5" class="art-wrong" /></svg>
+                  <span class="step__n">3</span>
+                  <span class="step__title">Get marked</span>
+                  <span class="step__text">See what was solid and what to fix</span>
+                </div>
               </div>
             </div>
           </div>
-          <section class="ws-panel ws-panel--sources" data-active="false" aria-label="Sources">
+          <section class="ws-panel ws-panel--notes" data-active="false" aria-label="Notes">
             <div class="panel">
-              <div class="panel-head"><h2>Sources</h2></div>
-              <p class="small muted">Add your notes. Rewise checks what you say against them.</p>
-              <div class="sources__add">
-                <span class="file-pick">
-                  <span class="btn btn--soft">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
+              <div class="panel-head"><h2>Your notes</h2></div>
+              <p class="small muted">Rewise checks what you say against them. Optional.</p>
+              <div class="notes__add">
+                <span class="file-pick dropzone">
+                  <span class="dropzone__face">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19.5 11.5l-7.6 7.6a4.8 4.8 0 0 1-6.8-6.8l8-8a3.2 3.2 0 0 1 4.6 4.6l-7.9 7.9a1.6 1.6 0 0 1-2.3-2.3l7.1-7.1" /></svg>
                     Add a photo or PDF
                   </span>
                 </span>
@@ -101,34 +116,27 @@
                 </div>
               </div>
               <div class="empty">
-                <svg class="empty__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" /><path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5" /></svg>
-                <p class="empty__title">Saved sources will appear here</p>
-                <p class="small muted">A photo of your notebook, a chapter PDF, a web page or a YouTube video.</p>
+                <p class="empty__title">No notes yet</p>
+                <p class="small muted">Snap a notebook page, add a chapter PDF, or paste a web page or YouTube link.</p>
               </div>
             </div>
           </section>
-          <section class="ws-panel ws-panel--studio" data-active="false" aria-label="Studio">
+          <section class="ws-panel ws-panel--tools" data-active="false" aria-label="Study tools">
             <div class="panel">
-              <div class="panel-head"><h2>Studio</h2></div>
-              <p class="studio-banner">Fixes and recaps come back in your own mix of <span lang="hi">हिन्दी</span> and English</p>
-              <div class="tiles">
-                <div class="tile tile--blue tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3.5" y="14" width="4.5" height="6.5" rx="1.5" /><rect x="16" y="14" width="4.5" height="6.5" rx="1.5" /></svg></span>Audio recap</div>
-                <div class="tile tile--pink tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6.5 3.5h8l4 4v12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" /><path d="M14.5 3.5v4h4M8.5 12h7M8.5 15.5h7M8.5 8.5h3" /></svg></span>Exam answer</div>
-                <div class="tile tile--green tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4.5 5.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H11l-4.5 4v-4a2 2 0 0 1-2-2z" /><path d="M10 8.2a2.1 2.1 0 1 1 2.8 2c-.5.2-.8.6-.8 1.1v.4M12 14v.01" /></svg></span>Practice quiz</div>
-                <div class="tile tile--orange tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M15.5 4.5l4 4L9 19l-5 1 1-5z" /><path d="M13.5 6.5l4 4" /></svg></span>Gap fixes</div>
-                <div class="tile tile--teal tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M19.5 11.5l-7.6 7.6a4.8 4.8 0 0 1-6.8-6.8l8-8a3.2 3.2 0 0 1 4.6 4.6l-7.9 7.9a1.6 1.6 0 0 1-2.3-2.3l7.1-7.1" /></svg></span>Notes check</div>
-                <div class="tile tile--violet tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 15V3.5M7.5 8L12 3.5 16.5 8" /><path d="M5 12.5v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg></span>Share</div>
-              </div>
-              <div class="empty">
-                <svg class="empty__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="2" /><rect x="13.5" y="3.5" width="7" height="7" rx="2" /><rect x="3.5" y="13.5" width="7" height="7" rx="2" /><path d="M17 13.5v7M13.5 17h7" /></svg>
-                <p class="empty__title">Studio output will appear here</p>
-                <p class="small muted">After a session, turn your report into an audio recap, an exam-ready answer, a practice quiz or a gap fix.</p>
+              <div class="panel-head"><h2>Study tools</h2><span class="locked-note">After your first report</span></div>
+              <div class="tools">
+                <div class="tool tool--sky tool--locked"><span class="tool__icon" aria-hidden="true"></span><span class="tool__label">Audio recap</span><span class="tool__desc">Two minutes, read aloud</span></div>
+                <div class="tool tool--rose tool--locked"><span class="tool__icon" aria-hidden="true"></span><span class="tool__label">Exam answer</span><span class="tool__desc">Your topic as a written answer</span></div>
+                <div class="tool tool--mint tool--locked"><span class="tool__icon" aria-hidden="true"></span><span class="tool__label">Practice quiz</span><span class="tool__desc">Questions on your gaps only</span></div>
+                <div class="tool tool--peach tool--locked"><span class="tool__icon" aria-hidden="true"></span><span class="tool__label">Gap fixes</span><span class="tool__desc">A short fix for each gap</span></div>
+                <div class="tool tool--lilac tool--locked"><span class="tool__icon" aria-hidden="true"></span><span class="tool__label">Notes check</span><span class="tool__desc">Re-check with your notes</span></div>
+                <div class="tool tool--butter tool--locked"><span class="tool__icon" aria-hidden="true"></span><span class="tool__label">Share</span><span class="tool__desc">Send the report as text</span></div>
               </div>
             </div>
           </section>
           <div class="ws-dock" data-shown="true">
             <div class="start-bar">
-              <button type="button" class="btn btn--primary start-btn" disabled>
+              <button type="button" class="btn btn--primary btn--brand start-btn" disabled>
                 <span class="start-btn__mic" aria-hidden="true">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>
                 </span>
@@ -138,9 +146,9 @@
           </div>
         </main>
         <div class="ws-tabs" aria-hidden="true">
-          <span class="ws-tab"><span class="ws-tab__icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" /><path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5" /></svg></span><span class="ws-tab__label">Sources</span></span>
-          <span class="ws-tab" aria-selected="true"><span class="ws-tab__icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg></span><span class="ws-tab__label">Session</span></span>
-          <span class="ws-tab"><span class="ws-tab__icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="2" /><rect x="13.5" y="3.5" width="7" height="7" rx="2" /><rect x="3.5" y="13.5" width="7" height="7" rx="2" /><path d="M17 13.5v7M13.5 17h7" /></svg></span><span class="ws-tab__label">Studio</span></span>
+          <span class="ws-tab"><span class="ws-tab__icon"></span><span class="ws-tab__label">Notes</span></span>
+          <span class="ws-tab" aria-selected="true"><span class="ws-tab__icon"></span><span class="ws-tab__label">Session</span></span>
+          <span class="ws-tab"><span class="ws-tab__icon"></span><span class="ws-tab__label">Tools</span></span>
         </div>
       </div>
     </div>

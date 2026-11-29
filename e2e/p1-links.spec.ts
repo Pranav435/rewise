@@ -1,12 +1,12 @@
 import { expect, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard, openSources, startSession, stopSession } from "./helpers/steps";
+import { onboard, openNotes, startSession, stopSession } from "./helpers/steps";
 
 const linkInput = (page: Page) => page.getByLabel("or paste a link (web page or YouTube)");
 
 test("P1 links: a pasted link becomes ready notes and reaches /api/analyse as kind link", async ({ page }) => {
   await onboard(page, "/?fixture=g11-elodea-material&speech=fast");
-  await openSources(page);
+  await openNotes(page);
   await linkInput(page).fill("https://example.com/elodea-notes");
   await page.getByRole("button", { name: "Add link" }).click();
   await expect(page.getByText("From a link")).toBeVisible({ timeout: 15_000 });
@@ -27,7 +27,7 @@ test("P1 links: a pasted link becomes ready notes and reaches /api/analyse as ki
 
 test("P1 links: Enter submits, and a scheme-less address works", async ({ page }) => {
   await onboard(page);
-  await openSources(page);
+  await openNotes(page);
   await linkInput(page).fill("example.com/elodea-notes");
   await linkInput(page).press("Enter");
   await expect(page.getByText("From a link")).toBeVisible({ timeout: 15_000 });
@@ -39,7 +39,7 @@ test("P1 links: an invalid link shows a plain inline message and sends nothing",
     if (r.url().includes("/api/material/link")) posted++;
   });
   await onboard(page);
-  await openSources(page);
+  await openNotes(page);
   await linkInput(page).fill("not a link");
   await page.getByRole("button", { name: "Add link" }).click();
   await expect(page.getByText("That doesn't look like a web link.")).toBeVisible();
@@ -49,7 +49,7 @@ test("P1 links: an invalid link shows a plain inline message and sends nothing",
 
 test("P1 links: the server refusing a private address shows its message", async ({ page }) => {
   await onboard(page);
-  await openSources(page);
+  await openNotes(page);
   await linkInput(page).fill("http://192.168.0.10/notes");
   await page.getByRole("button", { name: "Add link" }).click();
   await expect(page.locator(".notice").getByText("That link can't be opened.")).toBeVisible({ timeout: 20_000 });

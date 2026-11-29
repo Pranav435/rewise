@@ -25,7 +25,7 @@ for (const [file, svg, size] of jobs) {
   // density keeps the vector crisp when downscaling; flatten guarantees an opaque PNG.
   await sharp(Buffer.from(svg), { density: 384 })
     .resize(size, size)
-    .flatten({ background: "#1c1a17" })
+    .flatten({ background: "#1d1a33" })
     .png({ compressionLevel: 9 })
     .toFile(`${dir}/${file}`);
 }
