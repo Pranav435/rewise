@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { ResourceRequest } from "@shared/api";
-import type { LanguageProfile } from "@shared/language";
+import { likelyRecapLang, type LanguageProfile } from "@shared/language";
 import type { Level } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
 import type { KeyPoint, Report, Topic } from "@shared/report";
 import type { AudioPlayerOptions, RecapPlayerOptions } from "../audio/recap-player";
+import { piperVoices, type NeuralVoices } from "../audio/piper/client";
 import { useSessionController } from "../session/context";
 import { Sheet } from "./Sheet";
 import { announce } from "./announce";
@@ -28,8 +29,10 @@ interface Props {
   onClose: () => void;
   /** Tests inject a fake speechSynthesis; undefined uses the browser's. */
   speech?: RecapPlayerOptions | null;
-  /** Tests inject a fake audio element for the server voice; undefined uses the browser's. */
+  /** Tests inject a fake audio element for the neural voice; undefined uses the browser's. */
   audio?: AudioPlayerOptions | null;
+  /** Tests inject fake neural voices; undefined uses Piper when this browser can run it. */
+  neural?: NeuralVoices | null;
 }
 
 const COPY = {
@@ -103,6 +106,7 @@ export default function ResourceSheet({
   onClose,
   speech,
   audio,
+  neural,
 }: Props) {
   const controller = useSessionController();
   const [text, setText] = useState("");
@@ -111,6 +115,12 @@ export default function ResourceSheet({
   const [attempt, setAttempt] = useState(0);
   const copy = COPY[spec.kind];
   const stopRecap = useRef<(() => void) | null>(null);
+
+  // A recap is read aloud: start downloading its voice now, while the text is still being written.
+  const isRecap = spec.kind === "recap";
+  useEffect(() => {
+    if (isRecap) (neural === undefined ? piperVoices() : neural)?.warm(likelyRecapLang(language));
+  }, [isRecap, neural, language]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -183,6 +193,7 @@ export default function ResourceSheet({
         language={language}
         speech={speech}
         audio={audio}
+        {...(neural !== undefined ? { neural } : {})}
         stopRef={stopRecap}
         readyMessage={copy.ready}
       />

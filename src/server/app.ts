@@ -6,7 +6,6 @@ import {
   API_ROUTES,
   AnalyseRequestSchema,
   MaterialLinkRequestSchema,
-  RecapAudioRequestSchema,
   RecapSpeechRequestSchema,
   ResourceRequestSchema,
   type ApiError,
@@ -40,7 +39,6 @@ import type { Env } from "./env";
 import { resolveLlm } from "./llm/select";
 import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText } from "./link";
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
-import { VoiceError, isAzureRegion, synthesize, type AzureVoiceConfig } from "./voice/azure";
 
 export interface AppOptions {
   /** Injected in tests (Deepgram grant, link reader). Defaults to the global fetch. */
@@ -79,14 +77,6 @@ function hasImageMagic(bytes: Uint8Array, mediaType: string): boolean {
     default:
       return false;
   }
-}
-
-/** The recap voice's Azure settings, or null when it is not configured (the phone's own voice reads the recap). */
-function azureVoice(env: Env): AzureVoiceConfig | null {
-  const key = env.AZURE_SPEECH_KEY?.trim();
-  const region = env.AZURE_SPEECH_REGION?.trim().toLowerCase();
-  if (!key || !region || !isAzureRegion(region) || env.FORCE_MOCK === "1") return null;
-  return { key, region };
 }
 
 const recapChars = (paragraphs: readonly string[][]): number => paragraphs.flat().reduce((n, s) => n + s.length, 0);
@@ -157,7 +147,6 @@ export function createApp(options: AppOptions = {}) {
     const body: ConfigResponse = {
       speech: c.env.DEEPGRAM_API_KEY?.trim() && c.env.FORCE_MOCK !== "1" ? "live" : "mock",
       analysis: mode,
-      voice: azureVoice(c.env) ? "live" : "device",
       maxSessionMs: MAX_SESSION_MS,
     };
     return c.json(body);
@@ -413,32 +402,6 @@ export function createApp(options: AppOptions = {}) {
       const retryable = error instanceof LlmError ? error.retryable : true;
       log("recap.speech_failed", { mode, retryable });
       return fail(c, 502, "analysis_failed", "Could not prepare the recap for reading aloud.", retryable);
-    }
-  });
-
-  app.post(API_ROUTES.recapAudio, llmLimit, requireJson, limit(RECAP_BODY_LIMIT), async (c) => {
-    const voice = azureVoice(c.env);
-    if (!voice) return fail(c, 503, "voice_unavailable", "No server voice is configured.");
-    const parsed = RecapAudioRequestSchema.safeParse(await readJson(c));
-    if (!parsed.success) return fail(c, 400, "bad_request", "The request does not match the recap audio contract.");
-    const chars = recapChars(parsed.data.paragraphs);
-    if (chars > RECAP_MAX_CHARS) return fail(c, 413, "too_large", "That recap is too long.");
-    const started = now();
-    try {
-      const audio = await synthesize(voice, parsed.data.lang, parsed.data.paragraphs, doFetch, c.req.raw.signal);
-      log("recap.audio", { lang: parsed.data.lang, chars, bytes: audio.byteLength, ms: now() - started });
-      return new Response(audio, {
-        headers: {
-          "content-type": "audio/mpeg",
-          "cache-control": "no-store",
-          "x-content-type-options": "nosniff",
-        },
-      });
-    } catch (error) {
-      const status = error instanceof VoiceError ? error.status : 0;
-      log("recap.audio_failed", { lang: parsed.data.lang, chars, status, ms: now() - started });
-      if (status === 429) return fail(c, 429, "rate_limited", "The voice is busy. Your phone's voice will read it.", true);
-      return fail(c, 502, "upstream_unavailable", "The voice could not read this. Your phone's voice will read it.", status >= 500 || status === 0);
     }
   });
 

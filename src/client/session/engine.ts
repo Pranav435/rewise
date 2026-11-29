@@ -789,29 +789,19 @@ export function createSessionController(deps: EngineDeps): EngineController {
     a.length === b.length && a.every((p, i) => p.length === b[i]?.length);
 
   async function prepareRecapVoice(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapVoice> {
-    const asShown: RecapVoice = { lang: "en", paragraphs: request.paragraphs, audio: null };
+    const asShown: RecapVoice = { lang: "en", paragraphs: request.paragraphs };
     if (isSample()) {
       const text = await deps.loadSampleResource(SAMPLE_RECAP_SPEECH_FILE).catch(() => null);
       const paragraphs = text ? splitParagraphs(text) : [];
-      return sameShape(request.paragraphs, paragraphs) ? { lang: "hi", paragraphs, audio: null } : asShown;
+      return sameShape(request.paragraphs, paragraphs) ? { lang: "hi", paragraphs } : asShown;
     }
-    let lang: string;
-    let paragraphs: string[][];
     try {
-      ({ lang, paragraphs } = await deps.api.recapSpeech(request, signal));
+      const { lang, paragraphs } = await deps.api.recapSpeech(request, signal);
+      return sameShape(request.paragraphs, paragraphs) ? { lang, paragraphs } : asShown;
     } catch (e) {
       if (signal?.aborted) throw e;
       deps.log("recap speech script failed", e);
       return asShown;
-    }
-    if (!sameShape(request.paragraphs, paragraphs)) return asShown;
-    if (config?.voice === "device") return { lang, paragraphs, audio: null };
-    try {
-      return { lang, paragraphs, audio: await deps.api.recapAudio({ lang, paragraphs }, signal) };
-    } catch (e) {
-      if (signal?.aborted) throw e;
-      if (toApiError(e).error !== "voice_unavailable") deps.log("recap audio failed", e);
-      return { lang, paragraphs, audio: null };
     }
   }
 

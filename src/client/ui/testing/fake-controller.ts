@@ -161,7 +161,7 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
     async prepareRecapVoice(request) {
       c.calls.voiceRequests.push(request);
       if (c.voiceGate) await c.voiceGate;
-      return c.recapVoice ?? { lang: "en", paragraphs: request.paragraphs, audio: null };
+      return c.recapVoice ?? { lang: "en", paragraphs: request.paragraphs };
     },
     setState(patch) {
       state = { ...state, ...patch };

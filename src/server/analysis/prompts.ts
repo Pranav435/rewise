@@ -403,7 +403,14 @@ function describeTopic(topic: Topic): string {
     .join("\n");
 }
 
-const PLAIN_TEXT_RULES = `Output plain text only: no markdown symbols (#, *, **, backticks), no title line, no preamble such as "Here is", no closing remarks.`;
+const PLAIN_TEXT_RULES = `Output plain text only: no markdown symbols (#, *, **, backticks), no bold or italics (show emphasis with words), no title line, no preamble such as "Here is", no closing remarks.`;
+
+/**
+ * Measured 2026-11-29: the level line alone did not hold a Class 10 recap's "what to study next" to the syllabus
+ * (gpt-oss-120b suggested the Calvin cycle, NADPH and thylakoids); told "the next idea in the chapter", it picked the
+ * Class 11 "factors affecting the rate of photosynthesis". So the recap ends on the report's own missed points.
+ */
+const STAY_AT_LEVEL = `Stay inside the syllabus ceiling in the level line in everything you write, including examples and what to study next: no term, mechanism or topic first taught in a later class, not even as a preview, unless the student raised it.`;
 
 export function resourcePrompt(request: ResourceRequest): PromptParts {
   const materialText = formatMaterial(request.material);
@@ -444,6 +451,7 @@ ${request.transcript || "(transcript not available; build the answer from the ke
       const system = `You write a short gap fix for a student in Rewise: a friendly explanation of one thing they missed, left incomplete, or got wrong while studying out loud.
 - 3 to 5 sentences. Explain the idea simply, give one everyday example or memory hook, and end with the one line they should remember.
 - If they got it wrong, start by gently saying what is actually true; do not scold.
+- ${STAY_AT_LEVEL}
 - Write in the language mix that "How the student speaks" describes: the same languages, in about the same proportion. A student who speaks English only gets plain English with no Hindi words. Write Hindi only in Roman script, never in Devanagari.
 - ${DATA_IS_ENGLISH}
 ${PLAIN_TEXT_RULES}`;
@@ -490,7 +498,8 @@ ${materialText}`,
     case "recap": {
       const system = `You write a two-minute spoken audio recap of a student's Rewise report. A text-to-speech voice will read it aloud.
 - About 260 to 300 words. Warm, encouraging, direct, like a good tutor talking to them.
-- For each topic: one line on what they explained well, then what to revise (missed points) and the corrections for anything wrong. Then the answers to their doubts in one line each. End with one sentence on what to study next.
+- For each topic: one line on what they explained well, then what to revise (missed points) and the corrections for anything wrong. Then the answers to their doubts in one line each. End with one sentence on what to study next: only the points they missed or got wrong in this report, by name. Never bring in a topic the report does not have.
+- ${STAY_AT_LEVEL}
 - Never mention scores, marks, percentages or band names.
 - Write in the language mix that "How the student speaks" describes: the same languages, in about the same proportion, in every paragraph. A student who speaks English only gets the whole recap in plain English with no Hindi words. Write Hindi only in Roman script, never in Devanagari.
 - ${DATA_IS_ENGLISH}
@@ -535,15 +544,20 @@ export type SpeechScriptOutput = z.infer<typeof SpeechScriptOutputSchema>;
 export const SPEECH_SCRIPT_INPUT_HEADING = "Sentences (JSON array):";
 
 /**
- * One paragraph of the recap, rewritten for a Hindi text-to-speech voice. The recap is shown in Roman script
- * (decision 10); voices read Romanised Hindi as if it were English, so the voice gets Hindi words in Devanagari.
+ * One paragraph of the recap, rewritten for a text-to-speech voice that reads only `script` (VOICE_SCRIPTS). The
+ * recap is shown in Roman script (decision 10); the voices read Romanised Hindi as if it were English, and skip or
+ * garble any Latin-script word (measured 2026-11-29 on the Hindi voices: English terms left in Latin script were
+ * understood 54-69% of the time, written in Devanagari 96-100%). So everything is re-spelled in the voice's script.
  */
-export function speechScriptPrompt(sentences: readonly string[]): PromptParts {
-  const system = `You prepare text for a Hindi text-to-speech voice that also speaks English. The text is a recap for a student, written in Hinglish in Roman script. Voices read Romanised Hindi as if it were English and mispronounce it, so rewrite the script, not the words:
-- Write every Hindi word in Devanagari, spelled the standard way ("hai" → "है", "nahi" → "नहीं", "kyunki" → "क्योंकि", "paani" → "पानी").
-- Keep every English word, technical term, name and number in Latin script exactly as written ("photosynthesis", "carbon dioxide", "Newton", "1857").
+export function speechScriptPrompt(sentences: readonly string[], lang: string, script: string): PromptParts {
+  const name = languageName(lang);
+  const hindi = lang === "hi";
+  const system = `You prepare text for a ${name} text-to-speech voice. The voice reads only ${script} script: it mispronounces or skips every word written in Latin letters. The text is a recap for an Indian student and may mix ${name} and English. Rewrite the spelling, not the words:
+- Write every word in ${script}, so that no Latin letters are left.
+- ${name} words written in Roman script: use their standard ${script} spelling${hindi ? ` ("hai" → "है", "nahi" → "नहीं", "kyunki" → "क्योंकि", "paani" → "पानी")` : ""}.
+- English words, technical terms and names: keep the English word, never a ${name} translation, and write it in ${script} the way an Indian student says it${hindi ? ` ("photosynthesis" → "फ़ोटोसिंथेसिस", "carbon dioxide" → "कार्बन डाइऑक्साइड", "chlorophyll" → "क्लोरोफ़िल", "revise" → "रिवाइज़")` : ""}.
+- Abbreviations read letter by letter are spelled out as letters${hindi ? ` ("ATP" → "ए टी पी")` : ""}. Keep numbers as digits.
 - Never translate, add, drop, reorder or explain words. Keep the punctuation.
-- A sentence that has no Hindi words stays exactly as it is.
 - Return exactly as many sentences as you were given, in the same order, one rewritten sentence for each.
 
 Return only the structured output.`;

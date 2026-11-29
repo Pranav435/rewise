@@ -11,6 +11,8 @@ import type {
   UtteranceLike,
   VoiceLike,
 } from "../../audio/recap-player";
+import type { NeuralVoices, VoiceDownload } from "../../audio/piper/client";
+import type { LanguageProfile } from "@shared/language";
 import { SessionControllerContext } from "../../session/context";
 import ReportScreen from "../ReportScreen";
 import ResourceSheet from "../ResourceSheet";
@@ -273,11 +275,15 @@ describe("recap sheet", () => {
     return { opts, spoken, calls };
   }
 
+  const ENGLISH: LanguageProfile = { words: 30, mix: [{ lang: "en", share: 1 }] };
+
   function mountSheet(
     c: FakeController,
     speech: RecapPlayerOptions | null,
     onClose = () => {},
     audio: AudioPlayerOptions | null = null,
+    neural: NeuralVoices | null = null,
+    language: LanguageProfile = ENGLISH,
   ) {
     return render(
       <SessionControllerContext.Provider value={c}>
@@ -285,11 +291,12 @@ describe("recap sheet", () => {
           spec={{ kind: "recap", report: fixture }}
           level="class-10"
           transcript=""
-          language={{ words: 30, mix: [{ lang: "en", share: 1 }] }}
+          language={language}
           material={null}
           onClose={onClose}
           speech={speech}
           audio={audio}
+          neural={neural}
         />
       </SessionControllerContext.Provider>,
     );
@@ -297,9 +304,78 @@ describe("recap sheet", () => {
 
   /** The Play button once the voice is ready (it waits, aria-disabled, while the voice is prepared). */
   async function readyPlay() {
-    await screen.findByRole("button", { name: "Play" });
-    await waitFor(() => expect(screen.queryByText("Getting the voice ready…")).toBeNull());
-    return screen.getByRole("button", { name: "Play" });
+    const play = await screen.findByRole("button", { name: "Play" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Play" })).not.toHaveAttribute("aria-disabled"));
+    return play;
+  }
+
+  /** Fake Piper voices: a clip is a Blob of the sentence's text. */
+  function fakeNeural(opts: { gate?: Promise<void>; progress?: VoiceDownload[]; fail?: boolean; failOn?: string } = {}) {
+    const spoken: string[] = [];
+    const warmed: string[] = [];
+    const voices: NeuralVoices = {
+      has: (lang) => lang === "hi",
+      async load(lang, onDownload) {
+        for (const p of opts.progress ?? []) onDownload?.(p);
+        if (opts.gate) await opts.gate;
+        if (opts.fail) throw new Error("offline");
+        const clips = new Map<string, Promise<Blob>>(); // the same text again returns the same clip
+        return {
+          lang,
+          speak(t) {
+            if (!clips.has(t)) {
+              clips.set(
+                t,
+                t === opts.failOn ? Promise.reject(new Error("voice crashed")) : (spoken.push(t), Promise.resolve(new Blob([t], { type: "audio/wav" }))),
+              );
+            }
+            return clips.get(t)!;
+          },
+        };
+      },
+      warm: (lang) => void warmed.push(lang),
+    };
+    return { voices, spoken, warmed };
+  }
+
+  /** A fake audio element: src is the clip's text (createUrl reads it back). */
+  function fakeAudio() {
+    const log: string[] = [];
+    const listeners = new Map<string, Set<() => void>>();
+    let ended = false; // like a real element: true once a clip has played to the end, false again on play()
+    const el: AudioLike = {
+      src: "",
+      preload: "",
+      get ended() {
+        return ended;
+      },
+      play: (): Promise<void> => ((ended = false), log.push(`play ${el.src}`), Promise.resolve()),
+      pause: () => void log.push("pause"),
+      load: () => undefined,
+      removeAttribute: () => void (el.src = ""),
+      addEventListener: (t: string, l: () => void) => void (listeners.get(t) ?? listeners.set(t, new Set()).get(t)!).add(l),
+      removeEventListener: (t: string, l: () => void) => void listeners.get(t)?.delete(l),
+    };
+    const urls = new Map<Blob, string>();
+    const options: AudioPlayerOptions = {
+      createAudio: () => el,
+      createUrl: (blob) => {
+        const url = `blob:${urls.size + 1}`;
+        urls.set(blob, url);
+        return url;
+      },
+      revokeUrl: (u) => void log.push(`revoke ${u}`),
+    };
+    const textOf = async (url: string) => {
+      for (const [blob, u] of urls) if (u === url) return blob.text();
+      return "";
+    };
+    const fire = (type: string) =>
+      act(() => {
+        if (type === "ended") ended = true;
+        listeners.get(type)?.forEach((l) => l());
+      });
+    return { el, log, options, textOf, fire };
   }
 
   test("plays per sentence, highlights the current one, pauses and stops on Escape and unmount", async () => {
@@ -389,7 +465,7 @@ describe("recap sheet", () => {
     const user = userEvent.setup();
     const c = createFakeController();
     c.resourceChunks = ["Ye core idea hai. Well done."];
-    c.recapVoice = { lang: "hi", paragraphs: [["ये core idea है.", "Well done."]], audio: null };
+    c.recapVoice = { lang: "hi", paragraphs: [["ये core idea है.", "Well done."]] };
     const f = fakeSpeech([{ lang: "en-IN" }, { lang: "hi-IN" }]);
     mountSheet(c, f.opts);
     await user.click(await readyPlay());
@@ -400,43 +476,109 @@ describe("recap sheet", () => {
     expect(screen.getByText("Ye core idea hai.")).toBeInTheDocument();
   });
 
-  test("with the server voice's recording, Play plays it and the phone's voice stays silent", async () => {
+  test("with a neural voice, Play plays each sentence's clip in order, the highlight follows, the phone's voice stays silent", async () => {
     const user = userEvent.setup();
     const c = createFakeController();
     c.resourceChunks = ["Pehli baat. Doosri baat."];
-    c.recapVoice = {
-      lang: "hi",
-      paragraphs: [["पहली बात.", "दूसरी बात."]],
-      audio: new Blob([new Uint8Array([1])], { type: "audio/mpeg" }),
-    };
-    const log: string[] = [];
-    const el = {
-      src: "",
-      preload: "",
-      currentTime: 0,
-      duration: Number.NaN,
-      ended: false,
-      play: () => (log.push("play"), Promise.resolve()),
-      pause: () => void log.push("pause"),
-      load: () => undefined,
-      removeAttribute: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    } satisfies AudioLike;
-    const audio: AudioPlayerOptions = {
-      createAudio: () => el,
-      createUrl: () => "blob:recap",
-      revokeUrl: (u) => void log.push(`revoke ${u}`),
-    };
+    c.recapVoice = { lang: "hi", paragraphs: [["पहली बात.", "दूसरी बात."]] };
+    const n = fakeNeural();
+    const a = fakeAudio();
     const f = fakeSpeech([{ lang: "hi-IN" }]);
-    const { unmount } = mountSheet(c, f.opts, () => {}, audio);
+    const { unmount } = mountSheet(c, f.opts, () => {}, a.options, n.voices);
     await user.click(await readyPlay());
-    expect(log).toEqual(["play"]);
-    expect(el.src).toBe("blob:recap");
-    expect(f.spoken).toHaveLength(0);
+    expect(await a.textOf(a.el.src)).toBe("पहली बात.");
+    expect(a.log).toContain(`play ${a.el.src}`);
+    expect(screen.getByText("Pehli baat.")).toHaveAttribute("data-speaking", "true");
+    await waitFor(() => expect(n.spoken).toEqual(["पहली बात.", "दूसरी बात."]));
+
+    a.fire("ended");
+    await waitFor(async () => expect(await a.textOf(a.el.src)).toBe("दूसरी बात."));
+    expect(screen.getByText("Doosri baat.")).toHaveAttribute("data-speaking", "true");
     await user.click(screen.getByRole("button", { name: "Pause" }));
-    expect(log).toContain("pause");
+    expect(a.log.at(-1)).toBe("pause");
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    a.fire("ended");
+    expect(screen.getByRole("button", { name: "Play" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByText("Doosri baat.")).not.toHaveAttribute("data-speaking");
+    expect(f.spoken).toHaveLength(0);
     unmount();
-    expect(log).toContain("revoke blob:recap");
+    expect(a.log.some((l) => l.startsWith("revoke blob:"))).toBe(true);
+  });
+
+  test("the sheet starts downloading the likely voice as soon as the recap is asked for", async () => {
+    const c = createFakeController();
+    c.resourceChunks = ["Ye core idea hai."];
+    c.resourceGate = new Promise(() => undefined); // the text is still being written
+    const n = fakeNeural();
+    mountSheet(c, fakeSpeech().opts, () => {}, fakeAudio().options, n.voices, {
+      words: 40,
+      mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }],
+    });
+    await waitFor(() => expect(n.warmed).toEqual(["hi"]));
+  });
+
+  test("while the voice downloads, the progress shows and the phone's voice can read it instead", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = ["Ye core idea hai."];
+    c.recapVoice = { lang: "hi", paragraphs: [["ये कोर आइडिया है."]] };
+    let release!: () => void;
+    const n = fakeNeural({ gate: new Promise((r) => (release = r)), progress: [{ loaded: 31_500_000, total: 63_000_000 }] });
+    const a = fakeAudio();
+    const f = fakeSpeech([{ lang: "hi-IN" }]);
+    mountSheet(c, f.opts, () => {}, a.options, n.voices);
+    expect(await screen.findByText("Downloading the Hindi voice: 50% of 63 MB. It downloads only once.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "Use the phone's voice now" }));
+    await user.click(await readyPlay());
+    expect(f.spoken.map((u) => u.text)).toEqual(["ये कोर आइडिया है."]);
+    await act(async () => release());
+    expect(a.log).toEqual([]); // the voice that finished downloading later does not take over
+  });
+
+  test("the phone's voice is offered for the whole wait, not only while a download shows progress", async () => {
+    const c = createFakeController();
+    c.resourceChunks = ["Ye core idea hai."];
+    c.recapVoice = { lang: "hi", paragraphs: [["ये कोर आइडिया है."]] };
+    mountSheet(c, fakeSpeech([{ lang: "hi-IN" }]).opts, () => {}, fakeAudio().options, fakeNeural({ gate: new Promise(() => undefined) }).voices);
+    expect(await screen.findByRole("button", { name: "Use the phone's voice now" })).toBeInTheDocument();
+    expect(screen.getByText("Getting the voice ready…")).toBeInTheDocument(); // a cached voice loading: no percentage
+  });
+
+  test("a neural voice that cannot load leaves the recap to the phone's voice", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = ["Ye core idea hai."];
+    c.recapVoice = { lang: "hi", paragraphs: [["ये कोर आइडिया है."]] };
+    const a = fakeAudio();
+    const f = fakeSpeech([{ lang: "hi-IN" }]);
+    mountSheet(c, f.opts, () => {}, a.options, fakeNeural({ fail: true }).voices);
+    await user.click(await readyPlay());
+    expect(f.spoken.map((u) => [u.text, u.lang])).toEqual([["ये कोर आइडिया है.", "hi-IN"]]);
+    expect(a.log).toEqual([]);
+  });
+
+  test("a voice that breaks mid-recap hands over to the phone's voice and says so", async () => {
+    const announcer = document.createElement("div");
+    announcer.id = "rewise-announcer";
+    document.body.append(announcer);
+    try {
+      const user = userEvent.setup();
+      const c = createFakeController();
+      c.resourceChunks = ["Pehli baat. Doosri baat."];
+      c.recapVoice = { lang: "hi", paragraphs: [["पहली बात.", "दूसरी बात."]] };
+      const a = fakeAudio();
+      const f = fakeSpeech([{ lang: "hi-IN" }]);
+      mountSheet(c, f.opts, () => {}, a.options, fakeNeural({ failOn: "दूसरी बात." }).voices);
+      await user.click(await readyPlay());
+      a.fire("ended");
+      await waitFor(() =>
+        expect(announcer.textContent).toBe("The voice stopped working, so your phone's voice will read the recap."),
+      );
+      await user.click(await readyPlay());
+      expect(f.spoken.map((u) => u.text)).toEqual(["पहली बात.", "दूसरी बात."]);
+    } finally {
+      announcer.remove();
+    }
   });
 });

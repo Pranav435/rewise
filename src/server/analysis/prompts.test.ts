@@ -98,6 +98,30 @@ describe("prompts carry the student's language rule", () => {
 });
 
 test("speech script prompt sends the sentences as a JSON array under its heading", () => {
-  const p = speechScriptPrompt(["Ye core idea hai.", "Well done."]);
+  const p = speechScriptPrompt(["Ye core idea hai.", "Well done."], "hi", "Devanagari");
   expect(p.content[0]).toEqual({ type: "text", text: 'Sentences (JSON array):\n["Ye core idea hai.","Well done."]' });
+});
+
+test("speech script prompt asks for every word in the voice's script, English terms re-spelled, never translated", () => {
+  const hi = speechScriptPrompt(["Ye core idea hai."], "hi", "Devanagari").system;
+  expect(hi).toContain("Write every word in Devanagari, so that no Latin letters are left.");
+  expect(hi).toContain('"photosynthesis" → "फ़ोटोसिंथेसिस"');
+  expect(hi).toContain("never a Hindi translation");
+  const ta = speechScriptPrompt(["Photosynthesis ஒளிச்சேர்க்கை."], "ta", "Tamil").system;
+  expect(ta).toContain("Tamil text-to-speech voice");
+  expect(ta).toContain("Write every word in Tamil");
+  expect(ta).not.toContain("फ़ोटोसिंथेसिस"); // the Devanagari examples are for Hindi only
+});
+
+test("gap fix and recap prompts keep to the student's class, including what to study next", () => {
+  const base = { level: "class-10" as const, transcript: "", material: null };
+  const topic = { id: "t1", title: "Photosynthesis", keyPoints: [], meter: 0, band: 0 } as never;
+  const report = { sessionId: "s", status: "complete", durationMs: 1, topics: [], doubts: [], gaps: [] } as never;
+  const gap = resourcePrompt({ kind: "gap-fix", topic, keyPointId: "k1", ...base }).system;
+  const recap = resourcePrompt({ kind: "recap", report, ...base }).system;
+  for (const system of [gap, recap]) {
+    expect(system).toContain("Stay inside the syllabus ceiling in the level line in everything you write");
+    expect(system).toContain("no bold or italics");
+  }
+  expect(recap).toContain("End with one sentence on what to study next: only the points they missed or got wrong in this report, by name. Never bring in a topic the report does not have.");
 });

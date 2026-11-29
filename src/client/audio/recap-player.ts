@@ -1,10 +1,12 @@
 /**
  * Reads the two-minute recap aloud. Two players behind one interface (pure of React; tests inject fakes):
- *  - createAudioRecapPlayer: the server's neural voice (Azure AI Speech), one MP3 for the whole recap.
+ *  - createNeuralRecapPlayer: a Piper neural voice running on the phone (src/client/audio/piper), one clip a sentence.
  *  - createRecapPlayer: the phone's own speechSynthesis, one utterance per sentence (iOS cuts long utterances).
  * Both read a speech script (src/shared/controller.ts RecapVoice: Hindi in Devanagari) while the shown text stays in
  * Roman script, sentence for sentence, so the sentence being read can be highlighted. See GLOSSARY.md: audio recap.
  */
+
+import { encodeWav } from "./piper/phonemes";
 
 export interface VoiceLike {
   lang: string;
@@ -272,14 +274,12 @@ export function createRecapPlayer(
   };
 }
 
-// ---------------------------------------------------------------------------- the server voice (one MP3)
+// ---------------------------------------------------------------------------- the neural voice (Piper, on the phone)
 
-/** The subset of HTMLAudioElement the audio player uses. */
+/** The subset of HTMLAudioElement the neural player uses. */
 export interface AudioLike {
   src: string;
   preload: string;
-  currentTime: number;
-  readonly duration: number;
   readonly ended: boolean;
   play(): Promise<void>;
   pause(): void;
@@ -307,34 +307,35 @@ export function browserAudio(): AudioPlayerOptions | null {
   };
 }
 
-/** A short pause between sentences, in characters of speaking time. */
-const SENTENCE_PAUSE_CHARS = 12;
-
-/**
- * Where each sentence ends, as a fraction of the recording. The voice reads at an even pace, so a sentence's share of
- * the characters (plus a pause) is a close estimate of its share of the time.
- */
-export function sentenceEnds(spoken: readonly string[]): number[] {
-  const weights = spoken.map((s) => s.length + SENTENCE_PAUSE_CHARS);
-  const total = weights.reduce((a, b) => a + b, 0) || 1;
-  let sum = 0;
-  return weights.map((w) => (sum += w) / total);
+/** Makes one sentence's audio (src/client/audio/piper/client.ts NeuralSpeaker). */
+export interface SentenceVoice {
+  speak(text: string): Promise<Blob>;
 }
 
+/** Sentences synthesised ahead of the one playing, so a slower phone never waits between sentences. */
+const AHEAD = 3;
+
+/** 10 ms of silence: played inside the tap when the first sentence is not ready yet, to unlock audio on iOS. */
+const silence = (): Blob => new Blob([encodeWav(new Float32Array(220), 22_050)], { type: "audio/wav" });
+
 /**
- * Plays the server voice's recording of the recap. `spoken` is the speech script the recording was made from (one per
- * shown sentence); it only sets the timing of the highlight. Creating the player has no side effects: the object URL
- * and the audio element are made on the first play() (inside the tap, as iOS requires) and released by dispose(), so
- * a player that is disposed and played again (React StrictMode remounts) still works.
+ * Reads the recap with a neural voice, one clip per sentence through one audio element: the element the first tap
+ * unlocked keeps playing on iOS, and an audio element (unlike Web Audio) is heard with the ringer switch on silent.
+ * `spoken` is the speech script, one for each shown sentence; the highlight follows the clip playing.
+ * `onFail` runs when a sentence cannot be made (the voice crashed); the player stops.
+ * Creating the player asks the voice for the first sentences (cached by the voice, so a remount repeats nothing); the
+ * audio element is made on the first play() and released by dispose(), so a player that is disposed and played again
+ * (React StrictMode remounts) still works.
  */
-export function createAudioRecapPlayer(
+export function createNeuralRecapPlayer(
   text: string,
   spoken: readonly string[],
-  recording: Blob,
+  voice: SentenceVoice,
   { createAudio, createUrl, revokeUrl }: AudioPlayerOptions,
+  onFail?: () => void,
 ): RecapPlayer {
   const sentences = splitSentences(text);
-  const ends = sentenceEnds(spoken.length === sentences.length ? spoken : sentences);
+  const say = spoken.length === sentences.length ? spoken : sentences;
   let snap: PlayerSnapshot = { state: "idle", index: -1 };
   const listeners = new Set<() => void>();
   const set = (next: PlayerSnapshot) => {
@@ -343,47 +344,108 @@ export function createAudioRecapPlayer(
     listeners.forEach((l) => l());
   };
 
-  let el: { audio: AudioLike; url: string } | null = null;
-  const indexAt = (audio: AudioLike): number => {
-    const d = audio.duration;
-    if (!Number.isFinite(d) || d <= 0) return 0;
-    const at = audio.currentTime / d;
-    const i = ends.findIndex((end) => at < end);
-    return i < 0 ? sentences.length - 1 : i;
+  const ready = new Map<number, Blob>();
+  const clips = new Map<number, Promise<Blob>>();
+  const clip = (i: number): Promise<Blob> => {
+    let c = clips.get(i);
+    if (!c) {
+      c = voice.speak(say[i]!).then((b) => {
+        ready.set(i, b);
+        return b;
+      });
+      c.catch(() => clips.delete(i));
+      clips.set(i, c);
+    }
+    return c;
   };
-  const onTime = () => {
-    if (el && snap.state !== "idle") set({ ...snap, index: indexAt(el.audio) });
+  const prefetch = (from: number) => {
+    for (let j = from; j < Math.min(say.length, from + AHEAD); j++) clip(j).catch(() => undefined);
   };
-  const onEnded = () => set({ state: "idle", index: -1 });
+  // Make the first sentences now (the voice caches them, so a remount costs nothing): Play then starts at once.
+  prefetch(0);
+
+  /** The element, the clip URL it holds and which sentence that is (-1: the unlock silence). */
+  let el: { audio: AudioLike; url: string | null; index: number } | null = null;
+  /** Bumped by pause/stop so a clip that arrives late does not start playing. */
+  let turn = 0;
+
+  const failed = () => {
+    turn++;
+    set({ state: "idle", index: -1 });
+    el?.audio.pause();
+    onFail?.();
+  };
+
+  function show(blob: Blob, index: number): AudioLike {
+    const e = ensure();
+    if (e.url) revokeUrl(e.url);
+    e.url = createUrl(blob);
+    e.index = index;
+    e.audio.src = e.url;
+    return e.audio;
+  }
+
+  function playClip(i: number, blob: Blob) {
+    const mine = ++turn;
+    const audio = show(blob, i);
+    audio.play().catch(() => {
+      // Only this play's refusal counts: an older play() rejects when its source is swapped or Stop pauses it.
+      if (mine === turn && snap.state === "playing" && snap.index === i) set({ state: "idle", index: -1 });
+    });
+  }
+
+  /** Plays sentence i (state is already playing at i): now if its clip is ready, else when it arrives. */
+  function start(i: number) {
+    prefetch(i);
+    const blob = ready.get(i);
+    if (blob) return playClip(i, blob);
+    const mine = ++turn;
+    clip(i).then(
+      (b) => {
+        if (mine === turn && snap.state === "playing" && snap.index === i) playClip(i, b);
+      },
+      () => {
+        if (mine === turn) failed();
+      },
+    );
+  }
+
+  const onEnded = () => {
+    // `ended` also guards against an event queued before a source swap (the unlock silence ends within 10 ms).
+    if (!el || el.index !== snap.index || snap.state !== "playing" || !el.audio.ended) return;
+    const next = snap.index + 1;
+    if (next >= sentences.length) return set({ state: "idle", index: -1 });
+    set({ state: "playing", index: next });
+    start(next);
+  };
+  // A clip the element cannot play: hand over to the phone's voice rather than fail the same way on every Play.
+  const onError = () => {
+    if (el && el.index === snap.index && snap.state === "playing") failed();
+  };
   // The system can pause playback on its own (a call, headphones unplugged).
   const onPause = () => {
-    if (el && snap.state === "playing" && !el.audio.ended) set({ ...snap, state: "paused" });
+    if (el && el.index === snap.index && snap.state === "playing" && !el.audio.ended) set({ ...snap, state: "paused" });
   };
   const events: Array<[string, () => void]> = [
-    ["timeupdate", onTime],
     ["ended", onEnded],
-    ["error", onEnded],
+    ["error", onError],
     ["pause", onPause],
   ];
 
-  function ensure(): AudioLike {
-    if (el) return el.audio;
+  function ensure() {
+    if (el) return el;
     const audio = createAudio();
-    const url = createUrl(recording);
     audio.preload = "auto";
-    audio.src = url;
     for (const [type, l] of events) audio.addEventListener(type, l);
-    el = { audio, url };
-    return audio;
+    el = { audio, url: null, index: -1 };
+    return el;
   }
 
   function stop() {
+    turn++;
     if (snap.state === "idle") return;
     set({ state: "idle", index: -1 });
-    if (el) {
-      el.audio.pause();
-      el.audio.currentTime = 0;
-    }
+    el?.audio.pause();
   }
 
   return {
@@ -395,13 +457,21 @@ export function createAudioRecapPlayer(
     },
     play() {
       if (snap.state === "playing" || sentences.length === 0) return;
-      const audio = ensure();
-      if (snap.state === "idle") audio.currentTime = 0;
-      set({ state: "playing", index: snap.state === "paused" ? snap.index : 0 });
-      audio.play().catch(() => set({ state: "idle", index: -1 }));
+      // Resume the clip in the element only if it is this sentence's (a pause can come while the next one is made).
+      const resume = snap.state === "paused" && el !== null && el.index === snap.index && !el.audio.ended;
+      const i = snap.state === "paused" ? snap.index : 0;
+      set({ state: "playing", index: i });
+      if (resume) {
+        el!.audio.play().catch(() => set({ state: "idle", index: -1 }));
+        return;
+      }
+      // iOS lets audio start only inside the tap: with the clip not ready, play silence now and swap the clip in later.
+      if (!ready.has(i)) show(silence(), -1).play().catch(() => undefined);
+      start(i);
     },
     pause() {
       if (snap.state !== "playing") return;
+      turn++;
       set({ ...snap, state: "paused" });
       el?.audio.pause();
     },
@@ -414,7 +484,7 @@ export function createAudioRecapPlayer(
       for (const [type, l] of events) audio.removeEventListener(type, l);
       audio.removeAttribute("src");
       audio.load();
-      revokeUrl(url);
+      if (url) revokeUrl(url);
     },
   };
 }

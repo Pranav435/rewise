@@ -89,10 +89,9 @@ export interface SessionController {
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
 
   /**
-   * Gets a finished recap ready to be read aloud: its speech script (one sentence for each displayed sentence, Hindi
-   * in Devanagari), the voice language, and the server voice's audio when one is configured (null otherwise, or when
-   * it fails: the phone's own voice then reads the speech script). Never rejects except on abort: with no network it
-   * resolves with the displayed text and no audio. The sample report never reaches the network.
+   * Gets a finished recap ready to be read aloud: its speech script (one sentence for each displayed sentence, written
+   * in the voice's own script: Hindi and the English terms in it in Devanagari) and the voice language. Never rejects
+   * except on abort: with no network it resolves with the displayed text. The sample report never reaches the network.
    */
   prepareRecapVoice(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapVoice>;
 }
@@ -102,6 +101,4 @@ export interface RecapVoice {
   lang: string;
   /** Same shape as the request's paragraphs. */
   paragraphs: string[][];
-  /** The server voice reading the whole recap (MP3), or null for the phone's own voice. */
-  audio: Blob | null;
 }

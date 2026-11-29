@@ -46,7 +46,7 @@ describe("GET /api/health and /api/config", () => {
 
   it("FORCE_MOCK wins over every key", async () => {
     const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", AI: fakeAi, DEEPGRAM_API_KEY: "d" });
-    expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", voice: "device", maxSessionMs: MAX_SESSION_MS });
+    expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS });
   });
 
   it("the AI binding and the Deepgram key make providers live, and the key never leaks", async () => {
@@ -312,61 +312,17 @@ describe("per-IP rate limits", () => {
 });
 
 describe("recap voice", () => {
-  const AZURE: Env = { AZURE_SPEECH_KEY: "az-secret", AZURE_SPEECH_REGION: "centralindia" };
   const paragraphs = [["Chalo, recap.", "Ye core idea hai."]];
 
-  it("config says live only with a key and a valid region, and never shows the key", async () => {
+  it("there is no server audio route: the phone makes the voice", async () => {
     const app = createApp({ fetch: noNetwork, log: () => undefined });
-    const live = await app.request("/api/config", {}, AZURE);
-    const text = await live.text();
-    expect(ConfigResponseSchema.parse(JSON.parse(text)).voice).toBe("live");
-    expect(text).not.toMatch(/secret/);
-    for (const env of [{ AZURE_SPEECH_KEY: "k" }, { ...AZURE, AZURE_SPEECH_REGION: "bad/region" }, { ...AZURE, FORCE_MOCK: "1" }]) {
-      const res = await app.request("/api/config", {}, env);
-      expect(ConfigResponseSchema.parse(await res.json()).voice).toBe("device");
-    }
-  });
-
-  it("audio is 503 voice_unavailable without a server voice", async () => {
-    const app = createApp({ fetch: noNetwork, log: () => undefined });
-    const res = await post(app, "/api/recap/audio", { lang: "hi", paragraphs }, {});
-    expect(res.status).toBe(503);
-    expect(ApiErrorSchema.parse(await res.json()).error).toBe("voice_unavailable");
-  });
-
-  it("audio returns the voice's MP3; the request carries the key, the log carries no text", async () => {
-    const events: Array<[string, Record<string, unknown>]> = [];
-    let ssml = "";
-    const azure: typeof fetch = async (_url, init) => {
-      ssml = String(init?.body);
-      return new Response(new Uint8Array([0xff, 0xfb, 0x90]), { headers: { "content-type": "audio/mpeg" } });
-    };
-    const app = createApp({ fetch: azure, log: (e, d) => void events.push([e, d]) });
-    const res = await post(app, "/api/recap/audio", { lang: "hi", paragraphs }, AZURE);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("audio/mpeg");
-    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xfb, 0x90]));
-    expect(ssml).toContain("hi-IN-KavyaNeural");
-    expect(JSON.stringify(events)).not.toMatch(/Chalo|core idea/);
-  });
-
-  it("the provider's quota (429) and failures map to friendly errors", async () => {
-    const app429 = createApp({ fetch: async () => new Response("quota", { status: 429 }), log: () => undefined });
-    const busy = await post(app429, "/api/recap/audio", { lang: "en", paragraphs }, AZURE);
-    expect(busy.status).toBe(429);
-    expect(ApiErrorSchema.parse(await busy.json())).toMatchObject({ error: "rate_limited", retryable: true });
-
-    const app401 = createApp({ fetch: async () => new Response("no", { status: 401 }), log: () => undefined });
-    const denied = await post(app401, "/api/recap/audio", { lang: "en", paragraphs }, AZURE);
-    expect(denied.status).toBe(502);
-    expect(ApiErrorSchema.parse(await denied.json())).toMatchObject({ error: "upstream_unavailable", retryable: false });
+    expect((await post(app, "/api/recap/audio", { lang: "hi", paragraphs })).status).toBe(404);
   });
 
   it("refuses malformed and oversized recaps", async () => {
     const app = createApp({ fetch: noNetwork, log: () => undefined });
-    expect((await post(app, "/api/recap/audio", { lang: "hi", paragraphs: [] }, AZURE)).status).toBe(400);
+    expect((await post(app, "/api/recap/speech", { paragraphs: [] })).status).toBe(400);
     const long = Array.from({ length: 20 }, () => Array.from({ length: 2 }, () => "a".repeat(300)));
-    expect((await post(app, "/api/recap/audio", { lang: "hi", paragraphs: long }, AZURE)).status).toBe(413);
     expect((await post(app, "/api/recap/speech", { paragraphs: long })).status).toBe(413);
   });
 

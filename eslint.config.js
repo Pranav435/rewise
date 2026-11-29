@@ -5,7 +5,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 
 export default tseslint.config(
-  { ignores: ["dist/**", ".wrangler/**", "node_modules/**", "coverage/**", "playwright-report/**", "test-results/**", "worker-configuration.d.ts", ".lighthouse/**", ".claude/**"] },
+  { ignores: ["dist/**", ".wrangler/**", "node_modules/**", "coverage/**", "playwright-report/**", "test-results/**", "worker-configuration.d.ts", ".lighthouse/**", ".claude/**", "src/client/audio/piper/vendor/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

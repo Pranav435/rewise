@@ -53,7 +53,39 @@ export const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
 
 export const languageName = (lang: string): string => LANGUAGE_NAMES[lang] ?? lang;
 
-/** Languages the recap voice reads (src/server/voice/azure.ts has one voice for each); others are read in English. */
+/**
+ * Languages the recap voice reads; others are read in English. All but ru and ja have a neural voice on the phone
+ * (src/client/audio/piper/voices.ts); those two, and any phone that cannot run one, use the phone's own voice.
+ */
 export const RECAP_VOICE_LANGS = ["en", "hi", "bn", "gu", "kn", "ml", "mr", "ta", "te", "ur", "es", "fr", "de", "pt", "it", "nl", "ru", "ja"] as const;
 export type RecapVoiceLang = (typeof RECAP_VOICE_LANGS)[number];
 export const isRecapVoiceLang = (lang: string): lang is RecapVoiceLang => (RECAP_VOICE_LANGS as readonly string[]).includes(lang);
+
+/**
+ * Voice languages written in a non-Latin script. Their neural voices skip or garble Latin-script words, so the speech
+ * script writes everything, English terms included, in this script (measured 2026-11-29 on the Hindi voices:
+ * English terms left in Latin script were understood 54-69% of the time, in Devanagari 96-100%).
+ */
+export const VOICE_SCRIPTS: Partial<Record<RecapVoiceLang, string>> = {
+  hi: "Devanagari",
+  mr: "Devanagari",
+  bn: "Bengali",
+  gu: "Gujarati",
+  kn: "Kannada",
+  ml: "Malayalam",
+  ta: "Tamil",
+  te: "Telugu",
+  ur: "Urdu (Perso-Arabic)",
+};
+
+/**
+ * The voice language the recap will most likely need, from the session's language mix alone (the server decides from
+ * the recap text, src/server/analysis/pipeline.ts recapVoice). The phone starts downloading that voice early.
+ */
+export function likelyRecapLang(profile: LanguageProfile | undefined): RecapVoiceLang {
+  const mix = profile?.mix ?? [];
+  if ((mix.find((m) => m.lang === "hi")?.share ?? 0) >= MIN_LANGUAGE_SHARE) return "hi";
+  const top = mix[0];
+  if (top && top.lang !== "en" && top.share >= 0.5 && isRecapVoiceLang(top.lang)) return top.lang;
+  return "en";
+}

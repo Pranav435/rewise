@@ -47,7 +47,9 @@ export default defineConfig({
         // Shell, lazy chunks (report, resources, bundled sample data) and the icons. The mock-speech
         // golden fixtures g02..g15 are dev/demo data fetched on demand, so they stay out of the precache.
         globPatterns: ["**/*.{html,js,css,png,svg,webmanifest}"],
-        globIgnores: ["**/assets/g0[2-9]-*.js", "**/assets/g1[0-9]-*.js"],
+        // The recap's neural voice (worker, ONNX Runtime, espeak-ng) loads on first use and caches itself
+        // (src/client/audio/piper), so installing the app does not download it.
+        globIgnores: ["**/assets/g0[2-9]-*.js", "**/assets/g1[0-9]-*.js", "**/assets/piper.worker-*.js"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],
         // The server is never a cache: reports live in IndexedDB. No runtimeCaching on purpose.

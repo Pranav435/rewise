@@ -23,12 +23,14 @@
   },
   "dependencies": {
     "hono": "^4.13.23",
+    "onnxruntime-web": "1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.70.2",
+    "@diffusionstudio/piper-wasm": "1.0.0",
     "@eslint/js": "^9.39.5",
     "@playwright/test": "^1.65.1",
     "@testing-library/dom": "^10.4.2",

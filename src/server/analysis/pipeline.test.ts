@@ -357,6 +357,17 @@ describe("exam-answer word limit", () => {
     for await (const c of streamResourceText(request("recap"), { llm: stream(text, { pulled: 0 }) })) long += c;
     expect(long).toBe(text);
   });
+
+  it("strips markdown the model added, even with markers split across chunks", async () => {
+    // 37-character chunks split "**" across a boundary at least once in this text.
+    const md = "## Gap fix\n**Chlorophyll** is the green pigment that *traps* sunlight. Yaad rakho: **chlorophyll = light catcher**.";
+    const plain = "Gap fix\nChlorophyll is the green pigment that traps sunlight. Yaad rakho: chlorophyll = light catcher.";
+    for (const kind of ["recap", "exam-answer"] as const) {
+      let out = "";
+      for await (const c of streamResourceText(request(kind), { llm: stream(md, { pulled: 0 }) })) out += c;
+      expect(out).toBe(plain);
+    }
+  });
 });
 
 describe("countPdfPages extras", () => {

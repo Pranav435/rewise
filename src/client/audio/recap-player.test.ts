@@ -2,10 +2,9 @@ import { describe, expect, test } from "vitest";
 import sampleRecap from "../../../fixtures/resources/g01-recap.txt?raw";
 import sampleRecapSpeech from "../../../fixtures/resources/g01-recap.speech.txt?raw";
 import {
-  createAudioRecapPlayer,
+  createNeuralRecapPlayer,
   createRecapPlayer,
   pickVoice,
-  sentenceEnds,
   splitParagraphs,
   splitSentences,
   type AudioLike,
@@ -207,90 +206,202 @@ describe("speech script on the phone's voice", () => {
 function fakeAudio() {
   const handlers = new Map<string, Set<() => void>>();
   const log: string[] = [];
-  const audio: AudioLike & { fire(type: string): void; duration: number } = {
+  let ended = false; // like a real element: true once a clip has played to the end, false again on play()
+  const audio: AudioLike & { fire(type: string): void } = {
     src: "",
     preload: "",
-    currentTime: 0,
-    duration: Number.NaN,
-    ended: false,
-    play: () => (log.push("play"), Promise.resolve()),
+    get ended() {
+      return ended;
+    },
+    play: () => ((ended = false), log.push(`play ${audio.src}`), Promise.resolve()),
     pause: () => void log.push("pause"),
     load: () => void log.push("load"),
     removeAttribute: (name) => void log.push(`remove ${name}`),
     addEventListener: (t, l) => void (handlers.get(t) ?? handlers.set(t, new Set()).get(t)!).add(l),
     removeEventListener: (t, l) => void handlers.get(t)?.delete(l),
-    fire: (t) => handlers.get(t)?.forEach((l) => l()),
+    fire: (t) => {
+      if (t === "ended") ended = true;
+      handlers.get(t)?.forEach((l) => l());
+    },
   };
-  const urls: string[] = [];
+  const clipOf = new Map<string, Blob>();
   const options = {
     createAudio: () => audio,
-    createUrl: () => (urls.push("blob:1"), "blob:1"),
+    createUrl: (blob: Blob) => {
+      const url = `blob:${clipOf.size + 1}`;
+      clipOf.set(url, blob);
+      return url;
+    },
     revokeUrl: (u: string) => void log.push(`revoke ${u}`),
   };
-  return { audio, options, log, urls, handlers };
+  /** The text of the clip now loaded (fake clips are Blobs of their sentence; the unlock clip is a real WAV). */
+  const playing = async () => {
+    const blob = clipOf.get(audio.src);
+    if (!blob) return "";
+    return blob.type === "text/plain" ? blob.text() : "silence";
+  };
+  return { audio, options, log, handlers, playing };
 }
 
-describe("server voice player", () => {
-  const SHOWN = "Pehli baat. Doosri baat. Teesri baat.";
-  const blob = new Blob([new Uint8Array([1])], { type: "audio/mpeg" });
+/** A voice whose clips are text Blobs; `hold` keeps a sentence's clip waiting until released. */
+function fakeVoice(hold: string[] = []) {
+  const asked: string[] = [];
+  const waiting = new Map<string, () => void>();
+  const clips = new Map<string, Promise<Blob>>();
+  const voice = {
+    speak(text: string) {
+      let c = clips.get(text);
+      if (!c) {
+        asked.push(text);
+        const blob = new Blob([text], { type: "text/plain" });
+        c = hold.includes(text) ? new Promise<Blob>((r) => waiting.set(text, () => r(blob))) : Promise.resolve(blob);
+        clips.set(text, c);
+      }
+      return c;
+    },
+  };
+  return { voice, asked, release: (text: string) => waiting.get(text)?.() };
+}
 
-  test("creating it touches nothing; the first play makes the element inside the tap", () => {
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+};
+
+describe("neural voice player", () => {
+  const SHOWN = "Pehli baat. Doosri baat. Teesri baat. Chauthi baat.";
+  const SCRIPT = ["पहली बात.", "दूसरी बात.", "तीसरी बात.", "चौथी बात."];
+
+  test("asks for the first sentences at once and plays the script, one clip a sentence, highlighting each", async () => {
     const a = fakeAudio();
-    const p = createAudioRecapPlayer(SHOWN, [], blob, a.options);
-    expect(a.urls).toHaveLength(0);
-    p.play();
-    expect(a.audio.src).toBe("blob:1");
-    expect(a.log).toEqual(["play"]);
+    const v = fakeVoice();
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, v.voice, a.options);
+    expect(v.asked).toEqual(SCRIPT.slice(0, 3)); // made ahead, before Play
+    await flush();
+    p.play(); // the first clip is ready: it plays inside the tap
+    expect(await a.playing()).toBe("पहली बात.");
+    expect(a.log.at(-1)).toBe(`play ${a.audio.src}`);
     expect(p.getSnapshot()).toEqual({ state: "playing", index: 0 });
-  });
-
-  test("highlights by playback position, pauses, resumes, ends", () => {
-    const a = fakeAudio();
-    const p = createAudioRecapPlayer(SHOWN, ["एक.", "दो.", "तीन."], blob, a.options);
-    p.play();
-    a.audio.duration = 30;
-    a.audio.currentTime = 15;
-    a.audio.fire("timeupdate");
-    expect(p.getSnapshot().index).toBe(1);
-    p.pause();
-    expect(p.getSnapshot()).toEqual({ state: "paused", index: 1 });
-    p.play();
+    a.audio.fire("ended");
     expect(p.getSnapshot()).toEqual({ state: "playing", index: 1 });
+    expect(await a.playing()).toBe("दूसरी बात.");
+    expect(v.asked).toEqual(SCRIPT); // keeps three ahead
+    a.audio.fire("ended");
+    a.audio.fire("ended");
+    await flush();
+    expect(await a.playing()).toBe("चौथी बात.");
     a.audio.fire("ended");
     expect(p.getSnapshot()).toEqual({ state: "idle", index: -1 });
   });
 
-  test("a pause from the system shows as paused; stop rewinds; dispose releases and a later play works again", () => {
+  test("with the first clip not ready, the tap plays silence (unlocking iOS audio) and the clip follows", async () => {
     const a = fakeAudio();
-    const p = createAudioRecapPlayer(SHOWN, [], blob, a.options);
+    const v = fakeVoice(["पहली बात."]);
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, v.voice, a.options);
     p.play();
+    expect(await a.playing()).toBe("silence");
+    expect(a.log).toEqual([`play ${a.audio.src}`]);
+    a.audio.fire("ended"); // the silence ending does not skip a sentence
+    expect(p.getSnapshot()).toEqual({ state: "playing", index: 0 });
+    v.release("पहली बात.");
+    await flush();
+    expect(await a.playing()).toBe("पहली बात.");
+  });
+
+  test("an ended event queued before the clip swapped in does not skip the clip", async () => {
+    const a = fakeAudio();
+    const v = fakeVoice(["पहली बात."]);
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, v.voice, a.options);
+    p.play(); // silence plays
+    v.release("पहली बात.");
+    await flush(); // the clip swaps in and plays
+    for (const l of a.handlers.get("ended") ?? []) l(); // the silence's late event: the element has not ended
+    expect(p.getSnapshot()).toEqual({ state: "playing", index: 0 });
+    expect(await a.playing()).toBe("पहली बात.");
+  });
+
+  test("a clip the element cannot play hands over (onFail), not a Play that fails every time", async () => {
+    const a = fakeAudio();
+    let failed = 0;
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, fakeVoice().voice, a.options, () => failed++);
+    await flush();
+    p.play();
+    a.audio.fire("error");
+    expect(failed).toBe(1);
+    expect(p.getSnapshot().state).toBe("idle");
+  });
+
+  test("waits on a slow sentence without skipping it; pause and stop cancel a clip still coming", async () => {
+    const a = fakeAudio();
+    const v = fakeVoice(["दूसरी बात."]);
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, v.voice, a.options);
+    await flush();
+    p.play();
+    a.audio.fire("ended");
+    expect(p.getSnapshot()).toEqual({ state: "playing", index: 1 }); // highlighted while it is made
+    p.pause();
+    v.release("दूसरी बात.");
+    await flush();
+    expect(await a.playing()).toBe("पहली बात."); // paused: the late clip did not start
+    p.play();
+    await flush();
+    expect(await a.playing()).toBe("दूसरी बात.");
+    p.stop();
+    expect(p.getSnapshot()).toEqual({ state: "idle", index: -1 });
+  });
+
+  test("pause and resume keep the clip's place; a system pause shows as paused", async () => {
+    const a = fakeAudio();
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, fakeVoice().voice, a.options);
+    await flush();
+    p.play();
+    const src = a.audio.src;
+    p.pause();
+    expect(p.getSnapshot()).toEqual({ state: "paused", index: 0 });
+    p.play();
+    expect(a.audio.src).toBe(src); // resumed, not restarted
     a.audio.fire("pause");
     expect(p.getSnapshot().state).toBe("paused");
-    a.audio.currentTime = 12;
-    p.stop();
-    expect(a.audio.currentTime).toBe(0);
-    expect(p.getSnapshot().state).toBe("idle");
+  });
+
+  test("a sentence the voice cannot make stops the player and reports it", async () => {
+    const a = fakeAudio();
+    let failed = 0;
+    const voice = { speak: (t: string) => (t === "दूसरी बात." ? Promise.reject(new Error("crashed")) : Promise.resolve(new Blob([t], { type: "text/plain" }))) };
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, voice, a.options, () => failed++);
+    await flush();
+    p.play();
+    a.audio.fire("ended");
+    await flush();
+    expect(failed).toBe(1);
+    expect(p.getSnapshot()).toEqual({ state: "idle", index: -1 });
+  });
+
+  test("a script that does not line up is ignored; the shown text is read", async () => {
+    const v = fakeVoice();
+    createNeuralRecapPlayer(SHOWN, ["एक."], v.voice, fakeAudio().options);
+    expect(v.asked).toEqual(["Pehli baat.", "Doosri baat.", "Teesri baat."]);
+  });
+
+  test("dispose releases the element and URLs, and a later play works again", async () => {
+    const a = fakeAudio();
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, fakeVoice().voice, a.options);
+    await flush();
+    p.play();
     p.dispose();
     expect(a.log).toContain("revoke blob:1");
     expect([...a.handlers.values()].every((h) => h.size === 0)).toBe(true);
     p.play();
-    expect(a.urls).toHaveLength(2);
+    expect(p.getSnapshot().state).toBe("playing");
   });
 
   test("a refused play() goes back to idle", async () => {
     const a = fakeAudio();
     a.audio.play = () => Promise.reject(new Error("NotAllowedError"));
-    const p = createAudioRecapPlayer(SHOWN, [], blob, a.options);
+    const p = createNeuralRecapPlayer(SHOWN, SCRIPT, fakeVoice().voice, a.options);
+    await flush();
     p.play();
-    await Promise.resolve();
-    await Promise.resolve();
+    await flush();
     expect(p.getSnapshot().state).toBe("idle");
-  });
-
-  test("sentence ends grow with the length of each sentence", () => {
-    const ends = sentenceEnds(["a".repeat(8), "a".repeat(28)]);
-    expect(ends[0]).toBeCloseTo(20 / 60);
-    expect(ends[1]).toBe(1);
   });
 });
 
@@ -299,4 +410,6 @@ test("the sample recap's speech script lines up with its text, sentence for sent
   const spoken = splitParagraphs(sampleRecapSpeech);
   expect(spoken.map((p) => p.length)).toEqual(shown.map((p) => p.length));
   expect(spoken.flat().join(" ")).toMatch(/[\u0900-\u097F]/);
+  // The neural voice garbles Latin-script words, so the script is all Devanagari (digits allowed).
+  expect(spoken.flat().join(" ")).not.toMatch(/\p{Script=Latin}/u);
 });

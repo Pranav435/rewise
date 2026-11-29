@@ -6,7 +6,7 @@ import { installFakeMic } from "./fake-mic";
  * On some machines headless Chromium never resolves it (OS mic permission); then every test goes
  * straight to the page-level WAV-fed fake instead of paying the 1500 ms race.
  */
-export const test = base.extend<{ fakeMic: void; audioClockAlive: boolean }, { micHung: boolean; audioClock: boolean }>({
+export const test = base.extend<{ fakeMic: void; noVoiceDownload: void; audioClockAlive: boolean }, { micHung: boolean; audioClock: boolean }>({
   audioClock: [
     async ({ browser }, use, workerInfo) => {
       // Does WebAudio actually render? On some macOS setups headless Chromium reports "running" but
@@ -61,6 +61,15 @@ export const test = base.extend<{ fakeMic: void; audioClockAlive: boolean }, { m
       await use(hung);
     },
     { scope: "worker" },
+  ],
+  noVoiceDownload: [
+    async ({ context }, use) => {
+      // The recap's neural voice downloads a 60-80 MB model from Hugging Face. Runs stay offline (the phone's voice
+      // reads the recap) unless E2E_REAL_VOICE=1, which e2e/real-voice.spec.ts needs.
+      if (process.env.E2E_REAL_VOICE !== "1") await context.route("https://huggingface.co/**", (r) => r.abort());
+      await use();
+    },
+    { auto: true },
   ],
   fakeMic: [
     async ({ context, micHung }, use, testInfo) => {

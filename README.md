@@ -42,7 +42,7 @@ Each provider is independent. A blank key never blocks anything; that provider r
 |---|---|---|
 | Speech-to-text (Deepgram Nova-3, Hindi-English code-switching) | `DEEPGRAM_API_KEY` is set | Fake speech replays fixture transcripts on a timer |
 | Report analysis (Workers AI, default `@cf/openai/gpt-oss-120b`) | The Worker has its `AI` binding (always, outside mock builds) | Fixture reports |
-| Recap voice (Azure AI Speech neural voices, free F0 tier) | `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` are set | The phone's own voice (speechSynthesis) |
+| Recap voice (Piper neural voices, run on the phone) | Always: no key; the phone downloads the voice once | The phone's own voice (speechSynthesis) when the phone cannot run it, Data Saver is on, or the download fails |
 
 The home screen says "Demo mode: speech is simulated" when speech is fake. The bundled sample report works with no keys, no microphone and no network.
 
@@ -53,19 +53,20 @@ Copy `.env.example` to `.env`. `.env` is git-ignored. `npm run dev` / `preview` 
 | Variable | Needed for | Where to get it |
 |---|---|---|
 | `DEEPGRAM_API_KEY` | Live transcription | https://console.deepgram.com/signup (free signup credit). Use a key with the Member role or higher so the server can mint short-lived browser tokens. |
-| `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Optional: the recap's neural voice | An Azure **Speech** resource on the **Free F0** tier (portal.azure.com, create "Speech service", pricing tier F0): Keys and Endpoint shows a key and the region, e.g. `centralindia`. F0 allows 0.5 million characters a month (about 270 recaps) and 20 requests a minute; past that the phone's voice reads the recap until the month resets. |
 | `AI_MODEL` | Optional: the Workers AI text model. Default `@cf/openai/gpt-oss-120b` | https://developers.cloudflare.com/workers-ai/models/ |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Optional, for `npm run eval` and `smoke:live` without a wrangler login | A Cloudflare API token with Workers AI access |
 | `FORCE_MOCK` | Tests: set to `1` to force every provider into mock mode | — |
 
-Provider keys never reach the browser: the Worker mints short-lived Deepgram tokens and calls Workers AI and Azure itself.
+Provider keys never reach the browser: the Worker mints short-lived Deepgram tokens and calls Workers AI itself.
 
 ### How the recap is read aloud
 
-The recap is shown in Roman script, but no voice pronounces Romanised Hindi properly. So once the recap is written, `/api/recap/speech` rewrites it sentence for sentence with the Hindi words in Devanagari and the English words as they are (one small Workers AI call per paragraph; an English-only recap skips it). Then:
+The recap is read by an open neural voice ([Piper](https://github.com/rhasspy/piper)) that runs on the phone itself: free, no account or key, and the recap's text never leaves the phone to be spoken.
 
-- With an Azure key, `/api/recap/audio` sends that script to Azure's bilingual Indian voice (`hi-IN-KavyaNeural`, which switches between Hindi and English words in one voice; `en-IN-KavyaNeural` for English, and a voice per language for others) and the phone plays the MP3, highlighting the sentence being read from the playback position.
-- Without one, or if Azure refuses (the monthly allowance, an outage), the phone's own voice reads it: its best Hindi voice reads the Devanagari script (network and "Enhanced" voices first), and a phone with no Hindi voice reads the Roman text with its Indian English voice.
+- **The speech script.** The recap is shown in Roman script, but no voice pronounces Romanised Hindi, and the Indian-language voices skip or garble words in Latin letters. So once the recap is written, `/api/recap/speech` rewrites it sentence for sentence entirely in the voice's own script: the Hindi and the English terms in it in Devanagari ("photosynthesis" → "फ़ोटोसिंथेसिस"), never translated (one small Workers AI call per paragraph; an English recap skips it). Measured on the Hindi voices: English terms left in Latin letters were understood 54-69% of the time, in Devanagari 96-100%.
+- **The voice.** One Piper voice per language (`src/client/audio/piper/voices.ts`): Hindi `hi_IN-priyamvada`, English `en_GB-cori`, and Bengali, Gujarati, Kannada, Malayalam, Marathi, Tamil, Telugu, Urdu and six European languages. Opening a recap starts the download (60-80 MB, once; from Hugging Face at a fixed revision) while the text is still being written; it is kept in Cache Storage, so later recaps start in seconds, offline too. A Web Worker runs it (ONNX Runtime Web and espeak-ng in WebAssembly), so the page and the screen reader stay responsive. It makes one clip per sentence, a few sentences ahead of the one playing, and the highlight follows the clip.
+- **The fallback.** While the voice downloads, "Use the phone's voice now" reads the recap at once. When the phone cannot run the voice (older than iOS 16.4 or Chrome 91, no WebAssembly SIMD), Data Saver is on, the download fails or the voice stops mid-recap, the phone's own voice reads the speech script (its best voice for the language first; an iPhone can download an Enhanced Hindi voice in Settings → Accessibility → Spoken Content). Russian and Japanese always use the phone's voice.
+- **Licences.** The voice runtime is MIT, plus espeak-ng (GPL-3.0) as its own WebAssembly program; see `src/client/audio/piper/vendor/README.md`. Each voice's training-data licence is listed in `voices.ts`. The Hindi voice's data is CC BY-NC-SA 4.0 (non-commercial use only), so a paid Rewise would need another Hindi voice.
 
 ## Test
 
@@ -86,13 +87,11 @@ End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time).
 
 ## Deploy (Cloudflare Workers)
 
-The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`, `/api/recap/audio`) and 30 Deepgram tokens a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited.
+The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`) and 30 Deepgram tokens a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited.
 
 ```sh
 npx wrangler login
 npx wrangler secret put DEEPGRAM_API_KEY
-npx wrangler secret put AZURE_SPEECH_KEY      # optional: the recap's neural voice
-npx wrangler secret put AZURE_SPEECH_REGION   # e.g. centralindia
 npm run build && npx wrangler deploy
 npm run deploy:dry     # validates the bundle without an account
 ```
@@ -101,11 +100,11 @@ npm run deploy:dry     # validates the bundle without an account
 
 - `src/shared/` contracts: report, session state machine, speech provider, storage, API, LLM seam, config constants
 - `src/core/` pure logic: meter and band, doubt detection, evidence check, language mix
-- `src/client/` React app: `ui/` screens, `session/` reducer and engine, `capture/` microphone and AudioWorklet, `speech/` Deepgram and fake, `storage/` IndexedDB, `api/` typed client, `pwa/` service worker and install
-- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Workers AI and fake adapters, `voice/` Azure text-to-speech, `link/` guarded web-page and YouTube-caption reader
+- `src/client/` React app: `ui/` screens, `session/` reducer and engine, `capture/` microphone and AudioWorklet, `speech/` Deepgram and fake, `audio/` the recap players and `audio/piper/` the on-phone neural voice, `storage/` IndexedDB, `api/` typed client, `pwa/` service worker and install
+- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Workers AI and fake adapters, `link/` guarded web-page and YouTube-caption reader
 - `evals/` golden transcripts, scorer, runner
 - `docs/SPEC.md` decisions and contracts, `docs/RUNLOG.md` build log, `docs/HANDOFF.md` screens, demo script, install steps and device checks, `GLOSSARY.md` vocabulary
 
 ## Privacy
 
-Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Cloudflare Workers AI to write the report; Cloudflare does not use Workers AI content to train models. With the neural voice on, the recap's text (not the transcript) is sent to Azure AI Speech to be read aloud. Transcripts and reports live only in the phone's IndexedDB. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.
+Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Cloudflare Workers AI to write the report; Cloudflare does not use Workers AI content to train models. The recap is spoken on the phone; the only request for it is the voice model's download from Hugging Face (huggingface.co sees the phone's IP address, nothing about the student). Transcripts and reports live only in the phone's IndexedDB. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.

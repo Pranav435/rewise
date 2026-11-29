@@ -7,7 +7,8 @@ import { applyEvidenceChecks, locateQuote, normaliseText } from "../../core/evid
 import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
 import { languageProfile, languageProfileOfText, shareOf } from "../../core/language";
-import { MIN_LANGUAGE_SHARE, isRecapVoiceLang, type LanguageProfile } from "@shared/language";
+import { PlainTextFilter } from "../../core/plain-text";
+import { MIN_LANGUAGE_SHARE, VOICE_SCRIPTS, isRecapVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
 import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
 import type {
   AnalyseRequest,
@@ -704,6 +705,8 @@ export async function* streamResourceText(
   const t = now();
   let chars = 0;
   const limiter = request.kind === "exam-answer" ? new WordLimiter(EXAM_ANSWER_MAX_WORDS) : null;
+  // Resources are plain text (shown and read aloud); the model still writes "**bold**" now and then.
+  const plain = new PlainTextFilter();
   const llmRequest = {
     purpose: `resource:${request.kind}`,
     system: prompt.system,
@@ -720,7 +723,9 @@ export async function* streamResourceText(
     // One retry on a retryable failure, only while nothing has been sent to the reader yet.
     for (let attempt = 0; ; attempt++) {
       try {
-        for await (const chunk of deps.llm.streamText(llmRequest, internal.signal)) {
+        for await (const raw of deps.llm.streamText(llmRequest, internal.signal)) {
+          const chunk = plain.push(raw);
+          if (!chunk) continue;
           if (!limiter) {
             chars += chunk.length;
             yield chunk;
@@ -737,8 +742,13 @@ export async function* streamResourceText(
             break;
           }
         }
-        if (limiter && !truncated) {
-          const rest = limiter.flush();
+        if (!truncated) {
+          let rest = plain.flush();
+          if (limiter) {
+            const last = rest ? limiter.push(rest) : { out: "", stop: false };
+            truncated = last.stop;
+            rest = last.out + (last.stop ? "" : limiter.flush());
+          }
           if (rest) {
             chars += rest.length;
             yield rest;
@@ -747,6 +757,7 @@ export async function* streamResourceText(
         break;
       } catch (error) {
         if (attempt === 0 && chars === 0 && error instanceof LlmError && error.retryable && !signal?.aborted) {
+          plain.reset();
           limiter?.reset();
           continue;
         }
@@ -763,29 +774,39 @@ export async function* streamResourceText(
 // ------------------------------------------------------------------ recap speech script
 
 /**
- * Which voice reads the recap, and whether its Hindi needs Devanagari first. The recap text itself decides when it
- * holds Hindi or a non-Latin script; the session's measured mix decides between Latin-script languages (Spanish,
- * French, ...), which the text alone cannot tell apart from English.
+ * Which voice reads the recap, and the script it reads (null: the text is read as written). The recap text itself
+ * decides when it holds Hindi or a non-Latin script; the session's measured mix decides between Latin-script
+ * languages (Spanish, French, ...), which the text alone cannot tell apart from English.
  */
-export function recapVoice(request: RecapSpeechRequest): { lang: string; transliterate: boolean } {
+export function recapVoice(request: RecapSpeechRequest): { lang: RecapVoiceLang; script: string | null } {
   const text = languageProfileOfText(request.paragraphs.flat().join(" "));
-  if (shareOf(text, "hi") >= MIN_LANGUAGE_SHARE) return { lang: "hi", transliterate: true };
+  const withScript = (lang: RecapVoiceLang) => {
+    const script = VOICE_SCRIPTS[lang] ?? null;
+    // A voice with its own script only needs a rewrite when Latin-script words are there to re-spell.
+    const latin = request.paragraphs.some((p) => p.some((s) => /\p{Script=Latin}/u.test(s)));
+    return { lang, script: script && latin ? script : null };
+  };
+  if (shareOf(text, "hi") >= MIN_LANGUAGE_SHARE) return withScript("hi");
   const spoken = request.language?.mix[0];
   if (spoken && spoken.lang !== "en" && spoken.share >= 0.5 && isRecapVoiceLang(spoken.lang)) {
-    return { lang: spoken.lang, transliterate: false };
+    return withScript(spoken.lang);
   }
   const written = text.mix[0]?.lang;
-  return { lang: written && isRecapVoiceLang(written) ? written : "en", transliterate: false };
+  return withScript(written && isRecapVoiceLang(written) ? written : "en");
 }
 
-const latinWords = (text: string): string[] => (text.toLowerCase().match(/\p{Script=Latin}+/gu) ?? []);
+const latinWords = (text: string): string[] => text.toLowerCase().match(/\p{Script=Latin}+/gu) ?? [];
 
 /**
- * True when a rewritten sentence only re-spelled Hindi: every Latin-script word it keeps was in the original, and it
- * did not balloon. Anything else (a translation, an added explanation) is discarded for the original sentence.
+ * True when a rewritten sentence only re-spelled its words: about as many words as the original, no Latin-script word
+ * that was not already there, not ballooned. Anything else (a translation, an added explanation, an English
+ * paraphrase) is discarded for the original sentence.
  */
 export function isFaithfulRespelling(original: string, rewritten: string): boolean {
   if (!rewritten.trim() || rewritten.length > original.length * 2 + 40) return false;
+  const before = wordCount(original);
+  const after = wordCount(rewritten);
+  if (after < Math.floor(before * 0.6) || after > Math.ceil(before * 1.5) + 2) return false;
   const had = new Set(latinWords(original));
   return latinWords(rewritten).every((w) => had.has(w));
 }
@@ -800,8 +821,8 @@ export async function recapSpeechScript(
   signal?: AbortSignal,
 ): Promise<RecapSpeechResponse> {
   const t = now();
-  const { lang, transliterate } = recapVoice(request);
-  if (!transliterate) {
+  const { lang, script } = recapVoice(request);
+  if (!script) {
     deps.log?.("recap.speech", { lang, paragraphs: request.paragraphs.length, rewritten: 0, ms: now() - t });
     return { lang, paragraphs: request.paragraphs };
   }
@@ -812,7 +833,7 @@ export async function recapSpeechScript(
       const out = await structured(
         deps,
         "speech",
-        speechScriptPrompt(sentences),
+        speechScriptPrompt(sentences, lang, script),
         SpeechScriptOutputSchema,
         "low",
         MAX_TOKENS.speech,

@@ -10,24 +10,33 @@ const ENGLISH = [["You explained photosynthesis well.", "Revise chlorophyll and 
 
 describe("recapVoice", () => {
   test("Hindi in the text means the Hindi voice and a Devanagari script", () => {
-    expect(recapVoice({ paragraphs: HINGLISH })).toEqual({ lang: "hi", transliterate: true });
+    expect(recapVoice({ paragraphs: HINGLISH })).toEqual({ lang: "hi", script: "Devanagari" });
+  });
+  test("a voice with its own script rewrites only when there are Latin-script words to re-spell", () => {
+    const tamil = { words: 60, mix: [{ lang: "ta", share: 0.9 }, { lang: "en", share: 0.1 }] };
+    expect(recapVoice({ paragraphs: [["Photosynthesis ஒளிச்சேர்க்கை ஆகும்."]], language: tamil })).toEqual({ lang: "ta", script: "Tamil" });
+    expect(recapVoice({ paragraphs: [["இது ஒளிச்சேர்க்கை ஆகும்."]], language: tamil })).toEqual({ lang: "ta", script: null });
   });
   test("English text is read in English unless the student spoke mostly another Latin-script language", () => {
-    expect(recapVoice({ paragraphs: ENGLISH })).toEqual({ lang: "en", transliterate: false });
+    expect(recapVoice({ paragraphs: ENGLISH })).toEqual({ lang: "en", script: null });
     expect(recapVoice({ paragraphs: ENGLISH, language: { words: 50, mix: [{ lang: "es", share: 0.8 }, { lang: "en", share: 0.2 }] } })).toEqual({
       lang: "es",
-      transliterate: false,
+      script: null,
     });
     expect(recapVoice({ paragraphs: ENGLISH, language: { words: 50, mix: [{ lang: "xx", share: 1 }] } }).lang).toBe("en");
   });
 });
 
 describe("isFaithfulRespelling", () => {
-  test("accepts Hindi re-spelled in Devanagari with the English kept", () => {
-    expect(isFaithfulRespelling("Ye core idea tumhe pakka aata hai.", "ये core idea तुम्हें पक्का आता है.")).toBe(true);
+  test("accepts the whole sentence re-spelled in Devanagari, English terms included", () => {
+    expect(isFaithfulRespelling("Ye core idea tumhe pakka aata hai.", "ये कोर आइडिया तुम्हें पक्का आता है.")).toBe(true);
+    expect(isFaithfulRespelling("Plant carbon dioxide aur paani se glucose banata hai.", "प्लांट कार्बन डाइऑक्साइड और पानी से ग्लूकोज़ बनाता है.")).toBe(true);
+    expect(isFaithfulRespelling("Ye core idea hai.", "ये core idea है.")).toBe(true); // English kept as it was
   });
-  test("refuses added English words, a ballooned sentence and an empty one", () => {
-    expect(isFaithfulRespelling("Ye core idea hai.", "ये core idea है, which is very important.")).toBe(false);
+  test("refuses a translation, an added explanation, new English words, a ballooned sentence and an empty one", () => {
+    expect(isFaithfulRespelling("Tumne photosynthesis explain kiya, aur shuruaat bilkul sahi thi.", "तुमने प्रकाश संश्लेषण समझाया.")).toBe(false);
+    expect(isFaithfulRespelling("Ye core idea hai.", "ये कोर आइडिया है, जो बहुत ज़रूरी है और हमेशा याद रखना चाहिए.")).toBe(false);
+    expect(isFaithfulRespelling("Ye core idea tumhe pakka aata hai.", "This core idea is something you know well.")).toBe(false);
     expect(isFaithfulRespelling("Haan.", "हाँ, ".repeat(30))).toBe(false);
     expect(isFaithfulRespelling("Haan.", " ")).toBe(false);
   });
@@ -43,24 +52,28 @@ describe("recapSpeechScript", () => {
   });
 
   test("rewrites each paragraph, keeping a paragraph whose rewrite does not line up and a sentence that is not faithful", async () => {
+    const systems: string[] = [];
     const llm = scriptedLlm((req) => {
+      systems.push(req.system);
       const text = JSON.stringify(req.content);
-      if (text.includes("Chalo")) return { sentences: ["चलो, आज के session का छोटा सा recap.", "This is a translation, not a respelling."] };
+      if (text.includes("Chalo")) return { sentences: ["चलो, आज के सेशन का छोटा सा रीकैप.", "This is a translation, not a respelling."] };
       return { sentences: ["one", "too many"] };
     });
     const out = await recapSpeechScript({ paragraphs: HINGLISH }, { llm, retryDelayMs: 0 });
     expect(out.lang).toBe("hi");
-    expect(out.paragraphs).toEqual([["चलो, आज के session का छोटा सा recap.", HINGLISH[0]![1]], HINGLISH[1]]);
+    expect(out.paragraphs).toEqual([["चलो, आज के सेशन का छोटा सा रीकैप.", HINGLISH[0]![1]], HINGLISH[1]]);
     expect(llm.calls.map((c) => c.purpose)).toEqual(["speech", "speech"]);
+    expect(systems[0]).toContain("Hindi text-to-speech voice");
+    expect(systems[0]).toContain("Write every word in Devanagari");
   });
 
   test("a failed paragraph keeps its text; the others are still rewritten", async () => {
     const llm = scriptedLlm((req) => {
       if (JSON.stringify(req.content).includes("Chlorophyll")) throw new Error("model down");
-      return { sentences: ["चलो, आज के session का छोटा सा recap.", "ये core idea तुम्हें पक्का आता है, बढ़िया."] };
+      return { sentences: ["चलो, आज के सेशन का छोटा सा रीकैप.", "ये कोर आइडिया तुम्हें पक्का आता है, बढ़िया."] };
     });
     const out = await recapSpeechScript({ paragraphs: HINGLISH }, { llm, retryDelayMs: 0, log: () => undefined });
-    expect(out.paragraphs[0]).toEqual(["चलो, आज के session का छोटा सा recap.", "ये core idea तुम्हें पक्का आता है, बढ़िया."]);
+    expect(out.paragraphs[0]).toEqual(["चलो, आज के सेशन का छोटा सा रीकैप.", "ये कोर आइडिया तुम्हें पक्का आता है, बढ़िया."]);
     expect(out.paragraphs[1]).toEqual(HINGLISH[1]);
   });
 });
