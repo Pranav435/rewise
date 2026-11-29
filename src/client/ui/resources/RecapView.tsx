@@ -12,6 +12,7 @@ import {
   type RecapPlayer,
   type RecapPlayerOptions,
 } from "../../audio/recap-player";
+import { IconPause, IconPlay, IconStop } from "../icons";
 
 interface Props {
   text: string;
@@ -104,6 +105,7 @@ function Player({
             if (!playing && !none) player.play();
           }}
         >
+          <IconPlay />
           {snap.state === "paused" ? "Resume" : "Play"}
         </button>
         <button
@@ -112,6 +114,7 @@ function Player({
           aria-disabled={!playing || undefined}
           onClick={() => player.pause()}
         >
+          <IconPause />
           Pause
         </button>
         <button
@@ -123,6 +126,7 @@ function Player({
             playRef.current?.focus();
           }}
         >
+          <IconStop />
           Stop
         </button>
       </div>

@@ -1,5 +1,6 @@
 import type { Level } from "@shared/level";
 import type { Report } from "@shared/report";
+import { IconShare } from "../icons";
 import { reportToText } from "./report-text";
 import { shareReport } from "./share-report";
 
@@ -22,6 +23,7 @@ export function ShareReportButton({ report, level }: { report: Report; level?: L
   };
   return (
     <button type="button" className="btn btn--outline btn--share" onClick={onClick}>
+      <IconShare />
       Share report
     </button>
   );

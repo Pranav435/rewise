@@ -29,7 +29,9 @@ function Question({ item, n }: { item: PracticeItem; n: number }) {
 
 export function PracticeList({ items }: { items: PracticeItem[] }) {
   return (
-    <ol className="practice">
+    // role="list" restores list semantics that Safari drops when list-style is none (numbers are drawn in CSS).
+    // eslint-disable-next-line jsx-a11y/no-redundant-roles
+    <ol className="practice" role="list">
       {items.map((it, i) => (
         <Question key={i} item={it} n={i + 1} />
       ))}

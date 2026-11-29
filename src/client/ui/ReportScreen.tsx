@@ -14,7 +14,7 @@ import { formatDuration as durationText } from "./history/format";
 import { announce } from "./announce";
 import { displayGaps, topicNamesLine } from "./gaps";
 import { LinkField } from "./LinkField";
-import { IconPaperclip, VerdictIcon } from "./icons";
+import { IconAnswer, IconPaperclip, IconPlay, IconPractice, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 import { ShareReportButton } from "./share/ShareReportButton";
 
@@ -113,7 +113,9 @@ function KeyPointItem({
       <span>{kp.statement}</span>
       {kp.source === "material" && <span className="tag">From your notes</span>}
       {kp.evidence && (
-        <span className="kp__quote">You said: “{kp.evidence}”</span>
+        <span className="kp__quote">
+          <span className="kp__said">You said:</span> “{kp.evidence}”
+        </span>
       )}
       {kp.verdict === "wrong" && kp.correction && (
         <span className="kp__fix">
@@ -139,22 +141,24 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
   const headingId = `topic-${topic.id}`;
   return (
     <section className="topic" aria-labelledby={headingId}>
-      <h2 id={headingId}>{topic.title}</h2>
-      <div className="band">
-        <p className="band__name">{BAND_NAMES[topic.band]}</p>
-        <div
-          className="bar"
-          role="meter"
-          aria-label={`${topic.title} meter`}
-          aria-valuemin={0}
-          aria-valuemax={1}
-          aria-valuenow={topic.meter}
-          aria-valuetext={meterText(topic)}
-        >
+      <div className="stack">
+        <h2 id={headingId}>{topic.title}</h2>
+        <div className="band">
+          <p className="band__name">{BAND_NAMES[topic.band]}</p>
           <div
-            className="bar__fill"
-            style={{ transform: `scaleX(${topic.meter})` }}
-          />
+            className="bar"
+            role="meter"
+            aria-label={`${topic.title} meter`}
+            aria-valuemin={0}
+            aria-valuemax={1}
+            aria-valuenow={topic.meter}
+            aria-valuetext={meterText(topic)}
+          >
+            <div
+              className="bar__fill"
+              style={{ transform: `scaleX(${topic.meter})` }}
+            />
+          </div>
         </div>
       </div>
       {VERDICT_ORDER.map((v) => {
@@ -195,6 +199,7 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
             onOpen({ kind: "exam-answer", topic }, e.currentTarget)
           }
         >
+          <IconAnswer />
           Exam-ready answer
         </button>
         {hasGap && (
@@ -206,12 +211,25 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
               onOpen({ kind: "practice", topic }, e.currentTarget)
             }
           >
+            <IconPractice />
             Practice questions
           </button>
         )}
       </div>
     </section>
   );
+}
+
+/** What the analysis is doing now, read from the partial report as it streams. Plain text, not announced. */
+function analysisStep(
+  hasOutline: boolean,
+  topics: Array<{ full: Topic | null }>,
+  doubts: Array<Doubt | OutlineDoubt>,
+): string {
+  if (!hasOutline) return "Finding your topics";
+  if (topics.some((t) => !t.full)) return "Checking each topic";
+  if (doubts.some((d) => !("answer" in d))) return "Answering your doubts";
+  return "Finishing your report";
 }
 
 /** Photo or PDF of the student's notes; on ready the engine re-analyses and the report streams again. */
@@ -227,15 +245,22 @@ function NotesCheck() {
   }
 
   return (
-    <section className="stack" aria-labelledby="notes-h">
-      <h2 id="notes-h">Your notes</h2>
+    <section className="card" aria-labelledby="notes-h">
+      <div className="card__head">
+        <h2 id="notes-h">Your notes</h2>
+        <span className="small muted">Optional</span>
+      </div>
+      <p className="small muted">
+        Add a photo or PDF of your notes, or a link, and Rewise checks this report against them.
+      </p>
       {material.status === "error" && (
         <p className="notice">
           Couldn't use {material.fileName}. {material.message}
         </p>
       )}
       {uploading && (
-        <p className="small" aria-busy="true">
+        <p className="status-line" aria-busy="true">
+          <span className="spinner" aria-hidden="true" />
           Reading {material.fileName}…
         </p>
       )}
@@ -256,10 +281,6 @@ function NotesCheck() {
         </span>
       </label>
       <LinkField disabled={uploading} />
-      <p className="small muted">
-        Add a photo or PDF of your notes, or a link (optional). Rewise then checks this
-        report against them.
-      </p>
     </section>
   );
 }
@@ -267,23 +288,27 @@ function NotesCheck() {
 function DoubtItem({ doubt }: { doubt: Doubt | OutlineDoubt }) {
   const answer = "answer" in doubt ? doubt.answer : null;
   return (
-    <article className="stack doubt">
+    <article className="doubt">
       <h3>{doubt.question}</h3>
-      <p className="kp__quote">You asked: “{doubt.quote}”</p>
-      {answer ? <p>{answer}</p> : <Skeleton kind="doubt" />}
+      <p className="kp__quote">
+        <span className="kp__said">You asked:</span> “{doubt.quote}”
+      </p>
+      {answer ? <p className="doubt__a">{answer}</p> : <Skeleton kind="doubt" />}
     </article>
   );
 }
 
 function Gaps({ gaps }: { gaps: Gap[] }) {
+  const shown = displayGaps(gaps);
+  if (shown.length === 0) return null;
   return (
-    <>
-      {displayGaps(gaps).map((g) => (
+    <div className="notices">
+      {shown.map((g) => (
         <p key={`${g.fromMs}-${g.toMs}`} className="notice">
           Rewise couldn't hear you from {clock(g.fromMs)} to {clock(g.toMs)}.
         </p>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -325,7 +350,7 @@ export default function ReportScreen() {
     (state.report?.status === "complete" ||
       state.report?.status === "insufficient");
   const doneButton = (
-    <div className="screen__actions">
+    <div className="screen__actions screen__actions--pair">
       {shareable && state.report && (
         <ShareReportButton report={state.report} level={level} />
       )}
@@ -363,14 +388,16 @@ export default function ReportScreen() {
     return (
       <main className="screen">
         <div className="screen__body">
-          <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
-            Your session is saved
-          </h1>
-          <p className="lede">
-            {offline
-              ? "You're offline. Rewise will make your report when you're back online."
-              : "Rewise couldn't make the report this time."}
-          </p>
+          <div className="report-head">
+            <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
+              Your session is saved
+            </h1>
+            <p className="lede">
+              {offline
+                ? "You're offline. Rewise will make your report when you're back online."
+                : "Rewise couldn't make the report this time."}
+            </p>
+          </div>
           <div>
             <button
               type="button"
@@ -390,16 +417,18 @@ export default function ReportScreen() {
     return (
       <main className="screen">
         <div className="screen__body">
-          <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
-            Not enough to assess yet
-          </h1>
-          <p className="lede">
-            This session was too short or too quiet for a fair report. Try
-            explaining one topic out loud for a minute or two.
-          </p>
+          <div className="report-head">
+            <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
+              Not enough to assess yet
+            </h1>
+            <p className="lede">
+              This session was too short or too quiet for a fair report. Try
+              explaining one topic out loud for a minute or two.
+            </p>
+          </div>
           <Gaps gaps={report.gaps} />
           {report.doubts.length > 0 && (
-            <section className="stack" aria-labelledby="doubts-h">
+            <section className="card doubts" aria-labelledby="doubts-h">
               <h2 id="doubts-h">Your doubts</h2>
               {report.doubts.map((d) => (
                 <DoubtItem key={d.id} doubt={d} />
@@ -463,7 +492,7 @@ export default function ReportScreen() {
   return (
     <main className="screen" onPointerDownCapture={hintSheet} onFocusCapture={hintSheet}>
       <div className="screen__body">
-        <header className="stack">
+        <header className="report-head">
           <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
             Your report
           </h1>
@@ -476,6 +505,12 @@ export default function ReportScreen() {
           {analysing && (
             <span className="visually-hidden">Preparing your report</span>
           )}
+          {analysing && (
+            <p className="status-line" aria-hidden="true">
+              <span className="spinner" />
+              {analysisStep(!!state.partial?.outline, topics, doubts)}
+            </p>
+          )}
           {analysing && slow && (
             <p className="meta">
               Still working on your report. It's saved, so you can leave and
@@ -483,17 +518,18 @@ export default function ReportScreen() {
             </p>
           )}
           {canRecap && report && (
-            <div>
-              <button
-                type="button"
-                className="btn btn--outline"
-                onClick={(e) =>
-                  openResource({ kind: "recap", report }, e.currentTarget)
-                }
-              >
-                Listen to a 2-minute recap
-              </button>
-            </div>
+            <button
+              type="button"
+              className="recap-card"
+              onClick={(e) =>
+                openResource({ kind: "recap", report }, e.currentTarget)
+              }
+            >
+              <span className="recap-card__play" aria-hidden="true">
+                <IconPlay />
+              </span>
+              Listen to a 2-minute recap
+            </button>
           )}
         </header>
 
@@ -522,7 +558,7 @@ export default function ReportScreen() {
         <Gaps gaps={gaps} />
 
         {doubts.length > 0 && (
-          <section className="topic" aria-labelledby="doubts-h">
+          <section className="card doubts" aria-labelledby="doubts-h">
             <h2 id="doubts-h">Your doubts</h2>
             {doubts.map((d) => (
               <DoubtItem key={d.id} doubt={d} />

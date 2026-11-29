@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSessionController, useSessionState } from "../session/context";
-import { IconStop } from "./icons";
+import { IconMic, IconStop } from "./icons";
 import { Sheet } from "./Sheet";
 
 export function formatClock(ms: number): string {
@@ -65,11 +65,15 @@ export default function SessionScreen() {
     <main className="session">
       <div className="session__inner">
         <div className="session__top">
-          <h1 className="session__label">{interrupted ? "Paused" : stopping ? "Stopping" : "Listening"}</h1>
+          <h1 className="session__label" data-state={interrupted ? "paused" : stopping ? "stopping" : "listening"}>
+            {interrupted ? "Paused" : stopping ? "Stopping" : "Listening"}
+          </h1>
           <div className="level" ref={levelRef} data-level="0" aria-hidden="true">
             <div className="level__ring" />
             <div className="level__pulse" ref={pulseRef} />
-            <div className="level__core" />
+            <div className="level__core">
+              <IconMic />
+            </div>
           </div>
           <p className="session__time">
             <span className="visually-hidden">Elapsed time </span>
@@ -109,6 +113,11 @@ export default function SessionScreen() {
         </div>
 
         <div className="session__bottom">
+          {state.doubtCount === 0 && !interrupted && !stopping && (
+            <p className="session__hint">
+              Say <q>doubt</q> to park a question
+            </p>
+          )}
           <button
             ref={stopRef}
             type="button"

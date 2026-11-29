@@ -7,6 +7,7 @@ import type { RecapPlayerOptions } from "../audio/recap-player";
 import { useSessionController } from "../session/context";
 import { Sheet } from "./Sheet";
 import { announce } from "./announce";
+import { VerdictIcon } from "./icons";
 import { PracticeFallback, PracticeList } from "./resources/PracticeList";
 import { RecapView } from "./resources/RecapView";
 import { parsePractice } from "./resources/practice";
@@ -181,7 +182,10 @@ export default function ResourceSheet({
   return (
     <Sheet title={titleOf(spec)} subtitle={subtitleOf(spec)} onClose={onClose}>
       {spec.kind === "gap-fix" && (
-        <p className="small muted kp__gap">{spec.keyPoint.statement}</p>
+        <p className={`gap-focus kp__gap group--${spec.keyPoint.verdict}`}>
+          <VerdictIcon verdict={spec.keyPoint.verdict} />
+          <span>{spec.keyPoint.statement}</span>
+        </p>
       )}
       {body}
       {!text && !error && <span className="visually-hidden">{copy.busy}</span>}

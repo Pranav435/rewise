@@ -26,8 +26,8 @@ export default defineConfig({
         orientation: "portrait",
         lang: "en",
         categories: ["education"],
-        background_color: "#f7f3ea",
-        theme_color: "#f7f3ea",
+        background_color: "#f6f5f1",
+        theme_color: "#f6f5f1",
         icons: [
           { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
           { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
@@ -45,7 +45,7 @@ export default defineConfig({
       workbox: {
         // Shell, lazy chunks (report, resources, bundled sample data) and the icons. The mock-speech
         // golden fixtures g02..g15 are dev/demo data fetched on demand, so they stay out of the precache.
-        globPatterns: ["**/*.{html,js,css,png,svg,webmanifest}"],
+        globPatterns: ["**/*.{html,js,css,png,svg,webmanifest}", "**/*-latin-*.woff2"],
         globIgnores: ["**/assets/g0[2-9]-*.js", "**/assets/g1[0-9]-*.js"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],

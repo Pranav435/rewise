@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f3ea" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#14151a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="Study out loud. Rewise listens." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14,13 +14,11 @@
     <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <style>
-      html, body { background: #f7f3ea; margin: 0; }
-      @media (prefers-color-scheme: dark) { html, body { background: #14151a; } }
+      html, body { background: #f6f5f1; margin: 0; }
+      @media (prefers-color-scheme: dark) { html, body { background: #151412; } }
       .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-      #shell button[disabled] { opacity: 1; }
+      #shell button[disabled], #shell input[disabled] { opacity: 1; }
       .note-seen #shell-note { display: none; }
-      #shell .shell-class { display: none; }
-      .note-seen #shell .shell-class { display: flex; visibility: hidden; }
     </style>
     <script>
       // Hide the shell's first-launch privacy note when it was already dismissed (HomeScreen sets this flag).
@@ -33,7 +31,7 @@
     <div id="rewise-announcer" aria-live="polite" aria-atomic="true" class="visually-hidden"></div>
     <div id="root">
       <!-- Static first paint: same markup and classes as HomeScreen's first frame. React replaces it. Keep in sync. -->
-      <main class="screen" id="shell">
+      <main class="screen screen--home" id="shell">
         <div class="screen__body">
           <section class="card" aria-label="Privacy" id="shell-note">
             <p class="small">
@@ -44,23 +42,41 @@
               <button type="button" class="btn btn--outline" disabled>Got it</button>
             </div>
           </section>
-          <div class="hero">
-            <h1 class="brand">Rewise</h1>
-            <p class="lede">Study out loud. Rewise listens.</p>
-            <p class="small muted row shell-class" aria-hidden="true"><span>Class 10</span><span>·</span><span class="btn btn--quiet">Change</span></p>
-          </div>
           <div class="stack">
+            <header class="topbar">
+              <h1 class="wordmark">Rewise</h1>
+            </header>
+            <div class="hero">
+              <p class="hero__title">
+                Study <span class="hero__mark">out loud<svg class="pen-underline" viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M3 9.5C46 4.6 104 3.4 197 6.2" /><path d="M28 12c42-2.6 92-3.1 136-1.9" /></svg></span>
+              </p>
+              <p class="lede">Rewise listens, then shows what you know and where the gaps are.</p>
+            </div>
+          </div>
+          <section class="card home-notes" aria-label="Your notes">
+            <div class="card__head">
+              <h2>Your notes</h2>
+              <span class="small muted">Optional</span>
+            </div>
+            <p class="small muted">Rewise checks what you say against them.</p>
             <span class="file-pick">
               <span class="btn btn--outline">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3l7.5-7.5" /></svg>
-                Add notes (photo or PDF)
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19.5 11.5l-7.6 7.6a4.8 4.8 0 0 1-6.8-6.8l8-8a3.2 3.2 0 0 1 4.6 4.6l-7.9 7.9a1.6 1.6 0 0 1-2.3-2.3l7.1-7.1" /></svg>
+                Add a photo or PDF
               </span>
             </span>
-          </div>
+            <div class="link-field">
+              <span class="link-field__label">or paste a link (web page or YouTube)</span>
+              <div class="link-field__row">
+                <input class="link-field__input" type="url" placeholder="https://" aria-label="Link" disabled />
+                <button type="button" class="btn btn--outline" disabled>Add link</button>
+              </div>
+            </div>
+          </section>
         </div>
         <div class="screen__actions">
           <button type="button" class="btn btn--primary" disabled>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>
             Start session
           </button>
         </div>

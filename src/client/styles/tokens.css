@@ -1,83 +1,102 @@
 /*
- * Rewise design tokens. Later packages reuse these; do not hard-code colours elsewhere.
+ * Rewise design tokens. Components read these; do not hard-code colours elsewhere.
+ *
+ * Direction: a student's desk. Warm paper neutrals, ballpoint-blue accent, ink-black primary
+ * actions, and verdict colours that read like a teacher's checking pen.
  *
  * Contrast ratios (WCAG 2.x, computed; AA needs 4.5 for text, 3 for UI graphics):
- *  LIGHT  text on bg 15.6 | muted on bg 6.8 | accent on bg 8.5 | on-accent on accent 9.4
- *         solid 5.9 | partial 6.0 | missed 6.8 | wrong 5.9 (all on bg; >= 6.4 on surface)
- *         accent fill on track 6.9 | line (bar outline) on bg 3.4
- *  DARK   text on bg 14.8 | muted on bg 7.3 | accent on bg 8.9 | on-accent on accent 8.9
- *         solid 9.6 | partial 9.8 | missed 8.2 | wrong 8.0 (on bg; >= 7.2 on surface)
- *         accent fill on track 6.5 | line on bg 3.8
- *  SESSION (true black) white 21 | muted #B8B8B8 10.6 | dim #9A9A9A 7.5 | button #F2F2F2/#000 18.8
- *         resume accent #A5B0FF on black 10.3
+ *  LIGHT  text/bg 15.9 | text-2/bg 8.0 | muted/bg 5.4 (5.0 on raised) | accent/surface 7.6 | on-ink/ink 17.4
+ *         solid 5.3 | partial 5.6 | missed 6.1 | wrong 6.0 (on bg; >= 5.8 on surface)
+ *         field border/surface 3.7 | meter fill/track 6.0
+ *  DARK   text/bg 15.2 | text-2/bg 9.0 | muted/bg 6.1 (5.0 on raised) | accent/surface 8.5 | on-ink/ink 15.2
+ *         solid 10.1 | partial 10.3 | missed 8.6 | wrong 8.4 (on bg; 7.8 on surface)
+ *         field border/surface 4.1 | meter fill/track 6.6 | on-accent/accent 8.7
+ *  SESSION (true black) white 21 | muted 10.8 | dim 7.3 (6.4 on raised) | stop 18.6 | accent 10.2
  */
 :root {
   color-scheme: light dark;
 
-  /* Light: warm paper */
-  --bg: #f7f3ea;
-  --surface: #fffcf5;
-  --text: #1e1a14;
-  --text-muted: #5b5346;
-  --line: #8c8372;
-  --line-soft: #e4dccb;
-  --track: #e4dccb;
-  --accent: #2a3ba0;
+  /* Light: paper */
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --raised: #eeece6;
+  --text: #1c1a17;
+  --text-2: #4f4a43;
+  --text-muted: #69645b;
+  --line: rgb(28 26 23 / 0.1);
+  --line-strong: #8b857b;
+  --track: #e6e3db;
+  --accent: #2b45c4;
+  --accent-soft: rgb(43 69 196 / 0.09);
   --on-accent: #ffffff;
-  --solid: #1b6b3a;
-  --partial: #80530a;
-  --missed: #4a5565;
+  --ink: #1c1a17;
+  --on-ink: #ffffff;
+  --ink-press: #34312c;
+  --solid: #1d7444;
+  --solid-soft: rgb(29 116 68 / 0.09);
+  --partial: #87580a;
+  --partial-soft: rgb(176 120 20 / 0.11);
+  --missed: #535d6b;
+  --missed-soft: rgb(83 93 107 / 0.09);
   --wrong: #b3261e;
-  --scrim: rgb(20 15 8 / 0.45);
-  --shadow-sheet: 0 -8px 32px rgb(20 15 8 / 0.18);
-  --theme-color: #f7f3ea;
+  --wrong-soft: rgb(179 38 30 / 0.08);
+  --scrim: rgb(28 22 14 / 0.42);
+  --shadow-card: 0 1px 2px rgb(28 26 23 / 0.04);
+  --shadow-float: 0 12px 32px rgb(28 26 23 / 0.1);
+  --shadow-sheet: 0 -12px 40px rgb(28 22 14 / 0.16);
+  --theme-color: #f6f5f1;
 
   /* Session screen: always true black, both schemes */
   --session-bg: #000000;
   --session-text: #ffffff;
-  --session-muted: #b8b8b8;
-  --session-dim: #9a9a9a;
-  --session-button: #f2f2f2;
+  --session-muted: #bdbab3;
+  --session-dim: #9c9890;
+  --session-raised: #141412;
+  --session-line: rgb(255 255 255 / 0.14);
+  --session-button: #f4f1ea;
   --session-on-button: #000000;
-  --session-accent: #a5b0ff;
-  --session-on-accent: #0f1233;
-  --session-line: #3a3a3a;
+  --session-accent: #9eb1ff;
+  --session-on-accent: #0e1538;
 
-  /* Spacing scale (rem so it follows text zoom) */
+  /* Spacing: 4px grid, in rem so it follows text zoom */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
-  --space-5: 1.5rem;
-  --space-6: 2rem;
-  --space-7: 3rem;
-  --space-8: 4rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-7: 2rem;
+  --space-8: 2.5rem;
+  --space-9: 3rem;
   --gutter: max(1.25rem, env(safe-area-inset-left));
 
+  /* Radius: controls 12, cards 20, sheet 24. Nested = outer minus padding. */
+  --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
-  --radius-md: 0.875rem;
+  --radius-md: 0.75rem;
   --radius-lg: 1.25rem;
+  --radius-xl: 1.5rem;
   --radius-pill: 999px;
 
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari",
-    "Kohinoor Devanagari", "Helvetica Neue", Arial, sans-serif;
-  --font-mono-digits: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: "Figtree Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans",
+    "Noto Sans Devanagari", "Kohinoor Devanagari", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Fraunces Variable", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
 
-  --text-xs: 0.8125rem;
-  --text-sm: 0.9375rem;
-  --text-base: 1.0625rem;
-  --text-lg: 1.25rem;
-  --text-xl: 1.625rem;
-  --text-2xl: 2.125rem;
-  --text-display: 4.5rem;
-  --leading-tight: 1.2;
+  --text-xs: 0.8125rem; /* 13 */
+  --text-sm: 0.9375rem; /* 15 */
+  --text-base: 1.0625rem; /* 17 */
+  --text-lg: 1.25rem; /* 20 */
+  --text-xl: 1.5rem; /* 24 */
+  --text-2xl: 2rem; /* 32 */
+  --text-display: 2.75rem; /* 44 */
+  --text-clock: 4.5rem; /* 72 */
+  --leading-tight: 1.15;
   --leading-body: 1.5;
 
-  --dur-fast: 100ms;
-  --dur-base: 180ms;
-  --dur-sheet: 280ms;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+  --dur-sheet: 320ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
   --tap: 3rem; /* 48px minimum target */
   --tap-primary: 4.5rem; /* 72px Start/Stop */
@@ -85,21 +104,34 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #14151a;
-    --surface: #1d1f26;
-    --text: #ece7dd;
-    --text-muted: #a8a398;
-    --line: #6f7280;
-    --line-soft: #2c2f3a;
-    --track: #2c2f3a;
-    --accent: #a5b0ff;
-    --on-accent: #0f1233;
-    --solid: #6fd08c;
-    --partial: #e8b64c;
-    --missed: #9fb0c3;
-    --wrong: #ff8a80;
-    --scrim: rgb(0 0 0 / 0.6);
-    --shadow-sheet: 0 -8px 32px rgb(0 0 0 / 0.5);
-    --theme-color: #14151a;
+    /* Dark: warm graphite */
+    --bg: #151412;
+    --surface: #1d1c19;
+    --raised: #282622;
+    --text: #efe9de;
+    --text-2: #bcb5a9;
+    --text-muted: #9a9388;
+    --line: rgb(239 233 222 / 0.09);
+    --line-strong: #827c72;
+    --track: #33302b;
+    --accent: #a3b4ff;
+    --accent-soft: rgb(163 180 255 / 0.12);
+    --on-accent: #10173d;
+    --ink: #efe9de;
+    --on-ink: #151412;
+    --ink-press: #d9d3c8;
+    --solid: #72d39d;
+    --solid-soft: rgb(114 211 157 / 0.1);
+    --partial: #ebbb5e;
+    --partial-soft: rgb(235 187 94 / 0.1);
+    --missed: #a7b2c1;
+    --missed-soft: rgb(167 178 193 / 0.1);
+    --wrong: #ff9086;
+    --wrong-soft: rgb(255 144 134 / 0.1);
+    --scrim: rgb(0 0 0 / 0.62);
+    --shadow-card: none;
+    --shadow-float: 0 12px 32px rgb(0 0 0 / 0.4);
+    --shadow-sheet: 0 -12px 40px rgb(0 0 0 / 0.5);
+    --theme-color: #151412;
   }
 }
