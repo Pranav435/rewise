@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#1d1a33" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0e0d16" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#11141c" media="(prefers-color-scheme: dark)" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="Study out loud. Rewise listens." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -19,7 +19,7 @@
         var t = localStorage.getItem("rewise:theme");
         if (t === "light" || t === "dark") {
           document.documentElement.setAttribute("data-theme", t);
-          var c = t === "dark" ? "#0e0d16" : "#1d1a33";
+          var c = t === "dark" ? "#11141c" : "#ffffff";
           var ms = document.querySelectorAll('meta[name="theme-color"]');
           for (var i = 0; i < ms.length; i++) ms[i].setAttribute("content", c);
         }
@@ -30,9 +30,9 @@
       try { if (!localStorage.getItem("rewise:account") && localStorage.getItem("rewise:guest") !== "1") document.documentElement.className += " auth-first"; } catch (e) {}
     </script>
     <style>
-      html, body { background: #fbf7ef; margin: 0; }
-      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]), html:not([data-theme="light"]) body { background: #14131c; } }
-      html[data-theme="dark"], html[data-theme="dark"] body { background: #14131c; }
+      html, body { background: #f5f7fa; margin: 0; }
+      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]), html:not([data-theme="light"]) body { background: #0b0d14; } }
+      html[data-theme="dark"], html[data-theme="dark"] body { background: #0b0d14; }
       .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       #shell button[disabled], #shell input[disabled] { opacity: 1; }
       .note-seen #shell-note { display: none; }
@@ -76,27 +76,21 @@
                 <p class="hero-card__lede">
                   Speak in English, Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada, mixed however you talk. Rewise listens, then marks what you know and where the gaps are.
                 </p>
+                <ol class="how" aria-label="How a session works">
+                  <li class="how__step">
+                    <span class="how__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg></span>
+                    <span class="how__text"><span class="how__title">Explain out loud</span><span class="how__desc">Phone on the desk, talk the topic through</span></span>
+                  </li>
+                  <li class="how__step">
+                    <span class="how__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.5 5.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H11l-4.5 4v-4a2 2 0 0 1-2-2z" /><path d="M10 8.2a2.1 2.1 0 1 1 2.8 2c-.5.2-.8.6-.8 1.1v.4M12 14v.01" /></svg></span>
+                    <span class="how__text"><span class="how__title">Say “doubt”</span><span class="how__desc">Park a question and keep going</span></span>
+                  </li>
+                  <li class="how__step">
+                    <span class="how__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4.5" y="3.5" width="15" height="17" rx="2" /><path d="M8 9.5l1.75 1.75L13 8M15.5 9.5h1M8 15h8" /></svg></span>
+                    <span class="how__text"><span class="how__title">Get marked</span><span class="how__desc">See what was solid and what to fix</span></span>
+                  </li>
+                </ol>
               </section>
-              <div class="steps-strip">
-                <div class="step">
-                  <svg class="art" viewBox="0 0 96 64" aria-hidden="true" focusable="false"><rect x="10" y="10" width="18" height="30" rx="9" class="art-ink-fill" /><path d="M6 32a13 13 0 0 0 26 0M19 45v8M13 53h12" class="art-ink-line" /><path d="M40 26v12M45.2 20v24M50.4 14v36M55.6 22v20M60.8 11v42M66 18v28M71.2 24v16M76.4 16v32M81.6 21v22M86.8 26v12" class="art-brand-line" /></svg>
-                  <span class="step__n">1</span>
-                  <span class="step__title">Explain out loud</span>
-                  <span class="step__text">Phone on the desk, talk the topic through</span>
-                </div>
-                <div class="step">
-                  <svg class="art" viewBox="0 0 96 64" aria-hidden="true" focusable="false"><path d="M14 10h56a8 8 0 0 1 8 8v20a8 8 0 0 1-8 8H40l-12 10V46H14a8 8 0 0 1-8-8V18a8 8 0 0 1 8-8z" class="art-sky-fill" /><path d="M36.5 22a5.5 5.5 0 1 1 7.6 5.1c-1.4.6-2.1 1.6-2.1 3V31M42 37v.5" class="art-sky-line" /><rect x="54" y="20" width="16" height="6" rx="3" class="art-sky-line-fill" /><rect x="54" y="30" width="10" height="6" rx="3" class="art-sky-line-fill" /><circle cx="84" cy="12" r="6" class="art-brand-fill" /></svg>
-                  <span class="step__n">2</span>
-                  <span class="step__title">Say “doubt”</span>
-                  <span class="step__text">Park a question and keep going</span>
-                </div>
-                <div class="step">
-                  <svg class="art" viewBox="0 0 96 64" aria-hidden="true" focusable="false"><rect x="18" y="4" width="62" height="56" rx="6" class="art-page" /><path d="M38 18h32M38 32h28M38 46h30" class="art-rule" /><path d="M24 18.5c1.4 1 2.6 2.4 3.6 4.2 2-4.2 4.8-7.6 8.8-10.6" class="art-solid" /><path d="M31 27.5c-4-.5-7.3 2-7.4 5.6-.1 3.4 2.6 6 6 6 3.4.1 6-2.5 6-5.7 0-3-2.2-5.2-5.2-5.8" class="art-missed" /><path d="M25 41.5l9 9.5M34 41.5l-9 9.5" class="art-wrong" /></svg>
-                  <span class="step__n">3</span>
-                  <span class="step__title">Get marked</span>
-                  <span class="step__text">See what was solid and what to fix</span>
-                </div>
-              </div>
             </div>
           </div>
           <section class="ws-panel ws-panel--notes" data-active="false" aria-label="Notes">

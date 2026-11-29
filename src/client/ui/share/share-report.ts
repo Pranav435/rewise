@@ -1,4 +1,7 @@
+import type { Level } from "@shared/level";
+import type { Report } from "@shared/report";
 import { announce } from "../announce";
+import { reportToText } from "./report-text";
 
 export type ShareOutcome = "shared" | "cancelled" | "copied" | "downloaded";
 
@@ -47,4 +50,19 @@ export async function shareReport(title: string, text: string, now: Date = new D
   download(text, `rewise-report-${isoDate(now)}.txt`);
   announce("Report saved as a text file.");
   return "downloaded";
+}
+
+function dateLabel(d: Date): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(d);
+  } catch {
+    return d.toDateString();
+  }
+}
+
+/** Shares the report as plain text: the Share report study tool. Does nothing for a failed report. */
+export function shareReportAsText(report: Report, level?: Level, now: Date = new Date()): void {
+  const title = `Rewise report — ${dateLabel(now)}`;
+  const text = reportToText(report, { dateLabel: dateLabel(now), level });
+  if (text) void shareReport(title, text, now);
 }

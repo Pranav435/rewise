@@ -18,11 +18,10 @@ import { displayGaps, topicNamesLine } from "./gaps";
 import { NotesPanel } from "./workspace/NotesPanel";
 import { ToolsPanel } from "./workspace/ToolsPanel";
 import { LogoMark, Workspace } from "./workspace/Workspace";
-import { ArtMarks, ArtWave, IconAnswer, IconChevron, IconClock, IconPlay, IconPractice, VerdictIcon } from "./icons";
+import { IconAnswer, IconChevron, IconClock, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 import { LearnedCard } from "./memory/MemoryCards";
 import type { EarlierResult } from "@shared/memory";
-import { ShareReportButton } from "./share/ShareReportButton";
 
 /**
  * The resource sheet is its own chunk. It is loaded ahead of the tap (idle, pointerdown, focus) and rendered
@@ -107,13 +106,8 @@ function Skeleton({ kind }: { kind: "topic" | "doubt" }) {
   );
 }
 
-function KeyPointItem({
-  kp,
-  onFix,
-}: {
-  kp: KeyPoint;
-  onFix: ((trigger: HTMLButtonElement) => void) | null;
-}) {
+/** One marked key point. What to do about it (gap fixes, practice) lives in Study tools, not here. */
+function KeyPointItem({ kp }: { kp: KeyPoint }) {
   return (
     <li className="kp">
       <span>{kp.statement}</span>
@@ -127,16 +121,6 @@ function KeyPointItem({
         <span className="kp__fix">
           <strong>Correction:</strong> {kp.correction}
         </span>
-      )}
-      {onFix && (
-        <button
-          type="button"
-          className="btn btn--outline kp__fix-btn"
-          aria-label={`Fix this gap: ${kp.statement.length > 60 ? `${kp.statement.slice(0, 60).trimEnd()}…` : kp.statement}`}
-          onClick={(e) => onFix(e.currentTarget)}
-        >
-          Fix this gap
-        </button>
       )}
     </li>
   );
@@ -156,8 +140,7 @@ function dayText(ms: number, now: number = Date.now()): string {
   return `on ${new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) }).format(ms)}`;
 }
 
-function TopicCard({ topic, earlier, onOpen }: { topic: Topic; earlier?: EarlierResult; onOpen: OpenResource }) {
-  const hasGap = topic.keyPoints.some((k) => k.verdict !== "solid");
+function TopicCard({ topic, earlier }: { topic: Topic; earlier?: EarlierResult }) {
   const headingId = `topic-${topic.id}`;
   return (
     <section className="topic" aria-labelledby={headingId}>
@@ -197,50 +180,12 @@ function TopicCard({ topic, earlier, onOpen }: { topic: Topic; earlier?: Earlier
             </h3>
             <ul className="kp-list">
               {kps.map((kp) => (
-                <KeyPointItem
-                  key={kp.id}
-                  kp={kp}
-                  onFix={
-                    kp.verdict === "solid"
-                      ? null
-                      : (trigger) =>
-                          onOpen(
-                            { kind: "gap-fix", topic, keyPoint: kp },
-                            trigger,
-                          )
-                  }
-                />
+                <KeyPointItem key={kp.id} kp={kp} />
               ))}
             </ul>
           </div>
         );
       })}
-      <div className="topic__actions">
-        <button
-          type="button"
-          className="btn btn--outline"
-          aria-label={`Exam-ready answer: ${topic.title}`}
-          onClick={(e) =>
-            onOpen({ kind: "exam-answer", topic }, e.currentTarget)
-          }
-        >
-          <IconAnswer />
-          Exam-ready answer
-        </button>
-        {hasGap && (
-          <button
-            type="button"
-            className="btn btn--outline"
-            aria-label={`Practice questions: ${topic.title}`}
-            onClick={(e) =>
-              onOpen({ kind: "practice", topic }, e.currentTarget)
-            }
-          >
-            <IconPractice />
-            Practice questions
-          </button>
-        )}
-      </div>
     </section>
   );
 }
@@ -359,9 +304,6 @@ export default function ReportScreen() {
 
   const done = () => controller.dispatch({ type: "CLOSE" });
   const report = state.report;
-  const shareable =
-    state.status === "report" &&
-    (report?.status === "complete" || report?.status === "insufficient");
 
   // Warm the sheet chunk once the report is complete and the browser is idle; pointerdown/focus on any
   // button covers a tap that comes first.
@@ -500,7 +442,6 @@ export default function ReportScreen() {
     main = (
       <div className="ws-main">
         <header className="report-hero">
-          <ArtMarks />
           <div className="report-head">
             <h1 id="report-heading" tabIndex={-1} ref={headingRef}>
               Your report
@@ -525,20 +466,6 @@ export default function ReportScreen() {
           </div>
         </header>
 
-        {canRecap && report && (
-          <button
-            type="button"
-            className="recap-card"
-            onClick={(e) => openResource({ kind: "recap", report }, e.currentTarget)}
-          >
-            <span className="recap-card__play" aria-hidden="true">
-              <IconPlay />
-            </span>
-            <span className="recap-card__text">Listen to a 2-minute recap</span>
-            <ArtWave />
-          </button>
-        )}
-
         {analysing && topics.length === 0 && (
           <div className="topic" aria-hidden="true">
             <span className="skel skel--title" />
@@ -548,7 +475,7 @@ export default function ReportScreen() {
 
         {topics.map((t) =>
           t.full ? (
-            <TopicCard key={t.id} topic={t.full} earlier={earlierFor(t.id)} onOpen={openResource} />
+            <TopicCard key={t.id} topic={t.full} earlier={earlierFor(t.id)} />
           ) : (
             <section key={t.id} className="topic" aria-labelledby={`topic-${t.id}`}>
               <h2 id={`topic-${t.id}`}>{t.title}</h2>
@@ -577,7 +504,6 @@ export default function ReportScreen() {
   if (!analysing) {
     dock = (
       <div className="report-actions">
-        {shareable && report && <ShareReportButton report={report} level={level} />}
         <button type="button" className="btn btn--primary" onClick={done}>
           Done
         </button>

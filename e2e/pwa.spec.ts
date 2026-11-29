@@ -42,8 +42,8 @@ test.describe("manifest and icons", () => {
       display: "standalone", orientation: "portrait", lang: "en", categories: ["education"],
     });
     expect(m.description.length).toBeGreaterThan(10);
-    expect(m.theme_color).toBe("#1d1a33");
-    expect(m.background_color).toBe("#fbf7ef");
+    expect(m.theme_color).toBe("#ffffff");
+    expect(m.background_color).toBe("#f5f7fa");
     expect(m.icons.find((i) => i.sizes === "192x192" && i.purpose === "any")).toBeTruthy();
     expect(m.icons.find((i) => i.sizes === "512x512" && i.purpose === "any")).toBeTruthy();
     expect(m.icons.find((i) => i.sizes === "512x512" && i.purpose === "maskable")).toBeTruthy();

@@ -169,56 +169,13 @@ export const IconLock = (p: P) => (
   </svg>
 );
 
-/*
- * Illustrations for the three steps of a session. Flat shapes in the page's own colours (classes in
- * global.css), drawn for this product: a voice, a parked doubt, a page marked by a teacher.
- */
-const art = { viewBox: "0 0 96 64", "aria-hidden": true, focusable: false } as const;
-const BARS = [12, 24, 36, 20, 42, 28, 16, 32, 22, 12];
-export function ArtSpeak() {
-  return (
-    <svg className="art" {...art}>
-      <rect x="10" y="10" width="18" height="30" rx="9" className="art-ink-fill" />
-      <path d="M6 32a13 13 0 0 0 26 0M19 45v8M13 53h12" className="art-ink-line" />
-      {BARS.map((h, i) => (
-        <path key={i} d={`M${40 + i * 5.2} ${32 - h / 2}v${h}`} className="art-brand-line" />
-      ))}
-    </svg>
-  );
-}
-export function ArtDoubt() {
-  return (
-    <svg className="art" {...art}>
-      <path d="M14 10h56a8 8 0 0 1 8 8v20a8 8 0 0 1-8 8H40l-12 10V46H14a8 8 0 0 1-8-8V18a8 8 0 0 1 8-8z" className="art-sky-fill" />
-      <path d="M36.5 22a5.5 5.5 0 1 1 7.6 5.1c-1.4.6-2.1 1.6-2.1 3V31M42 37v.5" className="art-sky-line" />
-      <rect x="54" y="20" width="16" height="6" rx="3" className="art-sky-line-fill" />
-      <rect x="54" y="30" width="10" height="6" rx="3" className="art-sky-line-fill" />
-      <circle cx="84" cy="12" r="6" className="art-brand-fill" />
-    </svg>
-  );
-}
-export function ArtMarks() {
-  return (
-    <svg className="art" {...art}>
-      <rect x="18" y="4" width="62" height="56" rx="6" className="art-page" />
-      <path d="M38 18h32M38 32h28M38 46h30" className="art-rule" />
-      <path d="M24 18.5c1.4 1 2.6 2.4 3.6 4.2 2-4.2 4.8-7.6 8.8-10.6" className="art-solid" />
-      <path d="M31 27.5c-4-.5-7.3 2-7.4 5.6-.1 3.4 2.6 6 6 6 3.4.1 6-2.5 6-5.7 0-3-2.2-5.2-5.2-5.8" className="art-missed" />
-      <path d="M25 41.5l9 9.5M34 41.5l-9 9.5" className="art-wrong" />
-    </svg>
-  );
-}
-/** A voice note's waveform: fixed bars, drawn once (decorative, not live). */
-export function ArtWave({ bars = 28 }: { bars?: number }) {
-  const hs = Array.from({ length: bars }, (_, i) => 6 + Math.round(Math.abs(Math.sin(i * 1.7) * 14 + Math.cos(i * 0.6) * 6)));
-  return (
-    <svg className="art-wave" viewBox={`0 0 ${bars * 6} 40`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      {hs.map((h, i) => (
-        <path key={i} d={`M${i * 6 + 3} ${20 - h / 2}v${h}`} />
-      ))}
-    </svg>
-  );
-}
+/** Get marked: an answer sheet with a tick. Also drawn in index.html's first paint; keep in sync. */
+export const IconMarked = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="4.5" y="3.5" width="15" height="17" rx="2" />
+    <path d="M8 9.5l1.75 1.75L13 8M15.5 9.5h1M8 15h8" />
+  </svg>
+);
 
 export const IconSettings = (p: P) => (
   <svg {...base(p)}>
@@ -295,14 +252,4 @@ export function VerdictIcon({ verdict }: { verdict: Verdict }) {
     case "wrong":
       return <IconWrong />;
   }
-}
-
-/** The signature pen underline under one phrase of the home headline. Decorative. */
-export function PenUnderline() {
-  return (
-    <svg className="pen-underline" viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      <path d="M3 9.5C46 4.6 104 3.4 197 6.2" />
-      <path d="M28 12c42-2.6 92-3.1 136-1.9" />
-    </svg>
-  );
 }

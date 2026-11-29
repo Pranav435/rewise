@@ -1,9 +1,9 @@
 import { expect, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard, runSessionToReport } from "./helpers/steps";
+import { onboard, runSessionToReport, studyTool, waitForReport } from "./helpers/steps";
 
 async function checkExamAnswer(page: Page): Promise<void> {
-  const button = page.getByRole("button", { name: "Exam-ready answer" });
+  const button = await studyTool(page, "Exam-ready answer");
   await button.click();
   const dialog = page.getByRole("dialog", { name: /Exam-ready answer/ });
   await expect(dialog).toBeVisible();
@@ -23,6 +23,7 @@ async function checkExamAnswer(page: Page): Promise<void> {
 test("AC7: exam-ready answer on the sample report", async ({ page }) => {
   await onboard(page);
   await page.getByRole("button", { name: "See a sample report" }).click();
+  await waitForReport(page);
   await checkExamAnswer(page);
 });
 

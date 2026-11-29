@@ -1,6 +1,6 @@
 import { expect, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard } from "./helpers/steps";
+import { onboard, studyTool } from "./helpers/steps";
 
 async function openSample(page: Page): Promise<void> {
   await onboard(page);
@@ -24,7 +24,7 @@ test("Share report copies the plain-text report when there is no share sheet", a
     });
   }
   await openSample(page);
-  const button = page.getByRole("button", { name: "Share report" });
+  const button = await studyTool(page, "Share report");
   await expect(button).toBeVisible();
   const box = await button.boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(48);

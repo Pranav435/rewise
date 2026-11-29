@@ -42,6 +42,19 @@ export async function openNotes(page: Page): Promise<void> {
   if (await tab.isVisible()) await tab.click();
 }
 
+/**
+ * Opens the Tools tab on phones (a no-op where all panels show) and returns the named study tool.
+ * Call it once the report is on screen: home has a Tools tab too.
+ */
+export async function studyTool(page: Page, name: string) {
+  const tab = page.getByRole("tab", { name: "Tools" });
+  if (await tab.isVisible()) {
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+  }
+  return page.getByRole("list", { name: "Study tools" }).getByRole("button", { name });
+}
+
 export const startButton = (page: Page) => page.getByRole("button", { name: "Start session" });
 export const stopButton = (page: Page) => page.getByRole("button", { name: "Stop session" });
 export const reportHeading = (page: Page) => page.locator("#report-heading");

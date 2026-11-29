@@ -1,6 +1,6 @@
 import { expect, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard } from "./helpers/steps";
+import { onboard, studyTool } from "./helpers/steps";
 
 /**
  * The sample recap read by the real Piper Hindi voice: downloaded from Hugging Face (63 MB), run in the voice worker,
@@ -13,7 +13,7 @@ test.skip(({ browserName }) => browserName !== "chromium", "one browser is enoug
 async function openRecap(page: Page) {
   await page.getByRole("button", { name: "See a sample report" }).click();
   await expect(page.locator("#report-heading")).toHaveText("Your report");
-  await page.getByRole("button", { name: "Listen to a 2-minute recap" }).click();
+  await (await studyTool(page, "2-minute recap")).click();
   return page.getByRole("dialog", { name: "2-minute recap" });
 }
 

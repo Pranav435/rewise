@@ -12,7 +12,7 @@ export const THEME_LABELS: Readonly<Record<ThemeMode, string>> = {
   dark: "Dark",
 };
 /** Browser chrome per scheme (the status bar on phones): the ink of the app bar. */
-const THEME_COLOR = { light: "#1d1a33", dark: "#0e0d16" } as const;
+const THEME_COLOR = { light: "#ffffff", dark: "#11141c" } as const;
 
 const listeners = new Set<() => void>();
 

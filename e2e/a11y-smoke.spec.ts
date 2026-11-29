@@ -29,6 +29,24 @@ async function undersizedButtons(page: Page, skip: RegExp): Promise<string[]> {
   }, skip.source);
 }
 
+/** Visible text set smaller than 13px: the floor for anything a student has to read. */
+async function tinyText(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = (n.textContent ?? "").trim();
+      const el = n.parentElement;
+      if (!text || !el || el.closest(".visually-hidden, [hidden], [aria-hidden='true']")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      if (size < 13) out.push(`${text.slice(0, 40)} (${size}px)`);
+    }
+    return out;
+  });
+}
+
 async function unnamedButtons(page: Page): Promise<number> {
   return page.evaluate(
     () =>
@@ -43,10 +61,23 @@ test("a11y: home screen", async ({ page }) => {
   await onboard(page);
   expect(await unnamedButtons(page), "buttons without a name").toBe(0);
   const box = (await startButton(page).boundingBox())!;
-  expect(box.height, "Start height").toBeGreaterThanOrEqual(72);
+  // Big enough to hit with the phone on the desk, not a banner: 56px.
+  expect(box.height, "Start height").toBeGreaterThanOrEqual(56);
+  expect(box.height, "Start height").toBeLessThanOrEqual(64);
   expect(box.y, "Start in bottom 40%").toBeGreaterThanOrEqual(640 * 0.6);
   expect(await undersizedButtons(page, /^Start session$/), "buttons under 48x48").toEqual([]);
+  expect(await tinyText(page), "text under 13px").toEqual([]);
   await noHorizontalScroll(page, "home");
+});
+
+test("a11y: no text under 13px on the report or its study tools", async ({ page }) => {
+  await onboard(page);
+  await page.getByRole("button", { name: "See a sample report" }).click();
+  await expect(page.locator("#report-heading")).toHaveText("Your report");
+  expect(await tinyText(page), "report text under 13px").toEqual([]);
+  const tools = page.getByRole("tab", { name: "Tools" });
+  if (await tools.isVisible()) await tools.click();
+  expect(await tinyText(page), "study tools text under 13px").toEqual([]);
 });
 
 test("a11y: session screen", async ({ page }) => {
@@ -54,7 +85,7 @@ test("a11y: session screen", async ({ page }) => {
   await startSession(page);
   expect(await unnamedButtons(page), "buttons without a name").toBe(0);
   const box = (await stopButton(page).boundingBox())!;
-  expect(box.height, "Stop height").toBeGreaterThanOrEqual(72);
+  expect(box.height, "Stop height").toBeGreaterThanOrEqual(56);
   expect(box.y, "Stop in bottom 40%").toBeGreaterThanOrEqual(640 * 0.6);
   expect(await undersizedButtons(page, /^Stop session$/), "buttons under 48x48").toEqual([]);
   await noHorizontalScroll(page, "session");

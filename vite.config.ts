@@ -42,8 +42,8 @@ export default defineConfig({
         orientation: "portrait",
         lang: "en",
         categories: ["education"],
-        background_color: "#fbf7ef",
-        theme_color: "#1d1a33",
+        background_color: "#f5f7fa",
+        theme_color: "#ffffff",
         icons: [
           { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
           { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },

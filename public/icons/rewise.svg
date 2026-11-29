@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <title>Rewise</title>
-  <rect id="bg" width="512" height="512" fill="#1d1a33"/>
+  <rect id="bg" width="512" height="512" fill="#2a4bcf"/>
   <g id="mark">
-    <path d="M96 168a72 72 0 0 1 72-72h176a72 72 0 0 1 72 72v120a72 72 0 0 1-72 72H230l-92 70v-72a72 72 0 0 1-42-66z" fill="#f3a712"/>
-    <g stroke="#1d1a33" stroke-width="30" stroke-linecap="round" fill="none">
+    <path d="M96 168a72 72 0 0 1 72-72h176a72 72 0 0 1 72 72v120a72 72 0 0 1-72 72H230l-92 70v-72a72 72 0 0 1-42-66z" fill="#ffffff"/>
+    <g stroke="#2a4bcf" stroke-width="30" stroke-linecap="round" fill="none">
       <path d="M180 204v56"/>
       <path d="M232 172v120"/>
       <path d="M284 188v88"/>

@@ -13,6 +13,9 @@ import { bandNames, formatDuration, formatWhen } from "./format";
 
 const fixture: Report = ReportSchema.parse(JSON.parse(raw));
 const NOW = new Date(2026, 10, 27, 19, 45).getTime();
+/** The session rows. Study tools is a list on the same screen, so rows are counted inside the sessions list. */
+const rows = () => within(document.querySelector<HTMLElement>(".session-list")!).getAllByRole("listitem");
+const findRows = () => waitFor(() => rows());
 const at = (daysAgo: number, h = 19, m = 40) => {
   const d = new Date(NOW);
   d.setDate(d.getDate() - daysAgo);
@@ -133,7 +136,7 @@ describe("Your sessions on home", () => {
 
   test("a pending session says why and is not an open button", async () => {
     setup([rec("p", at(0), { status: "pending-analysis", title: null })]);
-    const row = (await screen.findAllByRole("listitem"))[0]!;
+    const row = (await findRows())[0]!;
     expect(row).toHaveTextContent("Report pending");
     expect(row).toHaveTextContent("Rewise will make this report when you're online.");
     expect(
@@ -161,7 +164,7 @@ describe("Your sessions on home", () => {
 
     const h1 = await screen.findByRole("heading", { level: 1, name: "Your sessions" });
     expect(h1).toHaveFocus();
-    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(rows()).toHaveLength(5);
     expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Back" }));
@@ -193,7 +196,7 @@ describe("Your sessions on home", () => {
     await user.click(await screen.findByRole("button", { name: /^Delete session from Today, / }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(c.calls.deleted).toEqual(["a"]));
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    await waitFor(() => expect(rows()).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Your sessions" })).toHaveFocus());
     await waitFor(() => expect(document.getElementById("rewise-announcer")).toHaveTextContent("Session deleted."));
   });
@@ -236,7 +239,7 @@ describe("break-ui: worst-case data", () => {
       }),
     );
     setup(records, Object.fromEntries(records.map((r) => [r.id, six])));
-    const rows = await screen.findAllByRole("listitem");
+    const rows = await findRows();
     expect(rows).toHaveLength(3); // home shows 3
     expect(rows[0]).toHaveTextContent(long);
     expect(rows[1]).toHaveTextContent(hindi);
@@ -249,7 +252,7 @@ describe("break-ui: worst-case data", () => {
       ).toEqual(["Starting out", "Getting there", "Strong", "Exam ready"]),
     );
     await userEvent.setup().click(screen.getByRole("button", { name: "See all sessions" }));
-    expect(await screen.findAllByRole("listitem")).toHaveLength(200);
+    expect(await findRows()).toHaveLength(200);
     // No inline fixed widths that could overflow; wrapping is by stylesheet (checked in e2e at 360 px).
     for (const el of document.querySelectorAll<HTMLElement>(".session-row *")) expect(el.style.width).toBe("");
   });
@@ -268,7 +271,7 @@ describe("review fixes", () => {
   test("a re-analysed session shows fresh band names after the history notification", async () => {
     const reports: Record<string, Report> = { a: fixture };
     setup([rec("a", at(0), { endedAt: 5 })], reports);
-    const row = (await screen.findAllByRole("listitem"))[0]!;
+    const row = (await findRows())[0]!;
     await waitFor(() => expect(row).toHaveTextContent("Getting there"));
     const topic = fixture.topics[0]!;
     reports.a = { ...fixture, topics: [{ ...topic, band: 3 }] };
@@ -284,7 +287,7 @@ describe("review fixes", () => {
     c.setState({ status: "listening" });
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(c.calls.deleted).toEqual(["a"]));
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    await waitFor(() => expect(rows()).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 50));
     expect(document.getElementById("rewise-announcer")).toBeEmptyDOMElement();
   });
@@ -310,7 +313,7 @@ describe("review fixes", () => {
 
   test("every row reserves its band-name line so rows do not shift when bands load", async () => {
     setup([rec("a", at(0))], { a: fixture });
-    const row = (await screen.findAllByRole("listitem"))[0]!;
+    const row = (await findRows())[0]!;
     const line = row.querySelector<HTMLElement>(".session-row__bands")!;
     expect(line).not.toBeNull();
     expect(line.style.minHeight).not.toBe("");

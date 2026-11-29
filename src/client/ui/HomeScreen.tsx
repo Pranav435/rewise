@@ -8,14 +8,13 @@ import { Avatar, ProfilePage } from "./account/ProfilePage";
 import { SettingsPage } from "./account/SettingsPage";
 import { MemoryCard } from "./memory/MemoryCards";
 import {
-  ArtDoubt,
-  ArtMarks,
-  ArtSpeak,
   IconBack,
   IconChevron,
+  IconMarked,
   IconMic,
   IconMissed,
   IconSettings,
+  IconPractice,
   IconSolid,
   IconWrong,
 } from "./icons";
@@ -113,29 +112,28 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
   );
 }
 
-/** The three real steps of a session, each with its own small illustration. */
+const STEPS = [
+  { Icon: IconMic, title: "Explain out loud", desc: "Phone on the desk, talk the topic through" },
+  { Icon: IconPractice, title: "Say “doubt”", desc: "Park a question and keep going" },
+  { Icon: IconMarked, title: "Get marked", desc: "See what was solid and what to fix" },
+];
+
+/** The three real steps of a session, as one list inside the home card. index.html paints the same list. */
 function Steps() {
   return (
-    <div className="steps-strip">
-      <div className="step">
-        <ArtSpeak />
-        <span className="step__n">1</span>
-        <span className="step__title">Explain out loud</span>
-        <span className="step__text">Phone on the desk, talk the topic through</span>
-      </div>
-      <div className="step">
-        <ArtDoubt />
-        <span className="step__n">2</span>
-        <span className="step__title">Say “doubt”</span>
-        <span className="step__text">Park a question and keep going</span>
-      </div>
-      <div className="step">
-        <ArtMarks />
-        <span className="step__n">3</span>
-        <span className="step__title">Get marked</span>
-        <span className="step__text">See what was solid and what to fix</span>
-      </div>
-    </div>
+    <ol className="how" aria-label="How a session works">
+      {STEPS.map(({ Icon, title, desc }) => (
+        <li key={title} className="how__step">
+          <span className="how__icon" aria-hidden="true">
+            <Icon />
+          </span>
+          <span className="how__text">
+            <span className="how__title">{title}</span>
+            <span className="how__desc">{desc}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -432,12 +430,13 @@ export default function HomeScreen() {
         <p className="hero-card__lede">
           Speak in English, Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada, mixed however you talk. Rewise listens, then marks what you know and where the gaps are.
         </p>
+        <Steps />
+        {/* Last in the card, so its late arrival pushes nothing above it. */}
         {config?.speech === "mock" && <p className="demo-chip">Demo mode: speech is simulated</p>}
         {config?.speech === "live" && config.analysis === "mock" && (
           <p className="demo-chip">Demo mode: reports are examples</p>
         )}
       </section>
-      <Steps />
       {/* Rendered once IndexedDB answers, below the shell's content, so nothing above it shifts. */}
       {sessions && sessions.length === 0 && <SamplePreview onOpen={() => controller.openSampleReport()} />}
       {/* After the first session (or once there are notes), so first launch stays short. */}

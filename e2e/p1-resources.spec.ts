@@ -1,6 +1,6 @@
 import { expect, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard } from "./helpers/steps";
+import { onboard, studyTool } from "./helpers/steps";
 
 async function openSample(page: Page): Promise<void> {
   await onboard(page);
@@ -8,13 +8,22 @@ async function openSample(page: Page): Promise<void> {
   await expect(page.locator("#report-heading")).toHaveText("Your report");
 }
 
+test("the report has no study-tool buttons of its own", async ({ page }) => {
+  await openSample(page);
+  const report = page.locator(".ws-panel--main");
+  await expect(page.getByRole("heading", { level: 2, name: "Photosynthesis" })).toBeVisible();
+  for (const name of [/recap/i, /exam-ready/i, /practice/i, /fix this gap/i, /share/i])
+    await expect(report.getByRole("button", { name })).toHaveCount(0);
+});
+
 test("gap fix streams text for the chlorophyll point", async ({ page }) => {
   await openSample(page);
-  const button = page
-    .locator("li.kp", { hasText: /^Chlorophyll in the chloroplasts/ })
-    .getByRole("button", { name: /^Fix this gap/ });
-  await expect(button).toHaveText("Fix this gap");
+  const button = await studyTool(page, "Gap fixes");
   await button.click();
+  await page
+    .getByRole("dialog", { name: /Gap fixes/ })
+    .getByRole("button", { name: /^Chlorophyll in the chloroplasts/ })
+    .click();
   const dialog = page.getByRole("dialog", { name: /Fix this gap/ });
   const text = dialog.locator("p.answer");
   await expect(text).toBeVisible({ timeout: 20_000 });
@@ -36,10 +45,7 @@ test("gap fix streams text for the chlorophyll point", async ({ page }) => {
 
 test("practice questions show answers behind disclosures", async ({ page }) => {
   await openSample(page);
-  await page
-    .getByRole("button", { name: /^Practice questions/ })
-    .first()
-    .click();
+  await (await studyTool(page, "Practice questions")).click();
   const dialog = page.getByRole("dialog", { name: /Practice questions/ });
   const toggles = dialog.getByRole("button", {
     name: /^Show answer to question/,
@@ -53,9 +59,7 @@ test("practice questions show answers behind disclosures", async ({ page }) => {
 
 test("recap streams text and offers Play", async ({ page }) => {
   await openSample(page);
-  await page
-    .getByRole("button", { name: "Listen to a 2-minute recap" })
-    .click();
+  await (await studyTool(page, "2-minute recap")).click();
   const dialog = page.getByRole("dialog", { name: "2-minute recap" });
   await expect(dialog.locator("p.answer").first()).toBeVisible({
     timeout: 20_000,

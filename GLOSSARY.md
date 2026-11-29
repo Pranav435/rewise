@@ -86,7 +86,7 @@ _Avoid_: Error, empty report
 ## Resources and material
 
 **Resource**:
-Something extra the student opens from the report on tap: an exam-ready answer, a gap fix, practice questions or an audio recap.
+Something extra the student opens on tap from the study tools beside a report (the Tools tab on a phone): an exam-ready answer, a gap fix, practice questions or an audio recap. The report itself does not repeat these buttons.
 _Avoid_: Extra, tool, add-on
 
 **Exam-ready answer**:

@@ -1,4 +1,4 @@
-import { useState, type ComponentType, type SVGProps } from "react";
+import { useId, useState, type ComponentType, type SVGProps } from "react";
 import type { Level } from "@shared/level";
 import type { KeyPoint, Report, Topic } from "@shared/report";
 import { BAND_NAMES } from "@shared/meter";
@@ -13,7 +13,7 @@ import {
   VerdictIcon,
 } from "../icons";
 import { Sheet } from "../Sheet";
-import { shareReportAsText } from "../share/ShareReportButton";
+import { shareReportAsText } from "../share/share-report";
 import { NOTES_FILE_INPUT_ID } from "./NotesPanel";
 import { PanelHead, useWorkspace } from "./Workspace";
 
@@ -22,19 +22,18 @@ type ToolKey = "recap" | "exam" | "practice" | "gaps" | "notes" | "share";
 
 interface Tool {
   key: ToolKey;
-  /** Distinct from the in-report buttons ("Exam-ready answer: …", "Fix this gap", …) so names never clash. */
+  /** The tool's name, and the title of the sheet it opens. */
   label: string;
   desc: string;
-  tone: "sky" | "rose" | "mint" | "peach" | "lilac" | "butter";
   Icon: ComponentType<SVGProps<SVGSVGElement>>;
 }
 const TOOLS: Tool[] = [
-  { key: "recap", label: "Audio recap", desc: "Two minutes, read aloud", tone: "sky", Icon: IconHeadphones },
-  { key: "exam", label: "Exam answer", desc: "Your topic as a written answer", tone: "rose", Icon: IconAnswer },
-  { key: "practice", label: "Practice quiz", desc: "Questions on your gaps only", tone: "mint", Icon: IconPractice },
-  { key: "gaps", label: "Gap fixes", desc: "A short fix for each gap", tone: "peach", Icon: IconPen },
-  { key: "notes", label: "Notes check", desc: "Re-check with your notes", tone: "lilac", Icon: IconPaperclip },
-  { key: "share", label: "Share", desc: "Send the report as text", tone: "butter", Icon: IconShare },
+  { key: "recap", label: "2-minute recap", desc: "Your session, read aloud", Icon: IconHeadphones },
+  { key: "exam", label: "Exam-ready answer", desc: "Your explanation, written for the exam", Icon: IconAnswer },
+  { key: "practice", label: "Practice questions", desc: "Questions on your gaps only", Icon: IconPractice },
+  { key: "gaps", label: "Gap fixes", desc: "A short fix for each gap", Icon: IconPen },
+  { key: "notes", label: "Notes check", desc: "Re-check with your notes", Icon: IconPaperclip },
+  { key: "share", label: "Share report", desc: "Send the report as text", Icon: IconShare },
 ];
 
 interface Props {
@@ -55,11 +54,13 @@ interface Choice {
 }
 
 /**
- * Study tools made from a report. Tools that work on one topic (exam answer, practice quiz, gap fix)
- * open straight away when there is one choice, and ask otherwise.
+ * Study tools made from a report. The report itself only marks what you said; everything you can do with
+ * it lives here. Tools that work on one topic or one gap (exam answer, practice, gap fix) open straight
+ * away when there is one choice, and ask otherwise.
  */
 export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, level, onOpen }: Props) {
   const ws = useWorkspace();
+  const id = useId();
   const [chooser, setChooser] = useState<{ title: string; choices: Choice[]; trigger: HTMLButtonElement } | null>(
     null,
   );
@@ -106,10 +107,10 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, le
         onOpen?.({ kind: "recap", report }, trigger);
         return;
       case "exam":
-        pick("Exam answer", topicChoices(topics, "exam-answer"), trigger);
+        pick("Exam-ready answer", topicChoices(topics, "exam-answer"), trigger);
         return;
       case "practice":
-        pick("Practice quiz", topicChoices(gapTopics, "practice"), trigger);
+        pick("Practice questions", topicChoices(gapTopics, "practice"), trigger);
         return;
       case "gaps":
         pick("Gap fixes", gapChoices, trigger);
@@ -134,34 +135,45 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, le
           </span>
         )}
       </PanelHead>
-      <div className="tools">
-        {TOOLS.map(({ key, label, desc, tone, Icon }) => {
+      <ul className="tools" aria-labelledby="tools-h">
+        {TOOLS.map(({ key, label, desc, Icon }) => {
+          const labelId = `${id}-${key}`;
+          const descId = `${id}-${key}-desc`;
           const body = (
             <>
               <span className="tool__icon" aria-hidden="true">
                 <Icon />
               </span>
-              <span className="tool__label">{label}</span>
-              <span className="tool__desc">{desc}</span>
+              <span className="tool__text">
+                <span className="tool__label" id={labelId}>
+                  {label}
+                </span>
+                <span className="tool__desc" id={descId}>
+                  {desc}
+                </span>
+              </span>
             </>
           );
-          return report ? (
-            <button
-              key={key}
-              type="button"
-              className={`tool tool--${tone}`}
-              disabled={!enabled[key]}
-              onClick={(e) => run(key, e.currentTarget)}
-            >
-              {body}
-            </button>
-          ) : (
-            <div key={key} className={`tool tool--${tone} tool--locked`}>
-              {body}
-            </div>
+          return (
+            <li key={key}>
+              {report ? (
+                <button
+                  type="button"
+                  className="tool"
+                  aria-labelledby={labelId}
+                  aria-describedby={descId}
+                  disabled={!enabled[key]}
+                  onClick={(e) => run(key, e.currentTarget)}
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className="tool tool--locked">{body}</div>
+              )}
+            </li>
           );
         })}
-      </div>
+      </ul>
 
       {chooser && (
         <Sheet title={chooser.title} subtitle="Choose one" onClose={() => setChooser(null)}>

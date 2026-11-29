@@ -21,14 +21,6 @@ import {
   type FakeController,
 } from "../testing/fake-controller";
 
-/** The Fix this gap button inside the key point that shows `statement`. */
-function fixButton(statement: string): HTMLElement | null {
-  const li = screen.queryByText(statement)?.closest("li");
-  return li
-    ? within(li as HTMLElement).queryByRole("button", { name: /^Fix this gap/ })
-    : null;
-}
-
 const fixture: Report = ReportSchema.parse(JSON.parse(raw));
 
 function mount(c: FakeController, report: Report = fixture) {
@@ -42,34 +34,45 @@ function mount(c: FakeController, report: Report = fixture) {
 
 afterEach(() => document.body.removeAttribute("inert"));
 
-describe("report resource buttons", () => {
-  test("Fix this gap appears only on non-solid key points, named with the statement", () => {
+/** A Study tools button, by its name. */
+const tool = (name: string) => screen.getByRole("button", { name });
+
+/** Opens Gap fixes and picks the gap that reads `statement`. */
+async function openGapFix(user: ReturnType<typeof userEvent.setup>, statement: string): Promise<HTMLElement> {
+  await user.click(tool("Gap fixes"));
+  const chooser = await screen.findByRole("dialog", { name: /Gap fixes/ });
+  await user.click(within(chooser).getByRole("button", { name: new RegExp(`^${statement.slice(0, 30)}`) }));
+  return screen.findByRole("dialog", { name: /Fix this gap/ });
+}
+
+describe("study tools on a report", () => {
+  test("the report only marks; recap, answers, practice, gap fixes and share live in Study tools", () => {
     mount(createFakeController());
-    const nonSolid = fixture.topics
-      .flatMap((t) => t.keyPoints)
-      .filter((k) => k.verdict !== "solid");
-    const solid = fixture.topics
-      .flatMap((t) => t.keyPoints)
-      .filter((k) => k.verdict === "solid");
-    expect(nonSolid.length).toBeGreaterThan(0);
-    expect(solid.length).toBeGreaterThan(0);
-    for (const k of nonSolid) {
-      const b = fixButton(k.statement)!;
-      expect(b).toHaveTextContent("Fix this gap");
-      const s = k.statement;
-      expect(b).toHaveAccessibleName(
-        `Fix this gap: ${s.length > 60 ? `${s.slice(0, 60).trimEnd()}…` : s}`,
-      );
+    const main = document.querySelector<HTMLElement>(".ws-panel--main")!;
+    for (const name of [/recap/i, /exam-ready/i, /practice/i, /fix this gap/i, /share/i]) {
+      expect(within(main).queryByRole("button", { name })).toBeNull();
     }
-    for (const k of solid) {
-      expect(fixButton(k.statement)).toBeNull();
+    const tools = screen.getByRole("list", { name: "Study tools" });
+    expect(within(tools).getAllByRole("button")).toHaveLength(6);
+    for (const name of ["2-minute recap", "Exam-ready answer", "Practice questions", "Gap fixes", "Share report"]) {
+      expect(within(tools).getByRole("button", { name })).toBeEnabled();
     }
-    expect(
-      screen.getAllByRole("button", { name: /^Fix this gap/ }),
-    ).toHaveLength(nonSolid.length);
+    expect(tool("Practice questions")).toHaveAccessibleDescription("Questions on your gaps only");
   });
 
-  test("Practice questions only on topics with a non-solid key point; recap only on complete reports", () => {
+  test("Gap fixes lists every non-solid key point and nothing solid", async () => {
+    const user = userEvent.setup();
+    mount(createFakeController());
+    const keyPoints = fixture.topics.flatMap((t) => t.keyPoints);
+    const nonSolid = keyPoints.filter((k) => k.verdict !== "solid");
+    expect(nonSolid.length).toBeGreaterThan(1);
+    await user.click(tool("Gap fixes"));
+    const chooser = await screen.findByRole("dialog", { name: /Gap fixes/ });
+    const choices = within(chooser).getAllByRole("button").filter((b) => b.classList.contains("choice"));
+    expect(choices.map((b) => b.querySelector(".choice__label")?.textContent)).toEqual(nonSolid.map((k) => k.statement));
+  });
+
+  test("Practice questions and Gap fixes are off when every key point is solid; recap is off without topics", () => {
     const allSolid: Report = {
       ...fixture,
       topics: fixture.topics.map((t) => ({
@@ -83,26 +86,15 @@ describe("report resource buttons", () => {
       })),
     };
     const { unmount } = mount(createFakeController(), allSolid);
-    expect(
-      screen.queryByRole("button", { name: /^Practice questions/ }),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Fix this gap/ })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Listen to a 2-minute recap" }),
-    ).toBeInTheDocument();
+    expect(tool("Practice questions")).toBeDisabled();
+    expect(tool("Gap fixes")).toBeDisabled();
+    expect(tool("2-minute recap")).toBeEnabled();
+    expect(tool("Exam-ready answer")).toBeEnabled();
     unmount();
 
-    mount(createFakeController());
-    expect(
-      screen.getAllByRole("button", { name: /^Practice questions/ }).length,
-    ).toBeGreaterThan(0);
-  });
-
-  test("no recap button when there are no topics or the report is not complete", () => {
     mount(createFakeController(), { ...fixture, topics: [] });
-    expect(
-      screen.queryByRole("button", { name: "Listen to a 2-minute recap" }),
-    ).toBeNull();
+    expect(tool("2-minute recap")).toBeDisabled();
+    expect(tool("Exam-ready answer")).toBeDisabled();
   });
 
   test("gap fix streams the request for that key point", async () => {
@@ -112,8 +104,7 @@ describe("report resource buttons", () => {
     const kp = fixture.topics[0]!.keyPoints.find(
       (k) => k.verdict === "missed",
     )!;
-    await user.click(fixButton(kp.statement)!);
-    const dialog = await screen.findByRole("dialog", { name: /Fix this gap/ });
+    const dialog = await openGapFix(user, kp.statement);
     await within(dialog).findByText(/Photosynthesis is how plants make food/);
     expect(c.calls.resourceRequests[0]).toMatchObject({
       kind: "gap-fix",
@@ -140,8 +131,7 @@ test("resource requests carry the language mix measured from the session's own w
     }),
   );
   const kp = fixture.topics[0]!.keyPoints.find((k) => k.verdict === "missed")!;
-  await user.click(fixButton(kp.statement)!);
-  await screen.findByRole("dialog", { name: /Fix this gap/ });
+  await openGapFix(user, kp.statement);
   expect(c.calls.resourceRequests[0]?.language).toEqual({ words: 12, mix: [{ lang: "en", share: 1 }] });
 });
 
@@ -154,9 +144,7 @@ describe("practice sheet", () => {
       "2. Where do gases leave?\nAnswer: Stomata.\n",
     ];
     mount(c);
-    await user.click(
-      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
-    );
+    await user.click(tool("Practice questions"));
     const dialog = await screen.findByRole("dialog", {
       name: /Practice questions/,
     });
@@ -177,9 +165,7 @@ describe("practice sheet", () => {
     const c = createFakeController();
     c.resourceChunks = ["Think about stomata and chlorophyll."];
     mount(c);
-    await user.click(
-      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
-    );
+    await user.click(tool("Practice questions"));
     const dialog = await screen.findByRole("dialog", {
       name: /Practice questions/,
     });
@@ -196,9 +182,7 @@ describe("sheet failure states", () => {
     const c = createFakeController();
     c.resourceChunks = [];
     mount(c);
-    await user.click(
-      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
-    );
+    await user.click(tool("Practice questions"));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Rewise couldn't make these questions.");
     expect(
@@ -211,9 +195,7 @@ describe("sheet failure states", () => {
     const c = createFakeController();
     c.resourceError = new Error("HTTP 503 upstream exploded");
     mount(c);
-    await user.click(
-      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
-    );
+    await user.click(tool("Practice questions"));
     const alert = await screen.findByRole("alert");
     expect(alert).not.toHaveTextContent("503");
   });
@@ -225,9 +207,7 @@ describe("sheet failure states", () => {
       "First, why green?\nAnswer: chlorophyll.\nSecond, which gas?\nAnswer: carbon dioxide.",
     ];
     mount(c);
-    await user.click(
-      screen.getAllByRole("button", { name: /^Practice questions/ })[0]!,
-    );
+    await user.click(tool("Practice questions"));
     const dialog = await screen.findByRole("dialog", {
       name: /Practice questions/,
     });
