@@ -6,8 +6,18 @@
 import { applyEvidenceChecks, locateQuote, normaliseText } from "../../core/evidence";
 import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
+import { languageProfile, languageProfileOfText, shareOf } from "../../core/language";
+import { MIN_LANGUAGE_SHARE, isRecapVoiceLang, type LanguageProfile } from "@shared/language";
 import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
-import type { AnalyseRequest, OutlineDoubt, OutlineTopic, ReportEvent, ResourceRequest } from "@shared/api";
+import type {
+  AnalyseRequest,
+  OutlineDoubt,
+  OutlineTopic,
+  RecapSpeechRequest,
+  RecapSpeechResponse,
+  ReportEvent,
+  ResourceRequest,
+} from "@shared/api";
 import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
 import type { Level } from "@shared/level";
 import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
@@ -33,6 +43,8 @@ import {
   materialPrompt,
   outlinePrompt,
   resourcePrompt,
+  speechScriptPrompt,
+  SpeechScriptOutputSchema,
   topicPrompt,
   type PromptParts,
   type TopicOutput,
@@ -56,7 +68,7 @@ export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try askin
 const MORE_KEY_POINTS = "Return at least 3 key points.";
 const MAX_TOPICS = 6;
 
-const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000 } as const;
+const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, speech: 4_000 } as const;
 
 const now = (): number => Date.now();
 const wordCount = (text: string): number => text.trim().split(/\s+/).filter(Boolean).length;
@@ -242,6 +254,7 @@ async function runTopic(
   outlineTopic: OutlineTopic & { segmentIds: string[] },
   otherTitles: string[],
   joined: string,
+  language: LanguageProfile,
   deps: AnalysisDeps,
   signal: AbortSignal,
 ): Promise<TopicResult> {
@@ -251,6 +264,7 @@ async function runTopic(
     otherTopicTitles: otherTitles,
     segments: request.segments,
     material: request.material,
+    language,
   });
   const call = (extra: LlmContent[] = []) =>
     structured(deps, "topic", prompt, TopicOutputSchema, "medium", MAX_TOKENS.topic, signal, extra);
@@ -286,6 +300,7 @@ async function runTopic(
 async function runDoubts(
   request: AnalyseRequest,
   doubts: OutlineDoubt[],
+  language: LanguageProfile,
   deps: AnalysisDeps,
   signal: AbortSignal,
 ): Promise<Doubt[]> {
@@ -295,7 +310,13 @@ async function runDoubts(
     const out = await structured(
       deps,
       "doubts",
-      doubtsPrompt({ level: request.level, doubts: pending, segments: request.segments, material: request.material }),
+      doubtsPrompt({
+        level: request.level,
+        doubts: pending,
+        segments: request.segments,
+        material: request.material,
+        language,
+      }),
       DoubtsOutputSchema,
       "low",
       MAX_TOKENS.doubts,
@@ -320,6 +341,7 @@ export async function* analyseSession(
   const started = now();
   const joined = joinTranscript(request.segments);
   const words = wordCount(joined);
+  const language = languageProfile(request.segments);
   const internal = new AbortController();
   const onAbort = () => internal.abort();
   if (signal?.aborted) return;
@@ -395,6 +417,8 @@ export async function* analyseSession(
         topics: outlineTopics.length,
         doubts: outlineDoubts.length,
         doubtsDropped: dropped,
+        lang: language.mix[0]?.lang ?? "none",
+        langShare: language.mix[0]?.share ?? 0,
       });
     }
 
@@ -416,13 +440,13 @@ export async function* analyseSession(
     if (outlineDoubts.length > 0) {
       jobs.push(async () => {
         const t = now();
-        return { doubts: await runDoubts(request, outlineDoubts, deps, internal.signal), ms: now() - t };
+        return { doubts: await runDoubts(request, outlineDoubts, language, deps, internal.signal), ms: now() - t };
       });
     }
     const titles = outlineTopics.map((t) => t.title);
     for (const topic of outlineTopics) {
       jobs.push(async () => ({
-        topic: await runTopic(request, topic, titles.filter((t) => t !== topic.title), joined, deps, internal.signal),
+        topic: await runTopic(request, topic, titles.filter((t) => t !== topic.title), joined, language, deps, internal.signal),
       }));
     }
 
@@ -734,4 +758,81 @@ export async function* streamResourceText(
     internal.abort();
   }
   deps.log?.("resource.done", { kind: request.kind, chars, truncated, ms: now() - t });
+}
+
+// ------------------------------------------------------------------ recap speech script
+
+/**
+ * Which voice reads the recap, and whether its Hindi needs Devanagari first. The recap text itself decides when it
+ * holds Hindi or a non-Latin script; the session's measured mix decides between Latin-script languages (Spanish,
+ * French, ...), which the text alone cannot tell apart from English.
+ */
+export function recapVoice(request: RecapSpeechRequest): { lang: string; transliterate: boolean } {
+  const text = languageProfileOfText(request.paragraphs.flat().join(" "));
+  if (shareOf(text, "hi") >= MIN_LANGUAGE_SHARE) return { lang: "hi", transliterate: true };
+  const spoken = request.language?.mix[0];
+  if (spoken && spoken.lang !== "en" && spoken.share >= 0.5 && isRecapVoiceLang(spoken.lang)) {
+    return { lang: spoken.lang, transliterate: false };
+  }
+  const written = text.mix[0]?.lang;
+  return { lang: written && isRecapVoiceLang(written) ? written : "en", transliterate: false };
+}
+
+const latinWords = (text: string): string[] => (text.toLowerCase().match(/\p{Script=Latin}+/gu) ?? []);
+
+/**
+ * True when a rewritten sentence only re-spelled Hindi: every Latin-script word it keeps was in the original, and it
+ * did not balloon. Anything else (a translation, an added explanation) is discarded for the original sentence.
+ */
+export function isFaithfulRespelling(original: string, rewritten: string): boolean {
+  if (!rewritten.trim() || rewritten.length > original.length * 2 + 40) return false;
+  const had = new Set(latinWords(original));
+  return latinWords(rewritten).every((w) => had.has(w));
+}
+
+/**
+ * The recap as a speech script, sentence for sentence (POST /api/recap/speech). Paragraphs are rewritten in parallel;
+ * a paragraph whose rewrite fails or does not line up keeps its original sentences.
+ */
+export async function recapSpeechScript(
+  request: RecapSpeechRequest,
+  deps: AnalysisDeps,
+  signal?: AbortSignal,
+): Promise<RecapSpeechResponse> {
+  const t = now();
+  const { lang, transliterate } = recapVoice(request);
+  if (!transliterate) {
+    deps.log?.("recap.speech", { lang, paragraphs: request.paragraphs.length, rewritten: 0, ms: now() - t });
+    return { lang, paragraphs: request.paragraphs };
+  }
+  const paragraphs = request.paragraphs.map((p) => [...p]);
+  let rewritten = 0;
+  const jobs = request.paragraphs.map((sentences, i) => async (): Promise<void> => {
+    try {
+      const out = await structured(
+        deps,
+        "speech",
+        speechScriptPrompt(sentences),
+        SpeechScriptOutputSchema,
+        "low",
+        MAX_TOKENS.speech,
+        signal,
+      );
+      if (out.sentences.length !== sentences.length) return;
+      paragraphs[i] = sentences.map((original, j) => {
+        const next = out.sentences[j]!.trim();
+        if (!isFaithfulRespelling(original, next)) return original;
+        if (next !== original) rewritten++;
+        return next;
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      deps.log?.("recap.speech_failed", { paragraph: i, reason: failureReason(error) });
+    }
+  });
+  for await (const settled of pool(jobs, deps.concurrency ?? 4)) {
+    if (!settled.ok) throw settled.error;
+  }
+  deps.log?.("recap.speech", { lang, paragraphs: paragraphs.length, rewritten, ms: now() - t });
+  return { lang, paragraphs };
 }

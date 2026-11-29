@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ResourceRequest } from "@shared/api";
+import type { LanguageProfile } from "@shared/language";
 import type { Level } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
 import type { KeyPoint, Report, Topic } from "@shared/report";
-import type { RecapPlayerOptions } from "../audio/recap-player";
+import type { AudioPlayerOptions, RecapPlayerOptions } from "../audio/recap-player";
 import { useSessionController } from "../session/context";
 import { Sheet } from "./Sheet";
 import { announce } from "./announce";
@@ -21,10 +22,14 @@ interface Props {
   spec: ResourceSpec;
   level: Level;
   transcript: string;
+  /** The session's language mix, measured from its segments; resources are written in the same mix. */
+  language?: LanguageProfile;
   material: MaterialDigest | null;
   onClose: () => void;
   /** Tests inject a fake speechSynthesis; undefined uses the browser's. */
   speech?: RecapPlayerOptions | null;
+  /** Tests inject a fake audio element for the server voice; undefined uses the browser's. */
+  audio?: AudioPlayerOptions | null;
 }
 
 const COPY = {
@@ -69,7 +74,7 @@ function subtitleOf(spec: ResourceSpec): string | undefined {
 
 function toRequest(
   spec: ResourceSpec,
-  base: { level: Level; transcript: string; material: MaterialDigest | null },
+  base: { level: Level; transcript: string; material: MaterialDigest | null; language?: LanguageProfile },
 ): ResourceRequest {
   switch (spec.kind) {
     case "exam-answer":
@@ -93,9 +98,11 @@ export default function ResourceSheet({
   spec,
   level,
   transcript,
+  language,
   material,
   onClose,
   speech,
+  audio,
 }: Props) {
   const controller = useSessionController();
   const [text, setText] = useState("");
@@ -113,7 +120,7 @@ export default function ResourceSheet({
       let got = "";
       try {
         for await (const chunk of controller.streamResource(
-          toRequest(spec, { level, transcript, material }),
+          toRequest(spec, { level, transcript, material, ...(language ? { language } : {}) }),
           ac.signal,
         )) {
           if (!live) return;
@@ -123,7 +130,8 @@ export default function ResourceSheet({
         if (!live) return;
         if (!got.trim()) throw new Error("empty");
         setDone(true);
-        announce(copy.ready);
+        // The recap announces itself once its voice is ready (RecapView readyMessage), when Play works.
+        if (spec.kind !== "recap") announce(copy.ready);
       } catch {
         if (!live || ac.signal.aborted) return;
         setError(copy.fail);
@@ -133,7 +141,7 @@ export default function ResourceSheet({
       live = false;
       ac.abort();
     };
-  }, [controller, spec, level, transcript, material, attempt, copy]);
+  }, [controller, spec, level, transcript, language, material, attempt, copy]);
 
   function retry() {
     setText("");
@@ -169,7 +177,16 @@ export default function ResourceSheet({
       <PracticeFallback text={text} done={done} />
     );
   } else if (spec.kind === "recap" && done) {
-    body = <RecapView text={text} speech={speech} stopRef={stopRecap} />;
+    body = (
+      <RecapView
+        text={text}
+        language={language}
+        speech={speech}
+        audio={audio}
+        stopRef={stopRecap}
+        readyMessage={copy.ready}
+      />
+    );
   } else {
     body = (
       <p className="answer" aria-busy={!done}>

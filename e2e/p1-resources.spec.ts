@@ -63,6 +63,8 @@ test("recap streams text and offers Play", async ({ page }) => {
   const play = dialog.getByRole("button", { name: "Play" });
   const fallback = dialog.getByText("Your browser can't read this aloud");
   await expect(play.or(fallback)).toBeVisible({ timeout: 30_000 });
+  // The sample's voice is ready from its bundled speech script, without the network.
+  await expect(dialog.getByText("Getting the voice ready…")).toBeHidden({ timeout: 10_000 });
   expect((await dialog.innerText()).length).toBeGreaterThan(40);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

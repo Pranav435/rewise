@@ -5,7 +5,7 @@
  * `useSessionState()` in src/client/session/context.tsx (owned by the engine package).
  * UI component tests use a fake controller built against this interface.
  */
-import type { ConfigResponse, ResourceRequest } from "./api";
+import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "./api";
 import type { MaterialDigest } from "./material";
 import type { Report } from "./report";
 import type { SessionEvent, SessionState } from "./session";
@@ -87,4 +87,21 @@ export interface SessionController {
    * Throws an Error with a plain-language message on failure (offline, server error).
    */
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
+
+  /**
+   * Gets a finished recap ready to be read aloud: its speech script (one sentence for each displayed sentence, Hindi
+   * in Devanagari), the voice language, and the server voice's audio when one is configured (null otherwise, or when
+   * it fails: the phone's own voice then reads the speech script). Never rejects except on abort: with no network it
+   * resolves with the displayed text and no audio. The sample report never reaches the network.
+   */
+  prepareRecapVoice(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapVoice>;
+}
+
+export interface RecapVoice {
+  /** ISO 639-1 language of the voice, e.g. "hi" or "en". */
+  lang: string;
+  /** Same shape as the request's paragraphs. */
+  paragraphs: string[][];
+  /** The server voice reading the whole recap (MP3), or null for the phone's own voice. */
+  audio: Blob | null;
 }

@@ -5,7 +5,7 @@
 // every build (package.json "build") as well as before dev/preview.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-const KEYS = ["DEEPGRAM_API_KEY", "AI_MODEL", "FORCE_MOCK"];
+const KEYS = ["DEEPGRAM_API_KEY", "AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION", "AI_MODEL", "FORCE_MOCK"];
 const vars = new Map<string, string>();
 
 if (existsSync(".env")) {

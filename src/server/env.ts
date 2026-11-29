@@ -8,6 +8,10 @@ export interface Env {
   LLM_RATE_LIMIT?: RateLimit;
   /** Per-IP limit on Deepgram token minting. */
   SPEECH_RATE_LIMIT?: RateLimit;
+  /** Azure AI Speech key for the recap voice (free F0 tier). Blank: the phone's own voice reads the recap. */
+  AZURE_SPEECH_KEY?: string;
+  /** Region of that Speech resource, e.g. "centralindia". */
+  AZURE_SPEECH_REGION?: string;
   /** "1" forces mock mode for every provider. */
   FORCE_MOCK?: string;
 }

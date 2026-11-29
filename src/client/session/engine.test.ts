@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api";
+import { ApiRequestError } from "../api/errors";
 import type { ReportEvent } from "@shared/api";
 import { MAX_SESSION_MS } from "@shared/config";
 import type { Report } from "@shared/report";
@@ -29,7 +30,7 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; recapSpeech?: ApiClient["recapSpeech"]; recapAudio?: ApiClient["recapAudio"]; voice?: "live" | "device"; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
   const repo = opts.repo ?? createIdbRepository(new IDBFactory(), "t" + Math.random());
   const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
   const stream = { getTracks: () => [] } as unknown as MediaStream;
@@ -45,11 +46,13 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const analyseCalls: unknown[] = [];
   let n = 0;
   const api: ApiClient = {
-    getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
+    getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", voice: opts.voice, maxSessionMs: MAX_SESSION_MS }; },
     mintSpeechToken: async () => { throw new Error("no"); },
     uploadMaterial: opts.upload ?? (async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 })),
     attachLinkMaterial: opts.link ?? (async (url) => ({ id: "m2", kind: "link", fileName: "example.com", url, title: "Linked notes", topics: [], facts: [], pages: null })),
     streamResource: async function* () { yield "from-api"; },
+    recapSpeech: opts.recapSpeech ?? (async (req) => ({ lang: "hi", paragraphs: req.paragraphs })),
+    recapAudio: opts.recapAudio ?? (async () => { throw new ApiRequestError("voice_unavailable", "No server voice is configured.", false); }),
     analyse:
       opts.analyse ??
       (async function* (req) {
@@ -831,5 +834,62 @@ describe("session engine", () => {
     await toReport(h);
     await vi.waitFor(async () => expect((await h.repo.getReport(h.controller.getState().sessionId as string))).not.toBeNull());
     await vi.waitFor(() => expect(listener.mock.calls.length).toBeGreaterThan(0));
+  });
+});
+
+describe("recap voice", () => {
+  const paragraphs = [["Ye core idea hai.", "Well done."]];
+  const script = [["ये core idea है.", "Well done."]];
+  const mp3 = new Blob([new Uint8Array([1])], { type: "audio/mpeg" });
+
+  it("gets the speech script, then the server voice's recording", async () => {
+    const audioCalls: unknown[] = [];
+    const h = setup({
+      voice: "live",
+      recapSpeech: async () => ({ lang: "hi", paragraphs: script }),
+      recapAudio: async (req) => (audioCalls.push(req), mp3),
+    });
+    await h.controller.ready;
+    expect(await h.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "hi", paragraphs: script, audio: mp3 });
+    expect(audioCalls).toEqual([{ lang: "hi", paragraphs: script }]);
+  });
+
+  it("asks for no recording when the server has no voice, and survives one that fails", async () => {
+    const recapAudio = vi.fn(async () => mp3);
+    const h = setup({ voice: "device", recapSpeech: async () => ({ lang: "hi", paragraphs: script }), recapAudio });
+    await h.controller.ready;
+    expect(await h.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "hi", paragraphs: script, audio: null });
+    expect(recapAudio).not.toHaveBeenCalled();
+
+    const failing = setup({
+      voice: "live",
+      recapSpeech: async () => ({ lang: "hi", paragraphs: script }),
+      recapAudio: async () => { throw new ApiRequestError("rate_limited", "busy", true); },
+    });
+    await failing.controller.ready;
+    expect(await failing.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "hi", paragraphs: script, audio: null });
+  });
+
+  it("a failed or misaligned speech script falls back to the shown text in English", async () => {
+    const offline = setup({ recapSpeech: async () => { throw new ApiRequestError("upstream_unavailable", "offline", true); } });
+    await offline.controller.ready;
+    expect(await offline.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "en", paragraphs, audio: null });
+
+    const short = setup({ recapSpeech: async () => ({ lang: "hi", paragraphs: [["एक."]] }) });
+    await short.controller.ready;
+    expect(await short.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "en", paragraphs, audio: null });
+  });
+
+  it("the sample report reads its canned speech script and never reaches the network", async () => {
+    const recapSpeech = vi.fn(async () => ({ lang: "hi", paragraphs: script }));
+    const h = setup({ recapSpeech });
+    h.deps.loadSampleResource = async (file) => (file === "g01-recap.speech.txt" ? "ये core idea है. Well done." : null);
+    await h.controller.ready;
+    h.controller.openSampleReport();
+    await h.waitStatus("report");
+    expect(await h.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "hi", paragraphs: script, audio: null });
+    h.deps.loadSampleResource = async () => null;
+    expect(await h.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "en", paragraphs, audio: null });
+    expect(recapSpeech).not.toHaveBeenCalled();
   });
 });

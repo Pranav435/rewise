@@ -24,6 +24,10 @@ _Avoid_: Dropout, silence
 A question the student parks mid-session by saying "doubt", answered in the report.
 _Avoid_: Query, question (on its own), flag
 
+**Language mix**:
+Which languages a student speaks in a session and in what proportion, measured from the transcript (`LanguageProfile` in code). Every explanation Rewise writes for them uses the same mix.
+_Avoid_: Dialect, locale
+
 **Level**:
 The student's class (Class 6 to 12) or College, which sets how deep a complete explanation must go.
 _Avoid_: Grade, standard, difficulty
@@ -98,7 +102,7 @@ A few questions on only the key points the student missed or got wrong.
 _Avoid_: Quiz, test
 
 **Audio recap**:
-A spoken two-minute run-through of the report.
+A spoken two-minute run-through of the report, read by a neural voice (or the phone's own voice) from a speech script that spells the Hindi in Devanagari.
 _Avoid_: Summary, podcast
 
 **Material**:

@@ -1,0 +1,103 @@
+import { describe, expect, test } from "vitest";
+import type { ResourceRequest } from "@shared/api";
+import type { Topic } from "@shared/report";
+import { languageProfileOfText } from "../../core/language";
+import { doubtsPrompt, languageRule, resourcePrompt, speechScriptPrompt, topicPrompt } from "./prompts";
+import { segmentsFromLines } from "./test-helpers";
+
+const ENGLISH = "Photosynthesis is how green plants use sunlight to make glucose from carbon dioxide and water, and oxygen is released.";
+const HINGLISH =
+  "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai, and the oxygen goes out through the roots. Doubt: stomata kya karte hain?";
+
+const promptText = (p: { system: string; content: Array<{ type: string; text?: string }> }) =>
+  [p.system, ...p.content.map((c) => c.text ?? "")].join("\n");
+
+describe("languageRule", () => {
+  test("English only forbids Hindi words outright", () => {
+    const rule = languageRule(languageProfileOfText(ENGLISH));
+    expect(rule).toContain("English only");
+    expect(rule).toMatch(/Do not add any Hindi or Hinglish words/);
+  });
+
+  test("a mix states the measured proportion and asks to match it, Hindi in Roman script", () => {
+    const rule = languageRule(languageProfileOfText(HINGLISH));
+    expect(rule).toContain("about 60% English, 40% Hindi");
+    expect(rule).toMatch(/Write mainly in English, with a good amount of Hindi \(about 40% of the words\)/);
+    expect(rule).toMatch(/do not write more or less of either language than they used/);
+    expect(rule).toContain('A sentence in their mix sounds like: "You explained the core idea well, bas chlorophyll ka role miss ho gaya');
+    expect(rule).toMatch(/Roman script.*never in Devanagari/);
+  });
+
+  test("an even mix says so", () => {
+    const rule = languageRule({ words: 100, mix: [{ lang: "hi", share: 0.52 }, { lang: "en", share: 0.48 }] });
+    expect(rule).toMatch(/Mix Hindi and English about equally/);
+  });
+
+  test("mostly one language keeps the other to a word or phrase here and there", () => {
+    const rule = languageRule({ words: 100, mix: [{ lang: "en", share: 0.85 }, { lang: "hi", share: 0.15 }] });
+    expect(rule).toMatch(/Write mostly in English, with Hindi only where they would use it/);
+    expect(rule).toContain("about 15% of the words");
+  });
+
+  test("Hindi only, another language, and too little speech", () => {
+    expect(languageRule({ words: 50, mix: [{ lang: "hi", share: 1 }] })).toMatch(/Write in Hindi, keeping only the English technical terms/);
+    expect(languageRule({ words: 50, mix: [{ lang: "es", share: 1 }] })).toMatch(/Write in Spanish/);
+    expect(languageRule({ words: 3, mix: [{ lang: "hi", share: 1 }] })).toMatch(/too little speech to tell/);
+  });
+});
+
+const topic: Topic = {
+  id: "t1",
+  title: "Photosynthesis",
+  band: "getting-there",
+  fill: 0.5,
+  keyPoints: [
+    { id: "t1-k1", statement: "Chlorophyll absorbs light.", importance: "core", source: "general", verdict: "missed", evidence: null, correction: null },
+  ],
+} as unknown as Topic;
+
+describe("prompts carry the student's language rule", () => {
+  test("gap fix: from the transcript when the phone sent no profile, and the phone's profile wins when sent", () => {
+    const base = { kind: "gap-fix", topic, keyPointId: "t1-k1", level: "class-10", material: null } as const;
+    const english = promptText(resourcePrompt({ ...base, transcript: ENGLISH } as ResourceRequest));
+    expect(english).toContain("English only");
+    expect(english).not.toMatch(/natural Hinglish with English technical terms if they spoke Hinglish/);
+
+    const sent = promptText(
+      resourcePrompt({ ...base, transcript: ENGLISH, language: { words: 40, mix: [{ lang: "hi", share: 0.5 }, { lang: "en", share: 0.5 }] } } as ResourceRequest),
+    );
+    expect(sent).toMatch(/about 50% Hindi, 50% English/);
+  });
+
+  test("recap gets the rule and a transcript excerpt", () => {
+    const p = promptText(
+      resourcePrompt({
+        kind: "recap",
+        report: { topics: [topic], doubts: [] },
+        level: "class-10",
+        transcript: ENGLISH,
+        material: null,
+      } as unknown as ResourceRequest),
+    );
+    expect(p).toContain("English only");
+    expect(p).toContain(`How the student speaks (transcript excerpt):\n${ENGLISH}`);
+  });
+
+  test("topic verdicts and doubt answers", () => {
+    const segments = segmentsFromLines([ENGLISH]);
+    const language = languageProfileOfText(ENGLISH);
+    const t = promptText(
+      topicPrompt({ level: "class-10", topic: { id: "t1", title: "Photosynthesis", segmentIds: ["s0"] }, otherTopicTitles: [], segments, material: null, language }),
+    );
+    expect(t).toContain("English only");
+    const d = promptText(
+      doubtsPrompt({ level: "class-10", doubts: [{ id: "d1", question: "Why?", quote: "doubt why", topicId: null }], segments, material: null, language }),
+    );
+    expect(d).toContain("English only");
+  });
+});
+
+test("speech script prompt sends the sentences as a JSON array under its heading", () => {
+  const p = speechScriptPrompt(["Ye core idea hai.", "Well done."]);
+  expect(p.content[0]).toEqual({ type: "text", text: 'Sentences (JSON array):\n["Ye core idea hai.","Well done."]' });
+});

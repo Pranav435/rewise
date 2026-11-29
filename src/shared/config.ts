@@ -42,3 +42,8 @@ export const DOUBT_VIBRATE_MS = 30;
 
 /** Exam-ready answer limit (AC7). */
 export const EXAM_ANSWER_MAX_WORDS = 200;
+
+/** Recap voice (POST /api/recap/*): the phone splits sentences at 220 characters; this leaves headroom. */
+export const RECAP_MAX_SENTENCE_CHARS = 400;
+/** A two-minute recap is about 1,800 characters; anything far longer is not a recap. */
+export const RECAP_MAX_CHARS = 6000;

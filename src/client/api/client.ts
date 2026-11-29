@@ -8,10 +8,14 @@ import {
   ApiErrorSchema,
   ConfigResponseSchema,
   MaterialResponseSchema,
+  RecapSpeechResponseSchema,
   ReportEventSchema,
   SpeechTokenResponseSchema,
   type AnalyseRequest,
   type ConfigResponse,
+  type RecapAudioRequest,
+  type RecapSpeechRequest,
+  type RecapSpeechResponse,
   type ReportEvent,
   type ResourceRequest,
   type SpeechTokenResponse,
@@ -28,6 +32,10 @@ export interface ApiClient {
   uploadMaterial(file: File, sessionId: string, level: Level): Promise<MaterialDigest>;
   attachLinkMaterial(url: string, sessionId: string, level: Level): Promise<MaterialDigest>;
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
+  /** The recap as a speech script (Hindi in Devanagari) and the language of the voice that should read it. */
+  recapSpeech(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapSpeechResponse>;
+  /** The recap read by the server voice, as MP3. Rejects with voice_unavailable when none is configured. */
+  recapAudio(request: RecapAudioRequest, signal?: AbortSignal): Promise<Blob>;
 }
 
 const OFFLINE_MESSAGE = "You seem to be offline. Your session is saved and will be analysed when you are back online.";
@@ -99,6 +107,15 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
     async attachLinkMaterial(url, sessionId, level) {
       const { digest } = await json(API_ROUTES.materialLink, post({ url, sessionId, level }), MaterialResponseSchema);
       return digest;
+    },
+
+    recapSpeech: (request, signal) => json(API_ROUTES.recapSpeech, post(request, signal), RecapSpeechResponseSchema),
+
+    async recapAudio(request, signal) {
+      const res = await call(API_ROUTES.recapAudio, post(request, signal));
+      const blob = await res.blob();
+      if (blob.size === 0) throw new ApiRequestError("upstream_unavailable", "The voice sent no audio.", true);
+      return blob.type ? blob : new Blob([blob], { type: "audio/mpeg" });
     },
 
     async *streamResource(request, signal) {

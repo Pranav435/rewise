@@ -1,8 +1,14 @@
 import { describe, expect, test } from "vitest";
+import sampleRecap from "../../../fixtures/resources/g01-recap.txt?raw";
+import sampleRecapSpeech from "../../../fixtures/resources/g01-recap.speech.txt?raw";
 import {
+  createAudioRecapPlayer,
   createRecapPlayer,
   pickVoice,
+  sentenceEnds,
+  splitParagraphs,
   splitSentences,
+  type AudioLike,
   type SpeechSynthLike,
   type UtteranceLike,
   type VoiceLike,
@@ -55,13 +61,24 @@ describe("splitSentences", () => {
 });
 
 describe("pickVoice", () => {
-  test("prefers en-IN, then hi-IN, then the default", () => {
+  test("prefers the language's Indian locale, then any locale of it, else null", () => {
     const us = { lang: "en-US" };
     const hi = { lang: "hi-IN" };
     const en = { lang: "en_IN" };
     expect(pickVoice([us, hi, en])).toBe(en);
-    expect(pickVoice([us, hi])).toBe(hi);
-    expect(pickVoice([us])).toBeNull();
+    expect(pickVoice([us, hi])).toBe(us);
+    expect(pickVoice([hi])).toBeNull();
+    expect(pickVoice([us, hi, en], "hi")).toBe(hi);
+    expect(pickVoice([us, en], "hi")).toBeNull();
+  });
+
+  test("within a locale, natural network voices beat robotic local ones", () => {
+    const compact = { lang: "hi-IN", name: "Lekha (Compact)", localService: true };
+    const plain = { lang: "hi-IN", name: "Lekha", localService: true };
+    const google = { lang: "hi-IN", name: "Google हिन्दी", localService: false };
+    expect(pickVoice([compact, plain], "hi")).toBe(plain);
+    expect(pickVoice([compact, plain, google], "hi")).toBe(google);
+    expect(pickVoice([{ lang: "hi-IN", name: "Lekha (Enhanced)" }, plain], "hi")?.name).toBe("Lekha (Enhanced)");
   });
 });
 
@@ -160,4 +177,126 @@ describe("recap player", () => {
       3,
     );
   });
+});
+
+describe("speech script on the phone's voice", () => {
+  const SHOWN = "Ye core idea hai. Well done.";
+  const SCRIPT = { lang: "hi", sentences: ["ये core idea है.", "Well done."] };
+
+  test("a Hindi voice reads the Devanagari script", () => {
+    const f = fakeSynth([{ lang: "en-IN" }, { lang: "hi-IN", name: "Google हिन्दी", localService: false }]);
+    createRecapPlayer(SHOWN, f, SCRIPT).play();
+    expect(f.spoken.map((u) => u.text)).toEqual(SCRIPT.sentences);
+    expect(f.spoken[0]!.lang).toBe("hi-IN");
+  });
+
+  test("a phone without a Hindi voice reads the shown text in English", () => {
+    const f = fakeSynth([{ lang: "en-IN", name: "Rishi" }]);
+    createRecapPlayer(SHOWN, f, SCRIPT).play();
+    expect(f.spoken.map((u) => u.text)).toEqual(["Ye core idea hai.", "Well done."]);
+    expect(f.spoken[0]!.lang).toBe("en-IN");
+  });
+
+  test("a script that does not line up with the shown sentences is ignored", () => {
+    const f = fakeSynth([{ lang: "hi-IN" }]);
+    createRecapPlayer(SHOWN, f, { lang: "hi", sentences: ["एक."] }).play();
+    expect(f.spoken.map((u) => u.text)).toEqual(["Ye core idea hai.", "Well done."]);
+  });
+});
+
+function fakeAudio() {
+  const handlers = new Map<string, Set<() => void>>();
+  const log: string[] = [];
+  const audio: AudioLike & { fire(type: string): void; duration: number } = {
+    src: "",
+    preload: "",
+    currentTime: 0,
+    duration: Number.NaN,
+    ended: false,
+    play: () => (log.push("play"), Promise.resolve()),
+    pause: () => void log.push("pause"),
+    load: () => void log.push("load"),
+    removeAttribute: (name) => void log.push(`remove ${name}`),
+    addEventListener: (t, l) => void (handlers.get(t) ?? handlers.set(t, new Set()).get(t)!).add(l),
+    removeEventListener: (t, l) => void handlers.get(t)?.delete(l),
+    fire: (t) => handlers.get(t)?.forEach((l) => l()),
+  };
+  const urls: string[] = [];
+  const options = {
+    createAudio: () => audio,
+    createUrl: () => (urls.push("blob:1"), "blob:1"),
+    revokeUrl: (u: string) => void log.push(`revoke ${u}`),
+  };
+  return { audio, options, log, urls, handlers };
+}
+
+describe("server voice player", () => {
+  const SHOWN = "Pehli baat. Doosri baat. Teesri baat.";
+  const blob = new Blob([new Uint8Array([1])], { type: "audio/mpeg" });
+
+  test("creating it touches nothing; the first play makes the element inside the tap", () => {
+    const a = fakeAudio();
+    const p = createAudioRecapPlayer(SHOWN, [], blob, a.options);
+    expect(a.urls).toHaveLength(0);
+    p.play();
+    expect(a.audio.src).toBe("blob:1");
+    expect(a.log).toEqual(["play"]);
+    expect(p.getSnapshot()).toEqual({ state: "playing", index: 0 });
+  });
+
+  test("highlights by playback position, pauses, resumes, ends", () => {
+    const a = fakeAudio();
+    const p = createAudioRecapPlayer(SHOWN, ["एक.", "दो.", "तीन."], blob, a.options);
+    p.play();
+    a.audio.duration = 30;
+    a.audio.currentTime = 15;
+    a.audio.fire("timeupdate");
+    expect(p.getSnapshot().index).toBe(1);
+    p.pause();
+    expect(p.getSnapshot()).toEqual({ state: "paused", index: 1 });
+    p.play();
+    expect(p.getSnapshot()).toEqual({ state: "playing", index: 1 });
+    a.audio.fire("ended");
+    expect(p.getSnapshot()).toEqual({ state: "idle", index: -1 });
+  });
+
+  test("a pause from the system shows as paused; stop rewinds; dispose releases and a later play works again", () => {
+    const a = fakeAudio();
+    const p = createAudioRecapPlayer(SHOWN, [], blob, a.options);
+    p.play();
+    a.audio.fire("pause");
+    expect(p.getSnapshot().state).toBe("paused");
+    a.audio.currentTime = 12;
+    p.stop();
+    expect(a.audio.currentTime).toBe(0);
+    expect(p.getSnapshot().state).toBe("idle");
+    p.dispose();
+    expect(a.log).toContain("revoke blob:1");
+    expect([...a.handlers.values()].every((h) => h.size === 0)).toBe(true);
+    p.play();
+    expect(a.urls).toHaveLength(2);
+  });
+
+  test("a refused play() goes back to idle", async () => {
+    const a = fakeAudio();
+    a.audio.play = () => Promise.reject(new Error("NotAllowedError"));
+    const p = createAudioRecapPlayer(SHOWN, [], blob, a.options);
+    p.play();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(p.getSnapshot().state).toBe("idle");
+  });
+
+  test("sentence ends grow with the length of each sentence", () => {
+    const ends = sentenceEnds(["a".repeat(8), "a".repeat(28)]);
+    expect(ends[0]).toBeCloseTo(20 / 60);
+    expect(ends[1]).toBe(1);
+  });
+});
+
+test("the sample recap's speech script lines up with its text, sentence for sentence", () => {
+  const shown = splitParagraphs(sampleRecap);
+  const spoken = splitParagraphs(sampleRecapSpeech);
+  expect(spoken.map((p) => p.length)).toEqual(shown.map((p) => p.length));
+  expect(spoken.flat().join(" ")).toMatch(/[\u0900-\u097F]/);
 });

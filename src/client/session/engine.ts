@@ -5,10 +5,10 @@
  * recovery and material attachment. Everything impure is injected (`EngineDeps`) so the whole
  * thing runs in node with fakes.
  */
-import type { AnalyseRequest, ConfigResponse, ResourceRequest } from "@shared/api";
+import type { AnalyseRequest, ConfigResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
 import { DOUBT_VIBRATE_MS } from "@shared/config";
 import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
-import type { MaterialAttachState, SessionController } from "@shared/controller";
+import type { MaterialAttachState, RecapVoice, SessionController } from "@shared/controller";
 import type { MaterialDigest } from "@shared/material";
 import type { Gap, Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
@@ -28,7 +28,8 @@ import { normaliseLinkInput } from "../api/link";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import type { WakeLockController } from "../capture/wake-lock";
 import { sessionReducer } from "./reducer";
-import { sampleResourceFile } from "./sample-resources";
+import { SAMPLE_RECAP_SPEECH_FILE, sampleResourceFile } from "./sample-resources";
+import { splitParagraphs } from "../audio/recap-player";
 
 export interface EngineDeps {
   repo: StudyRepository;
@@ -783,6 +784,37 @@ export function createSessionController(deps: EngineDeps): EngineController {
     }
   }
 
+  /** True when `b` has as many paragraphs as `a`, each with as many sentences. */
+  const sameShape = (a: readonly string[][], b: readonly string[][]): boolean =>
+    a.length === b.length && a.every((p, i) => p.length === b[i]?.length);
+
+  async function prepareRecapVoice(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapVoice> {
+    const asShown: RecapVoice = { lang: "en", paragraphs: request.paragraphs, audio: null };
+    if (isSample()) {
+      const text = await deps.loadSampleResource(SAMPLE_RECAP_SPEECH_FILE).catch(() => null);
+      const paragraphs = text ? splitParagraphs(text) : [];
+      return sameShape(request.paragraphs, paragraphs) ? { lang: "hi", paragraphs, audio: null } : asShown;
+    }
+    let lang: string;
+    let paragraphs: string[][];
+    try {
+      ({ lang, paragraphs } = await deps.api.recapSpeech(request, signal));
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      deps.log("recap speech script failed", e);
+      return asShown;
+    }
+    if (!sameShape(request.paragraphs, paragraphs)) return asShown;
+    if (config?.voice === "device") return { lang, paragraphs, audio: null };
+    try {
+      return { lang, paragraphs, audio: await deps.api.recapAudio({ lang, paragraphs }, signal) };
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      if (toApiError(e).error !== "voice_unavailable") deps.log("recap audio failed", e);
+      return { lang, paragraphs, audio: null };
+    }
+  }
+
   // ------------------------------------------------------------------ controller
 
   return {
@@ -942,5 +974,6 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
 
     streamResource,
+    prepareRecapVoice,
   };
 }

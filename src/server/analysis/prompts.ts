@@ -15,6 +15,8 @@ import type { Segment } from "@shared/segment";
 import type { OutlineDoubt, OutlineTopic, ResourceRequest } from "@shared/api";
 import type { Report, Topic } from "@shared/report";
 import { EXAM_ANSWER_MAX_WORDS } from "@shared/config";
+import { MIN_PROFILE_WORDS, languageName, type LanguageProfile } from "@shared/language";
+import { languageProfileOfText } from "../../core/language";
 
 export interface PromptParts {
   system: string;
@@ -35,7 +37,7 @@ const LEVEL_GUIDE: Readonly<Record<Level, string>> = {
 };
 
 const ABOUT_THE_TRANSCRIPT = `About the transcript:
-- It is a student in India studying out loud, usually mixing Hindi and English inside one sentence (Hinglish). Hindi may appear in Roman script or in Devanagari.
+- It is a student in India studying out loud. They may speak only English, only Hindi, or mix Hindi and English inside one sentence (Hinglish), and now and then another language. Hindi may appear in Roman script or in Devanagari.
 - It comes from automatic speech recognition, so it contains recognition errors: technical words split or misheard (for example "mighty Kondria" for mitochondria, "80 P" for ATP, "glue coz" for glucose, "carbon die oxide"), wrong homophones, and missing punctuation. Read every garbled word generously as the word the student most likely said.
 - Recognition often splits one word in two. When the first piece is a prefix that flips the meaning ("an", "un", "in", "non", "dis", "de"), read the joined word, and judge what the rest of the sentence shows the student meant.
 - It is informal speech: fillers, repetitions, false starts, self-corrections. When the student corrects themselves, judge the corrected version.
@@ -75,6 +77,65 @@ function syllabusCeiling(level: Level): string {
 function levelLine(level: Level): string {
   return `Student level: ${LEVEL_LABELS[level]}. Judge completeness at ${LEVEL_GUIDE[level]} ${syllabusCeiling(level)}`;
 }
+
+const percent = (share: number): number => Math.max(5, Math.round(share * 20) * 5);
+
+/**
+ * How the student speaks, measured from their transcript (src/core/language.ts), as a writing rule for every text the
+ * student reads in their own mix: corrections, doubt answers, gap fixes and the recap. Measured 2026-11-29: told only
+ * "the student's own language mix" next to Hinglish examples, gpt-oss-120b answered English-only students in Hinglish.
+ */
+export function languageRule(profile: LanguageProfile): string {
+  const head = "How the student speaks (measured from their transcript):";
+  if (profile.words < MIN_PROFILE_WORDS || profile.mix.length === 0) {
+    return `${head} too little speech to tell. Write in plain English, unless the transcript shows they speak another language; then write the way they do.`;
+  }
+  const hindi = profile.mix.some((m) => m.lang === "hi");
+  const otherScripts = profile.mix.some((m) => !["hi", "en", "es", "fr", "de", "pt", "it", "nl"].includes(m.lang));
+  const script = [
+    hindi ? 'Write Hindi in Roman script, the way Hinglish is typed ("kyunki", "hota hai"), never in Devanagari.' : "",
+    otherScripts ? "Write any other language in its usual script." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const [first, second, ...rest] = profile.mix;
+  if (!first) return head;
+  if (!second) {
+    if (first.lang === "en") {
+      return `${head} English only. Write entirely in English. Do not add any Hindi or Hinglish words or phrases, not even friendly ones such as "dekho", "yaar", "samjho", "chalo" or "accha".`;
+    }
+    const name = languageName(first.lang);
+    return `${head} ${name}, with hardly any English. Write in ${name}, keeping only the English technical terms they used themselves (such as the names of processes and parts). ${script}`.trim();
+  }
+  const a = languageName(first.lang);
+  const b = languageName(second.lang);
+  const mix = profile.mix.map((m) => `${percent(m.share)}% ${languageName(m.lang)}`).join(", ");
+  const others = rest.length ? ` Use ${rest.map((m) => languageName(m.lang)).join(" and ")} only as much as they did.` : "";
+  const hinglish = new Set([first.lang, second.lang]).has("hi") && new Set([first.lang, second.lang]).has("en");
+  const bucket = first.share >= 0.75 ? "mostly" : first.share >= 0.58 ? "mainly" : "even";
+  const example = hinglish ? ` A sentence in their mix sounds like: "${HINGLISH_EXAMPLES[first.lang === "hi" ? `hi-${bucket}` : `en-${bucket}`]}"` : "";
+  const balance =
+    first.share >= 0.75
+      ? `Write mostly in ${a}, with ${b} only where they would use it: a word or a short phrase here and there, about ${percent(second.share)}% of the words.`
+      : first.share >= 0.58
+        ? `Write mainly in ${a}, with a good amount of ${b} (about ${percent(second.share)}% of the words), switching inside sentences the way they do.`
+        : `Mix ${a} and ${b} about equally, switching inside sentences the way they do.`;
+  return `${head} about ${mix}. ${balance}${others}${example} Match their balance in every sentence you write, not just a few: do not write more or less of either language than they used. ${script}`.trim();
+}
+
+/** One sentence at each Hindi-English balance, so "40% Hindi" means something concrete to the model. */
+const HINGLISH_EXAMPLES: Readonly<Record<string, string>> = {
+  "en-mostly": "You explained the core idea well, but the role of chlorophyll was missing, toh woh yaad rakhna.",
+  "en-mainly": "You explained the core idea well, bas chlorophyll ka role miss ho gaya, so add it next time.",
+  "en-even": "Tumne core idea sahi explain kiya, bas chlorophyll ka role miss ho gaya.",
+  "hi-even": "Tumne core idea sahi explain kiya, bas chlorophyll ka role miss ho gaya.",
+  "hi-mainly": "Tumne core idea bahut achhe se samjhaya, bas chlorophyll ka role reh gaya, usko yaad rakhna.",
+  "hi-mostly": "Tumne mool baat bahut achhe se samjhai, bas chlorophyll waali baat reh gayi, usko zaroor yaad rakhna.",
+};
+
+/** The report data is in English; without this the model drifts into English whatever the student speaks. */
+const DATA_IS_ENGLISH =
+  'The key points and report below are written in English because they are data for you, not because of how the student speaks: write in the mix that "How the student speaks" describes.';
 
 export function formatTranscript(segments: readonly Pick<Segment, "id" | "text">[]): string {
   return segments
@@ -166,7 +227,7 @@ export const TopicKeyPointOutputSchema = z.object({
   correction: z
     .string()
     .nullable()
-    .describe("Only for wrong: the right version in one or two sentences, in the student's own language mix, Roman script. Null otherwise."),
+    .describe('Only for wrong: the right version in one or two sentences, in the language mix that "How the student speaks" describes. Null otherwise.'),
 });
 export const TopicOutputSchema = z.object({ keyPoints: z.array(TopicKeyPointOutputSchema) });
 export type TopicOutput = z.infer<typeof TopicOutputSchema>;
@@ -177,6 +238,7 @@ export function topicPrompt(input: {
   otherTopicTitles: readonly string[];
   segments: readonly Segment[];
   material: MaterialDigest | null;
+  language: LanguageProfile;
 }): PromptParts {
   const system = `You are the examiner inside Rewise, an app where a student studies out loud and gets feedback only after they stop. You check how well the student explained ONE topic, the way a kind, fair, expert teacher would.
 
@@ -211,7 +273,7 @@ The rules for wrong are strict, because a false "wrong" is the most harmful mist
 Step 3. Fill in each field.
 - rationale: at most 30 words comparing what they said with the reference. Write it before deciding the verdict.
 - evidence: for solid, partial and wrong, copy the student's exact words from the transcript that the verdict rests on: one contiguous span of 3 to 25 words, verbatim, with the same spelling, script, punctuation and recognition errors, and without the "[s1]" segment ids. Code checks that it is an exact substring of the transcript and discards the verdict if it is not, so never paraphrase, translate or fix it. For wrong, quote the false claim itself. For missed, null.
-- correction: only for wrong. One or two sentences stating the right version, written in the student's own language mix in Roman script, the way a friendly teacher would say it to them (for example "Oxygen roots se nahi nikalti, wo leaves ke stomata se bahar jaati hai."). If the student spoke only English, write it in English. Null for every other verdict.
+- correction: only for wrong. One or two sentences stating the right version, the way a friendly teacher would say it to them, in the language mix that "How the student speaks" describes: the same languages, in about the same proportion. For a student who mixes Hindi and English about equally: "Oxygen roots se nahi nikalti, wo leaves ke stomata se bahar jaati hai." For a student who speaks English only: "Oxygen does not leave through the roots; it leaves through the stomata in the leaves." Null for every other verdict.
 
 Return only the structured output.`;
 
@@ -222,6 +284,7 @@ Return only the structured output.`;
       {
         type: "text",
         text: `${levelLine(input.level)}
+${languageRule(input.language)}
 
 Topic to check: "${input.topic.title}"
 Segments mainly about this topic: ${[...topicSegments].join(", ") || "(none listed)"}
@@ -242,7 +305,7 @@ export const DoubtsOutputSchema = z.object({
   answers: z.array(
     z.object({
       doubtId: z.string(),
-      answer: z.string().describe("2 to 4 sentences, in the student's own language mix, Roman script"),
+      answer: z.string().describe('2 to 4 sentences, in the language mix that "How the student speaks" describes'),
     }),
   ),
 });
@@ -253,6 +316,7 @@ export function doubtsPrompt(input: {
   doubts: readonly OutlineDoubt[];
   segments: readonly Segment[];
   material: MaterialDigest | null;
+  language: LanguageProfile;
 }): PromptParts {
   const system = `You answer the doubts a student parked while studying out loud in Rewise. They asked these questions mid-session and are reading the answers now, after they stopped.
 
@@ -261,7 +325,7 @@ ${ABOUT_THE_TRANSCRIPT}
 How to answer each doubt:
 - Answer the actual question directly in the first sentence, then add one or two sentences that make it stick (a reason, a simple example, or how it connects to what they were studying). 2 to 4 sentences in total.
 - Pitch it at the student's level. Be accurate.
-- Write in the same language mix the student uses, in Roman script: if they speak Hinglish, answer in natural Hinglish with English technical terms; if they speak English, answer in English. Never use Devanagari.
+- Write in the language mix that "How the student speaks" describes: the same languages, in about the same proportion. A student who speaks English only gets plain English; a student who mixes Hindi and English gets natural Hinglish in Roman script with English technical terms. Never write Devanagari.
 - Where the attached material covers the question, follow the material.
 - No greetings, no "great question", no markdown.
 
@@ -274,6 +338,7 @@ Return one answer per doubt id, as structured output.`;
       {
         type: "text",
         text: `${levelLine(input.level)}
+${languageRule(input.language)}
 
 Doubts to answer:
 ${doubtList}
@@ -342,6 +407,7 @@ const PLAIN_TEXT_RULES = `Output plain text only: no markdown symbols (#, *, **,
 
 export function resourcePrompt(request: ResourceRequest): PromptParts {
   const materialText = formatMaterial(request.material);
+  const language = languageRule(request.language ?? languageProfileOfText(request.transcript));
   switch (request.kind) {
     case "exam-answer": {
       const system = `You turn a student's spoken explanation into an exam-ready written answer for Rewise.
@@ -378,7 +444,8 @@ ${request.transcript || "(transcript not available; build the answer from the ke
       const system = `You write a short gap fix for a student in Rewise: a friendly explanation of one thing they missed, left incomplete, or got wrong while studying out loud.
 - 3 to 5 sentences. Explain the idea simply, give one everyday example or memory hook, and end with the one line they should remember.
 - If they got it wrong, start by gently saying what is actually true; do not scold.
-- Write in the student's own language mix in Roman script (natural Hinglish with English technical terms if they spoke Hinglish). Never Devanagari.
+- Write in the language mix that "How the student speaks" describes: the same languages, in about the same proportion. A student who speaks English only gets plain English with no Hindi words. Write Hindi only in Roman script, never in Devanagari.
+- ${DATA_IS_ENGLISH}
 ${PLAIN_TEXT_RULES}`;
       return {
         system,
@@ -386,6 +453,7 @@ ${PLAIN_TEXT_RULES}`;
           {
             type: "text",
             text: `${levelLine(request.level)}
+${language}
 Topic: ${request.topic.title}
 Key point to fix: ${kp ? `[${kp.verdict}] ${kp.statement}${kp.evidence ? ` They said: "${kp.evidence}".` : ""}${kp.correction ? ` Correction: ${kp.correction}` : ""}` : request.keyPointId}
 
@@ -420,16 +488,31 @@ ${materialText}`,
       };
     }
     case "recap": {
-      const system = `You write a two-minute spoken audio recap of a student's Rewise report. A phone's text-to-speech voice will read it aloud.
+      const system = `You write a two-minute spoken audio recap of a student's Rewise report. A text-to-speech voice will read it aloud.
 - About 260 to 300 words. Warm, encouraging, direct, like a good tutor talking to them.
 - For each topic: one line on what they explained well, then what to revise (missed points) and the corrections for anything wrong. Then the answers to their doubts in one line each. End with one sentence on what to study next.
 - Never mention scores, marks, percentages or band names.
-- Write in the student's own language mix in Roman script (natural Hinglish if they spoke Hinglish). Never Devanagari.
+- Write in the language mix that "How the student speaks" describes: the same languages, in about the same proportion, in every paragraph. A student who speaks English only gets the whole recap in plain English with no Hindi words. Write Hindi only in Roman script, never in Devanagari.
+- ${DATA_IS_ENGLISH}
 - Speakable sentences only: no lists, no symbols, no abbreviations a voice would stumble on (write "carbon dioxide", not "CO2").
 ${PLAIN_TEXT_RULES}`;
       return {
         system,
-        content: [{ type: "text", text: `${levelLine(request.level)}\n\nReport:\n${describeReport(request.report)}\n\n${materialText}` }],
+        content: [
+          {
+            type: "text",
+            text: `${levelLine(request.level)}
+${language}
+
+Report:
+${describeReport(request.report)}
+
+${materialText}
+
+How the student speaks (transcript excerpt):
+${request.transcript.slice(0, 3000) || "(not available)"}`,
+          },
+        ],
       };
     }
   }
@@ -439,4 +522,33 @@ function describeReport(report: Report): string {
   const topics = report.topics.map((t) => `Topic: ${t.title}\n${describeTopic(t)}`).join("\n\n");
   const doubts = report.doubts.map((d) => `Doubt: ${d.question}\nAnswer: ${d.answer}`).join("\n");
   return `${topics || "(no topics)"}${doubts ? `\n\n${doubts}` : ""}`;
+}
+
+// ---------------------------------------------------------------------------- 6. recap speech script
+
+export const SpeechScriptOutputSchema = z.object({
+  sentences: z.array(z.string()).describe("The rewritten sentences, one for each input sentence, in the same order"),
+});
+export type SpeechScriptOutput = z.infer<typeof SpeechScriptOutputSchema>;
+
+/** The heading the fake LLM looks for (src/server/llm/fake.ts). */
+export const SPEECH_SCRIPT_INPUT_HEADING = "Sentences (JSON array):";
+
+/**
+ * One paragraph of the recap, rewritten for a Hindi text-to-speech voice. The recap is shown in Roman script
+ * (decision 10); voices read Romanised Hindi as if it were English, so the voice gets Hindi words in Devanagari.
+ */
+export function speechScriptPrompt(sentences: readonly string[]): PromptParts {
+  const system = `You prepare text for a Hindi text-to-speech voice that also speaks English. The text is a recap for a student, written in Hinglish in Roman script. Voices read Romanised Hindi as if it were English and mispronounce it, so rewrite the script, not the words:
+- Write every Hindi word in Devanagari, spelled the standard way ("hai" → "है", "nahi" → "नहीं", "kyunki" → "क्योंकि", "paani" → "पानी").
+- Keep every English word, technical term, name and number in Latin script exactly as written ("photosynthesis", "carbon dioxide", "Newton", "1857").
+- Never translate, add, drop, reorder or explain words. Keep the punctuation.
+- A sentence that has no Hindi words stays exactly as it is.
+- Return exactly as many sentences as you were given, in the same order, one rewritten sentence for each.
+
+Return only the structured output.`;
+  return {
+    system,
+    content: [{ type: "text", text: `${SPEECH_SCRIPT_INPUT_HEADING}\n${JSON.stringify(sentences)}` }],
+  };
 }

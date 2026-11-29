@@ -1,6 +1,6 @@
 /** A fake SessionController for UI tests. State is set by the test; calls are recorded, not simulated. */
-import type { ConfigResponse, ResourceRequest } from "@shared/api";
-import type { MaterialAttachState, SessionController } from "@shared/controller";
+import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
+import type { MaterialAttachState, RecapVoice, SessionController } from "@shared/controller";
 import type { Report } from "@shared/report";
 import { INITIAL_SESSION_STATE, type SessionEvent, type SessionState } from "@shared/session";
 import { DEFAULT_SETTINGS, type SessionRecord, type Settings } from "@shared/storage";
@@ -20,6 +20,7 @@ export interface FakeController extends SessionController {
     links: string[];
     saved: Array<Partial<Settings>>;
     resourceRequests: ResourceRequest[];
+    voiceRequests: RecapSpeechRequest[];
     deleted: string[];
   };
   setState(patch: Partial<SessionState>): void;
@@ -34,6 +35,10 @@ export interface FakeController extends SessionController {
   resourceError: Error | null;
   /** When set, streamResource waits for this before yielding its first chunk. */
   resourceGate: Promise<void> | null;
+  /** What prepareRecapVoice resolves with; null = the request's own text, voice language "en", no audio. */
+  recapVoice: RecapVoice | null;
+  /** When set, prepareRecapVoice waits for this first. */
+  voiceGate: Promise<void> | null;
 }
 
 export function createFakeController(initial: Partial<SessionState> = {}, settings: Partial<Settings> = {}): FakeController {
@@ -65,12 +70,15 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       links: [],
       saved: [],
       resourceRequests: [],
+      voiceRequests: [],
       deleted: [],
     },
     inputLevel: 0.4,
     resourceChunks: ["Photosynthesis is how ", "plants make food."],
     resourceError: null,
     resourceGate: null,
+    recapVoice: null,
+    voiceGate: null,
     getState: () => state,
     subscribe(l) {
       listeners.add(l);
@@ -149,6 +157,11 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       if (c.resourceGate) await c.resourceGate;
       if (c.resourceError) throw c.resourceError;
       for (const chunk of c.resourceChunks) yield chunk;
+    },
+    async prepareRecapVoice(request) {
+      c.calls.voiceRequests.push(request);
+      if (c.voiceGate) await c.voiceGate;
+      return c.recapVoice ?? { lang: "en", paragraphs: request.paragraphs, audio: null };
     },
     setState(patch) {
       state = { ...state, ...patch };

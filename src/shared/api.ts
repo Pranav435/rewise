@@ -8,6 +8,8 @@ import { GapSchema, DoubtSchema, ReportSchema, TopicSchema } from "./report";
 import { SegmentSchema } from "./segment";
 import { LevelSchema } from "./level";
 import { MaterialDigestSchema } from "./material";
+import { LanguageProfileSchema } from "./language";
+import { RECAP_MAX_SENTENCE_CHARS } from "./config";
 
 // ---------------------------------------------------------------- errors
 
@@ -17,6 +19,7 @@ export const API_ERROR_CODES = [
   "session_too_long",
   "unsupported_media",
   "speech_unavailable",
+  "voice_unavailable",
   "analysis_failed",
   "upstream_unavailable",
   "rate_limited",
@@ -40,6 +43,11 @@ export const ConfigResponseSchema = z.object({
   speech: z.enum(["live", "mock"]),
   /** live = Workers AI; mock = fixture reports. */
   analysis: z.enum(["live", "mock"]),
+  /**
+   * live = the recap is read by a server neural voice (Azure AI Speech, POST /api/recap/audio);
+   * device = the phone's own speechSynthesis voice. Absent from older servers: treat as device.
+   */
+  voice: z.enum(["live", "device"]).optional(),
   maxSessionMs: z.number().int().positive(),
 });
 export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;
@@ -139,7 +147,7 @@ export type ReportEvent = z.infer<typeof ReportEventSchema>;
  *   answer in English, gaps filled, wrong parts corrected, ≤ 200 words (AC7).
  * - gap-fix (P1): a short fix for one missed/partial/wrong key point, in the student's mix.
  * - practice (P1): 3 to 5 practice questions on only that topic's gaps.
- * - recap (P1): a ~2 minute spoken recap script of the whole report, read on device by speechSynthesis.
+ * - recap (P1): a ~2 minute spoken recap script of the whole report, read aloud by a voice (see /api/recap/*).
  */
 export const RESOURCE_KINDS = ["exam-answer", "gap-fix", "practice", "recap"] as const;
 export const ResourceKindSchema = z.enum(RESOURCE_KINDS);
@@ -150,6 +158,12 @@ const ResourceBase = {
   /** The student's own words relevant to the request (topic segments joined), ≤ 6000 words. */
   transcript: z.string(),
   material: MaterialDigestSchema.nullable(),
+  /**
+   * The session's language mix, measured on the phone from its segments (src/core/language.ts), where the speech
+   * provider's per-word language tags are still available. Absent from older clients: the server then measures
+   * `transcript`.
+   */
+  language: LanguageProfileSchema.optional(),
 };
 
 export const ResourceRequestSchema = z.discriminatedUnion("kind", [
@@ -159,6 +173,45 @@ export const ResourceRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("recap"), report: ReportSchema, ...ResourceBase }),
 ]);
 export type ResourceRequest = z.infer<typeof ResourceRequestSchema>;
+
+// ---------------------------------------------------------------- POST /api/recap/speech, POST /api/recap/audio
+
+/**
+ * The recap is shown in Roman script (decision 10), but no voice pronounces Romanised Hindi well. So before it is
+ * read aloud it becomes a speech script, sentence for sentence: Hindi words in Devanagari, everything else unchanged.
+ * Both routes take the recap as paragraphs of sentences, split on the phone (splitParagraphs in
+ * src/client/audio/recap-player.ts), so the phone can highlight the sentence being read.
+ */
+const RecapParagraphsSchema = z
+  .array(z.array(z.string().min(1).max(RECAP_MAX_SENTENCE_CHARS)).min(1).max(40))
+  .min(1)
+  .max(20);
+
+export const RecapSpeechRequestSchema = z.object({
+  paragraphs: RecapParagraphsSchema,
+  /** The session's language mix (as for resources); picks the voice language when the text alone cannot. */
+  language: LanguageProfileSchema.optional(),
+});
+export type RecapSpeechRequest = z.infer<typeof RecapSpeechRequestSchema>;
+
+/** Same shape as the request: one speech sentence for every recap sentence. */
+export const RecapSpeechResponseSchema = z.object({
+  /** ISO 639-1 language of the voice that should read it, e.g. "hi" for Hinglish, "en" for English. */
+  lang: z.string().regex(/^[a-z]{2,3}$/),
+  paragraphs: z.array(z.array(z.string())),
+});
+export type RecapSpeechResponse = z.infer<typeof RecapSpeechResponseSchema>;
+
+/**
+ * Response: 200 `audio/mpeg` (the whole recap, one file). 503 voice_unavailable when no server voice is configured
+ * (the phone then reads it with speechSynthesis); 429 rate_limited / 502 upstream_unavailable when the voice
+ * provider refuses (its free monthly allowance, for example).
+ */
+export const RecapAudioRequestSchema = z.object({
+  lang: z.string().regex(/^[a-z]{2,3}$/),
+  paragraphs: RecapParagraphsSchema,
+});
+export type RecapAudioRequest = z.infer<typeof RecapAudioRequestSchema>;
 
 // ---------------------------------------------------------------- route table
 
@@ -170,4 +223,6 @@ export const API_ROUTES = {
   materialLink: "/api/material/link",
   analyse: "/api/analyse",
   resource: "/api/resource",
+  recapSpeech: "/api/recap/speech",
+  recapAudio: "/api/recap/audio",
 } as const;

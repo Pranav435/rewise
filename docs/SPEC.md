@@ -15,7 +15,7 @@ Source brief: `Bolke_Yaad_Round1_Pitch.docx` ("Bolke Yaad" is the old name). Bui
 | 7 | Retention | Audio discarded after transcription; transcripts and reports on the phone only (IndexedDB). Server stores nothing. |
 | 8 | Student level | One-time class picker: Class 6 to 12, or College. Changeable later. |
 | 9 | Meter | Four named bands with a fill bar, no number. |
-| 10 | Report language | English labels; explanations mirror the student's mix in Roman script; exam-ready answer in English. |
+| 10 | Report language | English labels; explanations mirror the student's mix in Roman script; exam-ready answer in English. 2026-11-29: the mix is measured from the transcript (src/core/language.ts) and given to every explanation prompt as a proportion ("about 60% English, 40% Hindi"; "English only: no Hindi words"). |
 | 11 | Theme | Follow system light/dark; session screen always true black. |
 | 12 | Max session length | 30 minutes. Server enforces; client auto-stops into a report. |
 | 13 | Authorisations | Local git commits, package installs, deploy (moot: owner said no deploy), paid API calls (moot: see 18). |
@@ -29,7 +29,7 @@ Source brief: `Bolke_Yaad_Round1_Pitch.docx` ("Bolke Yaad" is the old name). Bui
 | 24 | Claude subscription | Superseded 2026-11-29: the local Claude Code bridge was removed when Gemini replaced Claude (decision 15). Evals and live reports use Workers AI; its free allocation keeps the $0 cap (decision 18). |
 
 Derived decisions (orchestrator):
-- Audio recap TTS: device `speechSynthesis` (free; Deepgram has no proven Hindi voice). Prefer an `en-IN`/`hi-IN` voice.
+- Audio recap TTS (2026-11-29): Azure AI Speech neural voices on the free F0 tier (0.5M characters a month) when `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` are set: the bilingual `hi-IN-KavyaNeural` for Hinglish, `en-IN-KavyaNeural` for English. Otherwise, or when Azure refuses, device `speechSynthesis`, best voice for the language first. Before either reads it, the recap becomes a speech script with Hindi in Devanagari (`/api/recap/speech`), because no voice pronounces Romanised Hindi; the screen keeps Roman script (decision 10). Rejected: Workers AI TTS (no Hindi voice; Aura costs about half the daily Neurons per recap), Gemini TTS (about 10 to 15 free requests a day), Google Cloud Chirp 3 HD (needs billing; Hinglish handling unverified).
 - Fixture audio: macOS `say` with voice Rishi or Aman (en_IN) for Hinglish Roman text.
 - Public HTTPS for phone testing without a deploy: `npx cloudflared tunnel --url https://localhost:8787` (free quick tunnel, no account) or `wrangler dev --ip 0.0.0.0 --local-protocol https` on the LAN.
 

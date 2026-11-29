@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BAND_NAMES } from "@shared/meter";
 import { DEFAULT_LEVEL, type Level } from "@shared/level";
 import type { Doubt, Gap, KeyPoint, Topic, Verdict } from "@shared/report";
 import { joinTranscript } from "@shared/segment";
+import { languageProfile } from "../../core/language";
 import type { OutlineDoubt } from "@shared/api";
 import {
   useMaterialState,
@@ -353,6 +354,8 @@ export default function ReportScreen() {
     const id = window.setTimeout(hint, 300);
     return () => window.clearTimeout(id);
   }, [reportReady]);
+  // Memoised: a new object would restart an open resource sheet's request.
+  const language = useMemo(() => languageProfile(state.segments), [state.segments]);
   const failed =
     state.status === "failed" ||
     (report?.status === "failed" && state.status === "report");
@@ -547,6 +550,7 @@ export default function ReportScreen() {
           spec={resource}
           level={level}
           transcript={transcript}
+          language={language}
           material={material.status === "ready" ? material.digest : null}
           onClose={() => setResource(null)}
         />

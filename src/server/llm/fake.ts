@@ -17,7 +17,14 @@ import {
 } from "@shared/llm";
 import type { MaterialDigest } from "@shared/material";
 import type { Segment } from "@shared/segment";
-import type { DoubtsOutput, MaterialOutput, OutlineOutput, TopicOutput } from "../analysis/prompts";
+import {
+  SPEECH_SCRIPT_INPUT_HEADING,
+  type DoubtsOutput,
+  type MaterialOutput,
+  type OutlineOutput,
+  type SpeechScriptOutput,
+  type TopicOutput,
+} from "../analysis/prompts";
 
 export interface FakeLlmOptions {
   /** Fixed delay per pass in ms (0 in tests). Default: 200 to 600 ms depending on the pass. */
@@ -124,6 +131,18 @@ function parseSegments(prompt: string): Segment[] {
     segments.push({ id: m[1]!, seq, text: m[2]!, startMs: seq * 1000, endMs: seq * 1000 + 900 });
   }
   return segments;
+}
+
+/** Mock speech script: the sentences unchanged (mock mode has no voice that needs Devanagari). */
+function echoSpeechScript(prompt: string): SpeechScriptOutput {
+  const at = prompt.indexOf(SPEECH_SCRIPT_INPUT_HEADING);
+  if (at < 0) return { sentences: [] };
+  try {
+    const parsed: unknown = JSON.parse(prompt.slice(at + SPEECH_SCRIPT_INPUT_HEADING.length).trim());
+    return { sentences: Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === "string") : [] };
+  } catch {
+    return { sentences: [] };
+  }
 }
 
 const isFixture1 = (segments: readonly Segment[]): boolean =>
@@ -242,6 +261,9 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
           break;
         case "material":
           output = demoMaterial(prompt, options);
+          break;
+        case "speech":
+          output = echoSpeechScript(prompt);
           break;
         default:
           throw new LlmError(`fake LLM has no output for purpose "${request.purpose}"`, false);

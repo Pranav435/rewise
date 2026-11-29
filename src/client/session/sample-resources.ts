@@ -21,6 +21,9 @@ export function sampleResourceFile(request: ResourceRequest): string | null {
   }
 }
 
+/** The sample recap's speech script: its Hinglish with the Hindi in Devanagari, sentence for sentence. */
+export const SAMPLE_RECAP_SPEECH_FILE = "g01-recap.speech.txt";
+
 const files = import.meta.glob("../../../fixtures/resources/g01-*.txt", {
   query: "?raw",
   import: "default",
