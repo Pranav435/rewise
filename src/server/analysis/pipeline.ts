@@ -42,7 +42,15 @@ export interface AnalysisDeps {
   llm: LlmClient;
   log?: (event: string, data: Record<string, number | string | boolean>) => void;
   concurrency?: number;
+  /** Wait before the one retry (jittered ±25%). Default RETRY_DELAY_MS; tests pass 0. */
+  retryDelayMs?: number;
 }
+
+/**
+ * Gemini answers 503 UNAVAILABLE when a model is overloaded and 429 when a quota is hit; Google's guidance is to
+ * back off with jitter before retrying. An immediate retry usually meets the same overload.
+ */
+export const RETRY_DELAY_MS = 2000;
 
 export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try asking it again in your next session.";
 const MORE_KEY_POINTS = "Return at least 3 key points.";
@@ -60,13 +68,29 @@ const analysisFailed = (): ReportEvent => ({
 
 // ------------------------------------------------------------------ LLM calls
 
-/** One retry on a retryable LlmError. */
-async function withRetry<T>(call: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+/** Resolves after `ms`, or as soon as `signal` aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (ms <= 0 || signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** One retry on a retryable LlmError, after a short jittered pause. */
+async function withRetry<T>(call: () => Promise<T>, delayMs: number, signal?: AbortSignal): Promise<T> {
   try {
     return await call();
   } catch (error) {
-    if (error instanceof LlmError && error.retryable && !signal?.aborted) return call();
-    throw error;
+    if (!(error instanceof LlmError) || !error.retryable || signal?.aborted) throw error;
+    await pause(delayMs * (0.75 + Math.random() * 0.5), signal);
+    if (signal?.aborted) throw error;
+    return call();
   }
 }
 
@@ -94,6 +118,7 @@ function structured<T>(
         },
         signal,
       ),
+    deps.retryDelayMs ?? RETRY_DELAY_MS,
     signal,
   );
 }

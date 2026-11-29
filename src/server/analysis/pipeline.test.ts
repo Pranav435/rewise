@@ -190,11 +190,31 @@ describe("pipeline rules", () => {
       throw new LlmError("down", true);
     });
     // scriptedLlm wraps nothing: the throw propagates from structured()
-    const events = await collect(analyseSession(requestFrom(segments), { llm }));
+    const events = await collect(analyseSession(requestFrom(segments), { llm, retryDelayMs: 0 }));
     expect(calls).toBe(2);
     expect(events).toEqual([
       { type: "error", error: expect.objectContaining({ error: "analysis_failed", retryable: true }) },
     ]);
+  });
+
+  it("pauses before the retry (overloaded models need a moment), and an abort cuts the pause short", async () => {
+    const at: number[] = [];
+    const failing = scriptedLlm(() => {
+      at.push(Date.now());
+      throw new LlmError("overloaded", true);
+    });
+    await collect(analyseSession(requestFrom(segments), { llm: failing, retryDelayMs: 200 }));
+    expect(at).toHaveLength(2);
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(140); // 200 ms, jitter -25%, timer slack
+
+    at.length = 0;
+    const abort = new AbortController();
+    const started = Date.now();
+    const run = collect(analyseSession(requestFrom(segments), { llm: failing, retryDelayMs: 60_000 }, abort.signal));
+    setTimeout(() => abort.abort(), 20);
+    await run;
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(at).toHaveLength(1);
   });
 
   it("does not retry a non-retryable failure", async () => {
@@ -213,7 +233,7 @@ describe("pipeline rules", () => {
       if (req.purpose === "outline") return outline;
       throw new LlmError("down", true);
     });
-    const events = await collect(analyseSession(requestFrom(segments), { llm }));
+    const events = await collect(analyseSession(requestFrom(segments), { llm, retryDelayMs: 0 }));
     expect(events.map((e) => e.type)).toEqual(["outline", "error"]);
   });
 });
