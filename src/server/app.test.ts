@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ApiErrorSchema,
   ConfigResponseSchema,
+  LearnMemoryResponseSchema,
   MaterialResponseSchema,
   ReportEventSchema,
   SpeechTokenResponseSchema,
@@ -249,6 +250,24 @@ describe("POST /api/resource", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "bad_request" });
   });
+});
+
+describe("POST /api/memory/learn", () => {
+  const app = createApp({ fetch: noNetwork, log: () => undefined });
+
+  it("returns what fixture 1 shows about the student, stores nothing, and refuses a bad body", async () => {
+    const report = await loadJson<Report>("fixtures/reports/g01-photosynthesis.report.json");
+    const { segments } = await analyseBody();
+    const res = await post(app, "/api/memory/learn", { level: "class-10", segments, report, memories: [] });
+    expect(res.status).toBe(200);
+    const body = LearnMemoryResponseSchema.parse(await res.json());
+    expect(body.observations.map((o) => o.kind)).toEqual(["explaining", "mixups"]);
+    expect(body.outdated).toEqual([]);
+
+    const bad = await post(app, "/api/memory/learn", { level: "class-10", segments, report, memories: [{ id: "x", kind: "nope", text: "t", source: "learned" }] });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: "bad_request" });
+  }, 15_000);
 });
 
 describe("per-IP rate limits", () => {

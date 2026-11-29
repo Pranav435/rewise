@@ -20,7 +20,10 @@ import {
   type SessionEvent,
   type SessionState,
 } from "@shared/session";
-import { DEFAULT_SETTINGS, type SessionRecord, type Settings, type StudyRepository } from "@shared/storage";
+import { DEFAULT_SETTINGS, type MemoryRepository, type SessionRecord, type Settings, type StudyRepository } from "@shared/storage";
+import { MIN_PROFILE_WORDS } from "@shared/language";
+import { joinTranscript } from "@shared/segment";
+import { languageProfile } from "../../core/language";
 import type { SpeechProvider } from "@shared/speech";
 import type { ApiClient } from "../api";
 import { toApiError } from "../api/errors";
@@ -30,9 +33,12 @@ import type { WakeLockController } from "../capture/wake-lock";
 import { sessionReducer } from "./reducer";
 import { SAMPLE_RECAP_SPEECH_FILE, sampleResourceFile } from "./sample-resources";
 import { splitParagraphs } from "../audio/recap-player";
+import { createMemoryEngine } from "./memory";
 
 export interface EngineDeps {
   repo: StudyRepository;
+  /** Notes about the student (memory). The browser passes the same IndexedDB repository as `repo`. */
+  memories: MemoryRepository;
   api: ApiClient;
   createCapture(options: CaptureOptions): Capture;
   createSpeech(kind: "deepgram" | "fake"): SpeechProvider;
@@ -71,6 +77,8 @@ export type EngineController = SessionController & {
 };
 
 const SAMPLE_CHUNK_CHARS = 30;
+/** The resource route's transcript cap (src/server/app.ts MAX_RESOURCE_WORDS). */
+const MAX_RESOURCE_WORDS = 6000;
 const SAMPLE_CHUNK_DELAY_MS = 25;
 const MIN_GAP_MS = 1000;
 const MAX_PENDING_FRAMES = 300;
@@ -184,6 +192,17 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let loggedSpeechFailure = false;
   const backgroundInFlight = new Map<string, { abort: AbortController; done: Promise<void> }>();
   const unsubscribers: Array<() => void> = [];
+  const memory = createMemoryEngine({
+    repo: deps.repo,
+    memories: deps.memories,
+    learn: (request) => deps.api.learnMemory(request),
+    now: () => deps.clock.now(),
+    isOnline: () => deps.online.isOnline(),
+    randomId: () => deps.randomId(),
+    log: (message, error) => deps.log(message, error),
+    settled: () => writeChain,
+    isDeleted: (id) => deleted.has(id),
+  });
 
   const notify = (set: Set<() => void>) => {
     for (const l of [...set]) l();
@@ -328,6 +347,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           material: material.status === "ready" ? material.digest : null,
           doubtCount: 0,
           title: null,
+          owner: memory.owner(),
         };
         write(() => deps.repo.createSession(record));
         return;
@@ -345,12 +365,15 @@ export function createSessionController(deps: EngineDeps): EngineController {
           gaps: allGaps(),
           doubtCount: state.doubtCount,
           ...(material.status === "ready" ? { material: material.digest } : {}),
+          language: languageProfile(state.segments),
+          learning: memory.learningAtStop(),
         };
         write(() => deps.repo.updateSession(id, patch), true);
         return;
       }
       case "persistReport":
         write(() => deps.repo.saveReport(effect.report), true);
+        void memory.learnFrom(effect.report.sessionId);
         return;
       case "persistAnalysisPending": {
         const id = state.sessionId;
@@ -611,7 +634,14 @@ export function createSessionController(deps: EngineDeps): EngineController {
       segments,
       gaps: fallback.gaps,
       material: material.status === "ready" ? material.digest : (record?.material ?? null),
+      ...(await studentFor(sessionId)),
     };
+  }
+
+  /** The `student` field of an analyse request: notes only (earlier results are for resources). */
+  async function studentFor(sessionId: string): Promise<{ student?: NonNullable<AnalyseRequest["student"]> }> {
+    const student = await memory.studentContext(sessionId, null).catch(() => undefined);
+    return student ? { student } : {};
   }
 
   async function requestAnalysis(): Promise<void> {
@@ -661,6 +691,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           if (event.type === "done") {
             await deps.repo.saveReport(event.report);
             notify(historyListeners);
+            void memory.learnFrom(record.id);
           }
         }
       } catch (e) {
@@ -683,6 +714,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       if (!deps.online.isOnline()) return;
       await analyseInBackground(record);
     }
+    await memory.retryPending();
   }
 
   function onBackOnline(): void {
@@ -730,6 +762,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       deps.repo.getSettings().catch(() => DEFAULT_SETTINGS),
       deps.queryMicPermission().catch((): MicPermission => "unknown"),
       fetchConfig(),
+      memory.load(),
     ]);
     settings = withMirror(s);
     if (permission === "unknown") permission = p;
@@ -777,11 +810,30 @@ export function createSessionController(deps: EngineDeps): EngineController {
       return;
     }
     try {
-      yield* deps.api.streamResource(request, signal);
+      yield* deps.api.streamResource(await withStudent(request), signal);
     } catch (e) {
       if (signal?.aborted) return;
       throw new Error(toApiError(e).message);
     }
+  }
+
+  /**
+   * A resource request with what Rewise knows about the student (notes, earlier results on its topics) and, for a
+   * reopened report (its segments are not on screen), the session's own words and language mix from the phone.
+   */
+  async function withStudent(request: ResourceRequest): Promise<ResourceRequest> {
+    const sessionId = state.sessionId;
+    const topics = request.kind === "recap" ? request.report.topics : [request.topic];
+    let { transcript, language } = request;
+    const thin = (l: typeof language) => !l || l.words < MIN_PROFILE_WORDS;
+    if (sessionId && !transcript.trim()) {
+      const segments = await deps.repo.getSegments(sessionId).catch((): Segment[] => []);
+      transcript = (joinTranscript(segments).match(/\S+/g) ?? []).slice(0, MAX_RESOURCE_WORDS).join(" ");
+      if (thin(language) && segments.length) language = languageProfile(segments);
+    }
+    if (thin(language)) language = (await memory.sessionLanguage(sessionId)) ?? language;
+    const student = await memory.studentContext(sessionId, topics).catch(() => undefined);
+    return { ...request, transcript, ...(language ? { language } : {}), ...(student ? { student } : {}) };
   }
 
   /** True when `b` has as many paragraphs as `a`, each with as many sentences. */
@@ -903,6 +955,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           await running?.done;
           await writeChain;
           await deps.repo.deleteSession(id);
+          await memory.forgetSession(id);
         } catch (e) {
           deleted.delete(id); // still stored: background analysis may use it again
           throw e;
@@ -965,5 +1018,15 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
     streamResource,
     prepareRecapVoice,
+
+    memory: {
+      get: memory.get,
+      subscribe: memory.subscribe,
+      setEnabled: memory.setEnabled,
+      add: memory.add,
+      forget: memory.forget,
+      forgetAll: memory.forgetAll,
+      earlierResults: memory.earlierResults,
+    },
   };
 }

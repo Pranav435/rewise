@@ -6,6 +6,8 @@ From a report you can also open a short **gap fix** for any missed or wrong poin
 
 Rewise writes back in the language mix you used. It measures the mix from your session (the speech provider tags every word's language; otherwise the script, and a list of common Romanised Hindi words), and every correction, doubt answer, gap fix and recap is written in the same languages in about the same proportion. Explain in English only and everything comes back in English; mix Hindi and English half and half and it answers half and half. Hindi is always shown in Roman script. The exam-ready answer and practice questions stay in English, as an exam would be.
 
+Rewise learns about the student as they go. After each session it keeps a few short notes on this phone: how they talk (casual or formal, the phrases they lean on), how they explain (examples first, step by step), what they are working towards, the things from their world they use as examples, what they do well, what trips them up, and the words the speech recogniser mishears for them. Gap fixes, doubt answers, practice questions and the recap use those notes to sound like the student and to pick examples from their world; the analysis uses only the misheard words, to read the transcript better, and never to change a verdict. A topic studied before shows how it went last time, and a gap fix says so when the same point slipped last time too. Everything is under **What Rewise knows about you**: read each note, forget it, add your own, forget everything, or switch learning off.
+
 It is an installable progressive web app: a React client and a Hono API on Cloudflare Workers, deployed together. It works offline for the app shell, past reports and the bundled sample report; a session stopped offline is analysed when the network returns.
 
 ## Run it
@@ -87,7 +89,7 @@ End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time).
 
 ## Deploy (Cloudflare Workers)
 
-The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`) and 30 Deepgram tokens a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited.
+The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`, `/api/memory/learn`) and 30 Deepgram tokens a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited.
 
 ```sh
 npx wrangler login
@@ -99,12 +101,12 @@ npm run deploy:dry     # validates the bundle without an account
 ## Layout
 
 - `src/shared/` contracts: report, session state machine, speech provider, storage, API, LLM seam, config constants
-- `src/core/` pure logic: meter and band, doubt detection, evidence check, language mix
-- `src/client/` React app: `ui/` screens, `session/` reducer and engine, `capture/` microphone and AudioWorklet, `speech/` Deepgram and fake, `audio/` the recap players and `audio/piper/` the on-phone neural voice, `storage/` IndexedDB, `api/` typed client, `pwa/` service worker and install
+- `src/core/` pure logic: meter and band, doubt detection, evidence check, language mix, memory (merging notes, matching topics)
+- `src/client/` React app: `ui/` screens, `session/` reducer, engine and memory, `capture/` microphone and AudioWorklet, `speech/` Deepgram and fake, `audio/` the recap players and `audio/piper/` the on-phone neural voice, `storage/` IndexedDB, `api/` typed client, `pwa/` service worker and install
 - `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Workers AI and fake adapters, `link/` guarded web-page and YouTube-caption reader
 - `evals/` golden transcripts, scorer, runner
 - `docs/SPEC.md` decisions and contracts, `docs/RUNLOG.md` build log, `docs/HANDOFF.md` screens, demo script, install steps and device checks, `GLOSSARY.md` vocabulary
 
 ## Privacy
 
-Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Cloudflare Workers AI to write the report; Cloudflare does not use Workers AI content to train models. The recap is spoken on the phone; the only request for it is the voice model's download from Hugging Face (huggingface.co sees the phone's IP address, nothing about the student). Transcripts and reports live only in the phone's IndexedDB. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.
+Audio is streamed to the speech provider to become text and is never stored. Transcripts and notes are sent to Cloudflare Workers AI to write the report; Cloudflare does not use Workers AI content to train models. The recap is spoken on the phone; the only request for it is the voice model's download from Hugging Face (huggingface.co sees the phone's IP address, nothing about the student). Transcripts, reports and the notes Rewise learns about the student live only in the phone's IndexedDB; notes are sent along only inside the requests that write something for the student (and the one that learns from a session), and the server keeps none of them. The learning prompt is told never to note anything private (names, school, contact details, family, health, religion, caste, money, feelings), and the server drops anything that looks like contact details. The server stores nothing and logs no transcript text. A pasted link is fetched by the server (http/https only, private addresses refused, 8 s and 2 MB limits) and only its host is logged.

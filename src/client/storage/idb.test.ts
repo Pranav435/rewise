@@ -3,6 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
+import { DEVICE_OWNER, type Memory } from "@shared/memory";
 import { createIdbRepository } from "./idb";
 
 const record = (id: string, over: Partial<SessionRecord> = {}): SessionRecord => ({
@@ -101,5 +102,59 @@ describe("idb repository", () => {
     const r = createIdbRepository(flaky, "flaky");
     await expect(r.getSettings()).rejects.toThrow();
     expect((await r.getSettings()).level).toBeNull();
+  });
+});
+
+describe("memory store", () => {
+  const note = (id: string, over: Partial<Memory> = {}): Memory => ({
+    id, kind: "speaking", text: `note ${id}`, source: "learned", sessionIds: ["s1"], createdAt: 1, updatedAt: 1, ...over,
+  });
+
+  it("keeps each owner's notes apart: a device's notes never show for an account, and a remove never crosses owners", async () => {
+    await repo.writeMemories(DEVICE_OWNER, { put: [note("a", { updatedAt: 1 }), note("b", { updatedAt: 5 })], remove: [] });
+    await repo.writeMemories("account:42", { put: [note("c")], remove: [] });
+    expect((await repo.listMemories(DEVICE_OWNER)).map((m) => m.id)).toEqual(["b", "a"]);
+    expect((await repo.listMemories("account:42")).map((m) => m.id)).toEqual(["c"]);
+    expect(await repo.listMemories(DEVICE_OWNER)).toEqual([note("b", { updatedAt: 5 }), note("a", { updatedAt: 1 })]); // no owner field leaks out
+
+    await repo.writeMemories("account:42", { put: [], remove: ["a"] });
+    expect((await repo.listMemories(DEVICE_OWNER)).map((m) => m.id)).toEqual(["b", "a"]);
+    await repo.writeMemories(DEVICE_OWNER, { put: [note("a", { text: "changed", updatedAt: 9 })], remove: ["b"] });
+    expect(await repo.listMemories(DEVICE_OWNER)).toEqual([note("a", { text: "changed", updatedAt: 9 })]);
+
+    await repo.clearMemories(DEVICE_OWNER);
+    expect(await repo.listMemories(DEVICE_OWNER)).toEqual([]);
+    expect((await repo.listMemories("account:42")).map((m) => m.id)).toEqual(["c"]);
+  });
+
+  it("memory preferences are per owner and default to on", async () => {
+    expect(await repo.getMemoryPrefs(DEVICE_OWNER)).toEqual({ enabled: true });
+    await repo.saveMemoryPrefs(DEVICE_OWNER, { enabled: false });
+    expect(await repo.getMemoryPrefs(DEVICE_OWNER)).toEqual({ enabled: false });
+    expect(await repo.getMemoryPrefs("account:42")).toEqual({ enabled: true });
+  });
+
+  it("upgrades a version 1 database in place: sessions, reports and settings survive, and notes can be written", async () => {
+    const factory = new IDBFactory();
+    await new Promise<void>((resolve, reject) => {
+      const req = factory.open("old", 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        db.createObjectStore("sessions", { keyPath: "id" }).put(record("kept", { status: "analysed" }));
+        db.createObjectStore("segments", { keyPath: ["sessionId", "id"] }).createIndex("sessionId", "sessionId");
+        db.createObjectStore("reports", { keyPath: "sessionId" }).createIndex("savedAt", "savedAt");
+        db.createObjectStore("settings").put({ level: "class-9", privacyNoteSeen: true, installOfferShown: false }, "settings");
+      };
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    const upgraded = createIdbRepository(factory, "old");
+    expect((await upgraded.getSession("kept"))?.status).toBe("analysed");
+    expect((await upgraded.getSettings()).level).toBe("class-9");
+    await upgraded.writeMemories(DEVICE_OWNER, { put: [note("a")], remove: [] });
+    expect(await upgraded.listMemories(DEVICE_OWNER)).toHaveLength(1);
   });
 });

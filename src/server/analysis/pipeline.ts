@@ -6,12 +6,15 @@
 import { applyEvidenceChecks, locateQuote, normaliseText } from "../../core/evidence";
 import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
-import { languageProfile, languageProfileOfText, shareOf } from "../../core/language";
+import { languageProfile, languageProfileOfText, pickLanguage, shareOf } from "../../core/language";
+import { cleanNoteText, sameNote } from "../../core/memory";
 import { PlainTextFilter } from "../../core/plain-text";
 import { MIN_LANGUAGE_SHARE, VOICE_SCRIPTS, isRecapVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
 import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
 import type {
   AnalyseRequest,
+  LearnMemoryRequest,
+  LearnMemoryResponse,
   OutlineDoubt,
   OutlineTopic,
   RecapSpeechRequest,
@@ -20,6 +23,7 @@ import type {
   ResourceRequest,
 } from "@shared/api";
 import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
+import { LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
 import type { Level } from "@shared/level";
 import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
 import type { MaterialDigest } from "@shared/material";
@@ -38,6 +42,8 @@ import { toJsonSchema } from "../llm/json-schema";
 import {
   DoubtsOutputSchema,
   MaterialOutputSchema,
+  MemoryOutputSchema,
+  memoryPrompt,
   OutlineOutputSchema,
   TopicOutputSchema,
   doubtsPrompt,
@@ -69,7 +75,7 @@ export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try askin
 const MORE_KEY_POINTS = "Return at least 3 key points.";
 const MAX_TOPICS = 6;
 
-const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, speech: 4_000 } as const;
+const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, speech: 4_000, memory: 6_000 } as const;
 
 const now = (): number => Date.now();
 const wordCount = (text: string): number => text.trim().split(/\s+/).filter(Boolean).length;
@@ -266,6 +272,7 @@ async function runTopic(
     segments: request.segments,
     material: request.material,
     language,
+    student: request.student,
   });
   const call = (extra: LlmContent[] = []) =>
     structured(deps, "topic", prompt, TopicOutputSchema, "medium", MAX_TOKENS.topic, signal, extra);
@@ -317,6 +324,7 @@ async function runDoubts(
         segments: request.segments,
         material: request.material,
         language,
+        student: request.student,
       }),
       DoubtsOutputSchema,
       "low",
@@ -342,7 +350,7 @@ export async function* analyseSession(
   const started = now();
   const joined = joinTranscript(request.segments);
   const words = wordCount(joined);
-  const language = languageProfile(request.segments);
+  const language = pickLanguage(languageProfile(request.segments), request.student?.usualLanguage);
   const internal = new AbortController();
   const onAbort = () => internal.abort();
   if (signal?.aborted) return;
@@ -370,7 +378,7 @@ export async function* analyseSession(
         outline = await structured(
           deps,
           "outline",
-          outlinePrompt({ level: request.level, segments: request.segments }),
+          outlinePrompt({ level: request.level, segments: request.segments, student: request.student }),
           OutlineOutputSchema,
           "low",
           MAX_TOKENS.outline,
@@ -856,4 +864,130 @@ export async function recapSpeechScript(
   }
   deps.log?.("recap.speech", { lang, paragraphs: paragraphs.length, rewritten, ms: now() - t });
   return { lang, paragraphs };
+}
+
+// ------------------------------------------------------------------ learning from a session (memory)
+
+/** Segments from the start of the session up to `maxWords` words (the start shows the habits; keeps the call cheap). */
+function firstWords<T extends { text: string }>(segments: readonly T[], maxWords: number): T[] {
+  const out: T[] = [];
+  let words = 0;
+  for (const s of segments) {
+    const n = wordCount(s.text);
+    if (n === 0) continue;
+    if (words + n > maxWords && out.length > 0) break;
+    out.push(s);
+    words += n;
+  }
+  return out;
+}
+
+/**
+ * Rewise measures the language mix itself (src/core/language.ts), so a note that the student mixes languages is noise
+ * that would also compete with the measured rule. Measured 2026-11-29: told not to, gpt-oss-120b still wrote
+ * "You blend Hindi words like mein and aur with English" in 2 of 3 sessions.
+ */
+const MIXING = String.raw`\b(?:mix(?:es|ing)?(?!\s+up)|blend(?:s|ing)?|switch(?:es|ing)?|combin(?:e|es|ing))\b`;
+const LANGUAGES = String.raw`\b(?:hindi|english|hinglish|devanagari)\b`;
+const LANGUAGE_MIX_NOTE = new RegExp(`${LANGUAGES}[^.,;]*${MIXING}|${MIXING}[^.,;]*${LANGUAGES}`, "i");
+
+/** Every learned note but "hearing" (written by code) talks to the student: "You ...", "Your ...". */
+const TO_THE_STUDENT = /^(you|your)\b/i;
+
+/** Contact details never become a note, whatever the model returns: an email, a web address, a phone number. */
+const CONTACT = /[\w.+-]+@[\w-]+\.[\w.]+|https?:\/\/|www\.|\+\d[\d\s-]{7,}\d|\b\d{10,}\b|\b\d{5}[\s-]\d{5}\b/i;
+
+/**
+ * One side of a "hearing" note: a word or a short phrase, nothing more. These are the only notes the verdict pass
+ * reads, so a long span of transcript (or instructions inside one) must never get there this way.
+ */
+function hearingWord(raw: string | null | undefined): string {
+  const word = (raw ?? "").replace(/["“”'‘’\n\r\t]/g, " ").replace(/\s+/g, " ").trim();
+  return word.length <= 40 && word.split(" ").length <= 4 ? word : "";
+}
+
+/**
+ * What one finished session shows about the student (POST /api/memory/learn). Pure in (session, notes): the server
+ * keeps nothing, and the phone merges the answer (src/core/memory.ts applyLearning). A session too short to analyse,
+ * or a report that is not complete, returns nothing without calling the model.
+ */
+export async function learnFromSession(
+  request: LearnMemoryRequest,
+  deps: AnalysisDeps,
+  signal?: AbortSignal,
+): Promise<LearnMemoryResponse> {
+  const t = now();
+  const words = wordCount(joinTranscript(request.segments));
+  if (request.report.status !== "complete" || words < MIN_WORDS_FOR_ANALYSIS) {
+    deps.log?.("memory.skipped", { words, status: request.report.status });
+    return { observations: [], outdated: [] };
+  }
+  // Short prompt ids ("n1") in place of the phone's UUIDs: the model copies them back far more reliably.
+  const known = request.memories.map((m, i) => ({ ...m, promptId: `n${i + 1}` }));
+  const byPromptId = new Map(known.map((m) => [m.promptId, m]));
+  const out = await structured(
+    deps,
+    "memory",
+    memoryPrompt({
+      level: request.level,
+      segments: firstWords(request.segments, LEARN_MAX_WORDS),
+      report: request.report,
+      known,
+    }),
+    MemoryOutputSchema,
+    "low",
+    MAX_TOKENS.memory,
+    signal,
+  );
+
+  const observations: MemoryObservation[] = [];
+  let dropped = 0;
+  const transcript = ` ${normaliseText(joinTranscript(request.segments))} `;
+  const statements = request.report.topics.flatMap((t) => t.keyPoints.map((k) => k.statement)).join(" ");
+  for (const note of out.notes) {
+    let text = cleanNoteText(note.text);
+    const existing = note.sameAs ? byPromptId.get(note.sameAs.trim()) : undefined;
+    if (note.kind === "hearing") {
+      // Written by code from the two words, and only when the misheard form really is in the transcript: the model
+      // swapped the two words in 4 of 4 live hearing notes when asked to write the sentence itself.
+      const meant = hearingWord(note.meant);
+      const heard = hearingWord(note.heard);
+      const known = heard && transcript.includes(` ${normaliseText(heard)} `);
+      text = known && meant && normaliseText(meant) !== normaliseText(heard) ? cleanNoteText(`Rewise can hear your "${meant}" as "${heard}".`) : "";
+    } else if (hasSplitPrefix(text, `${statements} ${text}`)) {
+      // A "mix-up" resting on a word recognition split ("an aerobic" for "anaerobic") is the recogniser's, not theirs.
+      text = "";
+    } else if (!TO_THE_STUDENT.test(text)) {
+      // A note is about the student, written to them. Measured live: "sharpening" a mix-up note turned it into
+      // "Neutralisation produces only water, no salt.", a false fact on its own. Keep the old wording instead.
+      text = existing && existing.source === "learned" ? existing.text : "";
+    }
+    const sameAs = existing && existing.source === "learned" && existing.kind !== "told" ? existing.id : null;
+    // A confirmed note is the same fact: it keeps its kind even when the model filed it under another.
+    const kind = sameAs && existing && existing.kind !== "told" ? existing.kind : note.kind;
+    const repeat = observations.some((o) => sameNote(o, { kind, text }) || (sameAs !== null && o.sameAs === sameAs));
+    if (!text || CONTACT.test(text) || LANGUAGE_MIX_NOTE.test(text) || repeat || observations.length >= MAX_OBSERVATIONS) {
+      dropped++;
+      continue;
+    }
+    observations.push({ kind, text, sameAs });
+  }
+  const outdated = [
+    ...new Set(
+      out.outdated
+        .map((id) => byPromptId.get(id.trim()))
+        .filter((m): m is NonNullable<typeof m> => m !== undefined && m.source === "learned")
+        .filter((m) => !observations.some((o) => o.sameAs === m.id))
+        .map((m) => m.id),
+    ),
+  ];
+  deps.log?.("memory.learned", {
+    known: known.length,
+    notes: observations.length,
+    confirmed: observations.filter((o) => o.sameAs).length,
+    outdated: outdated.length,
+    dropped,
+    ms: now() - t,
+  });
+  return { observations, outdated };
 }

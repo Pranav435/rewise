@@ -58,9 +58,11 @@ const first = <T>(o: Record<string, T>): T => {
 };
 
 export function createBrowserDeps(): EngineDeps {
+  const repo = createIdbRepository();
   const api = createApiClient();
   return {
-    repo: createIdbRepository(),
+    repo,
+    memories: repo,
     api,
     createCapture,
     prepareAudio,

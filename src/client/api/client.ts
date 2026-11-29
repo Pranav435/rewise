@@ -7,12 +7,15 @@ import {
   API_ROUTES,
   ApiErrorSchema,
   ConfigResponseSchema,
+  LearnMemoryResponseSchema,
   MaterialResponseSchema,
   RecapSpeechResponseSchema,
   ReportEventSchema,
   SpeechTokenResponseSchema,
   type AnalyseRequest,
   type ConfigResponse,
+  type LearnMemoryRequest,
+  type LearnMemoryResponse,
   type RecapSpeechRequest,
   type RecapSpeechResponse,
   type ReportEvent,
@@ -33,6 +36,8 @@ export interface ApiClient {
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
   /** The recap as a speech script (Hindi in Devanagari) and the language of the voice that should read it. */
   recapSpeech(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapSpeechResponse>;
+  /** What a finished session shows about the student (memory); the phone merges the answer into its notes. */
+  learnMemory(request: LearnMemoryRequest, signal?: AbortSignal): Promise<LearnMemoryResponse>;
 }
 
 const OFFLINE_MESSAGE = "You seem to be offline. Your session is saved and will be analysed when you are back online.";
@@ -107,6 +112,7 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
     },
 
     recapSpeech: (request, signal) => json(API_ROUTES.recapSpeech, post(request, signal), RecapSpeechResponseSchema),
+    learnMemory: (request, signal) => json(API_ROUTES.memoryLearn, post(request, signal), LearnMemoryResponseSchema),
 
     async *streamResource(request, signal) {
       const res = await call(API_ROUTES.resource, post(request, signal));

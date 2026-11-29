@@ -90,6 +90,12 @@ export const IconTrash = (p: P) => (
     <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.1a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7" />
   </svg>
 );
+/** Memory: a light bulb (what Rewise has learned). */
+export const IconBulb = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9 17.5h6M10 20.5h4M12 3.5a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2v1h5v-1c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3.5z" />
+  </svg>
+);
 export const IconLink = (p: P) => (
   <svg {...base(p)}>
     <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />

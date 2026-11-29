@@ -10,6 +10,7 @@ import { LevelSchema } from "./level";
 import { MaterialDigestSchema } from "./material";
 import { LanguageProfileSchema } from "./language";
 import { RECAP_MAX_SENTENCE_CHARS } from "./config";
+import { KnownMemorySchema, MAX_MEMORIES, MemoryObservationSchema, MAX_OBSERVATIONS, StudentContextSchema } from "./memory";
 
 // ---------------------------------------------------------------- errors
 
@@ -104,6 +105,11 @@ export const AnalyseRequestSchema = z.object({
   segments: z.array(SegmentSchema),
   gaps: z.array(GapSchema),
   material: MaterialDigestSchema.nullable(),
+  /**
+   * What Rewise knows about the student (memory), when it is on. The outline and topic passes read only the
+   * "hearing" notes, to read garbled words; doubt answers use the rest. Never changes a verdict.
+   */
+  student: StudentContextSchema.optional(),
 });
 export type AnalyseRequest = z.infer<typeof AnalyseRequestSchema>;
 
@@ -158,6 +164,8 @@ const ResourceBase = {
    * `transcript`.
    */
   language: LanguageProfileSchema.optional(),
+  /** What Rewise knows about the student (memory), when it is on: notes, and earlier results on these topics. */
+  student: StudentContextSchema.optional(),
 };
 
 export const ResourceRequestSchema = z.discriminatedUnion("kind", [
@@ -197,6 +205,31 @@ export const RecapSpeechResponseSchema = z.object({
 });
 export type RecapSpeechResponse = z.infer<typeof RecapSpeechResponseSchema>;
 
+// ---------------------------------------------------------------- POST /api/memory/learn
+
+/**
+ * After a complete report, the phone asks what this session shows about the student. JSON in, JSON out; the server
+ * stores nothing (the phone merges the answer into its notes: src/core/memory.ts applyLearning). Reads at most
+ * LEARN_MAX_WORDS of the transcript. Sessions too short to analyse, and reports that are not complete, return
+ * nothing without calling the model.
+ */
+export const LearnMemoryRequestSchema = z.object({
+  level: LevelSchema,
+  segments: z.array(SegmentSchema),
+  report: ReportSchema,
+  language: LanguageProfileSchema.optional(),
+  /** The notes the phone has now, so the session can confirm, sharpen or retire them. */
+  memories: z.array(KnownMemorySchema).max(MAX_MEMORIES),
+});
+export type LearnMemoryRequest = z.infer<typeof LearnMemoryRequestSchema>;
+
+export const LearnMemoryResponseSchema = z.object({
+  observations: z.array(MemoryObservationSchema).max(MAX_OBSERVATIONS),
+  /** Ids of learned notes this session showed are no longer true. Never a student's own note. */
+  outdated: z.array(z.string().min(1).max(64)).max(MAX_MEMORIES),
+});
+export type LearnMemoryResponse = z.infer<typeof LearnMemoryResponseSchema>;
+
 // ---------------------------------------------------------------- route table
 
 export const API_ROUTES = {
@@ -208,4 +241,5 @@ export const API_ROUTES = {
   analyse: "/api/analyse",
   resource: "/api/resource",
   recapSpeech: "/api/recap/speech",
+  memoryLearn: "/api/memory/learn",
 } as const;

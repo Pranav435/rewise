@@ -7,6 +7,8 @@ import type { Gap, Report } from "./report";
 import type { Segment } from "./segment";
 import type { Level } from "./level";
 import type { MaterialDigest } from "./material";
+import type { LanguageProfile } from "./language";
+import type { Memory, MemoryPrefs } from "./memory";
 
 export type SessionRecordStatus =
   /** Capture in progress, or the app was killed mid-session (an orphan on relaunch). */
@@ -31,6 +33,19 @@ export interface SessionRecord {
   doubtCount: number;
   /** First topic titles from the report, for the history list; null until analysed. */
   title: string | null;
+  /**
+   * Whose memory the session belongs to (src/shared/memory.ts): DEVICE_OWNER today; an account once sign-in exists.
+   * Absent on older sessions, which count as the device's. Memory learns from, and compares with, its owner's only.
+   */
+  owner?: string;
+  /** The session's measured language mix, saved at stop (absent on sessions from before memory). */
+  language?: LanguageProfile;
+  /**
+   * Learning from this session (memory): "pending" when memory was on at stop, "done" once its notes are merged,
+   * "skipped" when there was nothing to learn from or memory was off by then. Absent on older sessions, which are
+   * never learned from after the fact.
+   */
+  learning?: "pending" | "done" | "skipped";
 }
 
 export interface Settings {
@@ -69,4 +84,21 @@ export interface StudyRepository {
   deleteSession(id: string): Promise<void>;
   getSettings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<void>;
+}
+
+/**
+ * Notes about the student (src/shared/memory.ts), kept per owner: DEVICE_OWNER until sign-in exists, then one owner
+ * per account, so a signed-in student's notes and the phone's anonymous notes never mix (a shared phone shows each
+ * person only their own). Implementation: src/client/storage/idb.ts. A synced implementation for accounts would sit
+ * behind this same interface.
+ */
+export interface MemoryRepository {
+  /** The owner's notes, most recently updated first. */
+  listMemories(owner: string): Promise<Memory[]>;
+  /** Inserts or replaces `put` (by id) and deletes `remove`, in one transaction. */
+  writeMemories(owner: string, change: { put: Memory[]; remove: string[] }): Promise<void>;
+  /** Deletes every note of the owner. */
+  clearMemories(owner: string): Promise<void>;
+  getMemoryPrefs(owner: string): Promise<MemoryPrefs>;
+  saveMemoryPrefs(owner: string, patch: Partial<MemoryPrefs>): Promise<void>;
 }

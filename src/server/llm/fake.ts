@@ -18,9 +18,11 @@ import {
 import type { MaterialDigest } from "@shared/material";
 import type { Segment } from "@shared/segment";
 import {
+  KNOWN_NOTES_HEADING,
   SPEECH_SCRIPT_INPUT_HEADING,
   type DoubtsOutput,
   type MaterialOutput,
+  type MemoryOutput,
   type OutlineOutput,
   type SpeechScriptOutput,
   type TopicOutput,
@@ -114,6 +116,15 @@ const ELODEA_DIGEST: MaterialDigest = {
   pages: 1,
 };
 
+/** What fixture 1 shows about the student (mock mode). */
+const FIXTURE1_MEMORY: MemoryOutput = {
+  notes: [
+    { kind: "explaining", text: "You explain a process by naming what goes in and what comes out.", sameAs: null, meant: null, heard: null },
+    { kind: "mixups", text: "You said oxygen leaves a plant through the roots; it leaves through the stomata in the leaves.", sameAs: null, meant: null, heard: null },
+  ],
+  outdated: [],
+};
+
 // ------------------------------------------------------------------ prompt parsing
 
 const textOf = (content: readonly LlmContent[]): string =>
@@ -193,6 +204,22 @@ function demoDoubts(prompt: string): DoubtsOutput {
   return { answers: ids.map((doubtId) => ({ doubtId, answer: "Demo mode: connect Workers AI to get a real answer." })) };
 }
 
+/**
+ * Mock learning: fixture 1's two notes, or one honest demo note for any other session. A note already known (same
+ * text) is confirmed with its id instead of added again, like the real model is told to.
+ */
+function demoMemory(prompt: string, fixture1: boolean): MemoryOutput {
+  const at = prompt.indexOf(KNOWN_NOTES_HEADING);
+  const known = at < 0 ? [] : [...prompt.slice(at).matchAll(/^- \[(n\d+)\] \([^)]*\) (.*)$/gm)].map((m) => ({ id: m[1]!, text: m[2]! }));
+  const notes = fixture1
+    ? FIXTURE1_MEMORY.notes
+    : [{ kind: "explaining" as const, text: "Demo mode: connect Workers AI and Rewise learns how you talk and explain.", sameAs: null, meant: null, heard: null }];
+  return {
+    notes: notes.map((n) => ({ ...n, sameAs: known.find((k) => k.text === n.text)?.id ?? null })),
+    outdated: [],
+  };
+}
+
 function demoMaterial(prompt: string, options: FakeLlmOptions): MaterialOutput {
   const link = /^Link: (.*)\. The material follows\./m.exec(prompt)?.[1];
   if (link !== undefined && !/elodea/i.test(link)) {
@@ -264,6 +291,9 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
           break;
         case "speech":
           output = echoSpeechScript(prompt);
+          break;
+        case "memory":
+          output = demoMemory(prompt, fixture1);
           break;
         default:
           throw new LlmError(`fake LLM has no output for purpose "${request.purpose}"`, false);

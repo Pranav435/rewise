@@ -4,7 +4,7 @@
  * UI code reads it only through these hooks.
  */
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { MaterialAttachState, SessionController } from "@shared/controller";
+import type { MaterialAttachState, MemorySnapshot, SessionController } from "@shared/controller";
 import type { SessionState } from "@shared/session";
 import type { SessionRecord } from "@shared/storage";
 
@@ -29,4 +29,10 @@ export function useOrphan(): SessionRecord | null {
 export function useMaterialState(): MaterialAttachState {
   const controller = useSessionController();
   return useSyncExternalStore(controller.subscribeMaterial, controller.getMaterial, controller.getMaterial);
+}
+
+/** What Rewise knows about the student (memory). */
+export function useMemory(): MemorySnapshot {
+  const controller = useSessionController();
+  return useSyncExternalStore(controller.memory.subscribe, controller.memory.get, controller.memory.get);
 }

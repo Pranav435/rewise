@@ -5,7 +5,7 @@
  *  3. for Latin script, a list of common Romanised Hindi words; anything else in Latin script counts as English.
  * Words that read the same in English and Romanised Hindi ("to", "me", "the", "do") are left out rather than guessed.
  */
-import { MIN_LANGUAGE_SHARE, type LanguageProfile } from "@shared/language";
+import { MIN_LANGUAGE_SHARE, MIN_PROFILE_WORDS, type LanguageProfile } from "@shared/language";
 import type { Segment } from "@shared/segment";
 
 /**
@@ -134,4 +134,24 @@ export function languageProfileOfText(text: string): LanguageProfile {
 /** Share of one language in a profile, 0 when absent. */
 export function shareOf(profile: LanguageProfile, lang: string): number {
   return profile.mix.find((m) => m.lang === lang)?.share ?? 0;
+}
+
+/**
+ * A student's usual mix across sessions: the profiles' word counts added up, so a long session weighs more than a
+ * short one. Profiles too thin to trust are left out.
+ */
+export function mergeProfiles(profiles: readonly LanguageProfile[]): LanguageProfile {
+  const counts = new Map<string, number>();
+  for (const p of profiles) {
+    if (p.words < MIN_PROFILE_WORDS) continue;
+    for (const m of p.mix) counts.set(m.lang, (counts.get(m.lang) ?? 0) + m.share * p.words);
+  }
+  const merged = profileOf(new Map([...counts].map(([lang, n]) => [lang, Math.round(n)])));
+  return merged;
+}
+
+/** This session's mix, or the student's usual one when this session has too little speech to tell. */
+export function pickLanguage(measured: LanguageProfile, usual: LanguageProfile | undefined): LanguageProfile {
+  if (measured.words >= MIN_PROFILE_WORDS || !usual || usual.words < MIN_PROFILE_WORDS) return measured;
+  return usual;
 }

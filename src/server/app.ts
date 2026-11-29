@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   API_ROUTES,
   AnalyseRequestSchema,
+  LearnMemoryRequestSchema,
   MaterialLinkRequestSchema,
   RecapSpeechRequestSchema,
   ResourceRequestSchema,
@@ -31,6 +32,7 @@ import {
   countPdfPages,
   digestLink,
   digestMaterial,
+  learnFromSession,
   recapSpeechScript,
   streamResourceText,
   type AnalysisDeps,
@@ -55,6 +57,7 @@ const LINK_BODY_LIMIT = 8 * 1024;
 const MATERIAL_BODY_LIMIT = MAX_PDF_BYTES + 512 * 1024;
 const RESOURCE_BODY_LIMIT = 2 * 1024 * 1024;
 const RECAP_BODY_LIMIT = 64 * 1024;
+const MEMORY_BODY_LIMIT = 2 * 1024 * 1024;
 const MAX_RESOURCE_WORDS = 6000;
 /** Deepgram temporary token lifetime: it only has to be valid while the socket opens (reconnects fetch a new one). */
 const SPEECH_TOKEN_TTL_SECONDS = 120;
@@ -402,6 +405,24 @@ export function createApp(options: AppOptions = {}) {
       const retryable = error instanceof LlmError ? error.retryable : true;
       log("recap.speech_failed", { mode, retryable });
       return fail(c, 502, "analysis_failed", "Could not prepare the recap for reading aloud.", retryable);
+    }
+  });
+
+  // ------------------------------------------------------------ memory: what a session shows about the student
+  // Stateless: the phone sends its notes and keeps the answer (src/shared/memory.ts). A signed-in route could later
+  // load the account's notes itself and call the same learnFromSession.
+  app.post(API_ROUTES.memoryLearn, llmLimit, requireJson, limit(MEMORY_BODY_LIMIT), async (c) => {
+    const parsed = LearnMemoryRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return fail(c, 400, "bad_request", "The request does not match the memory contract.");
+    const words = joinTranscript(parsed.data.segments).split(/\s+/).filter(Boolean).length;
+    if (words > MAX_TRANSCRIPT_WORDS) return fail(c, 413, "too_large", "That transcript is too long.");
+    const { deps, mode } = analysisDeps(c.env);
+    try {
+      return c.json(await learnFromSession(parsed.data, deps, c.req.raw.signal));
+    } catch (error) {
+      const retryable = error instanceof LlmError ? error.retryable : true;
+      log("memory.failed", { mode, retryable });
+      return fail(c, 502, "analysis_failed", "Could not learn from that session.", retryable);
     }
   });
 

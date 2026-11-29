@@ -772,6 +772,36 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 .session-row__delete { flex: none; align-self: flex-start; margin: var(--space-2) var(--space-2) 0 0; }
 .practice__item, .practice__answer, .practice__item p, .kp__gap { overflow-wrap: anywhere; }
 
+/* ---------- memory: what Rewise knows about you ---------- */
+.memory-card { gap: var(--space-4); }
+.memory-card__head { display: flex; align-items: center; gap: var(--space-3); }
+.memory-card__head h2 { font-size: var(--text-lg); }
+.memory-card__icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 0.75rem; background: var(--tile-violet-soft); color: var(--tile-violet); flex: none; }
+.memory-card > .btn { align-self: flex-start; }
+.memory { display: flex; flex-direction: column; gap: var(--space-4); }
+.memory__heading { font-size: var(--text-base); margin-top: var(--space-2); }
+.memory__group { display: flex; flex-direction: column; gap: var(--space-2); }
+.memory__kind { font-size: var(--text-sm); font-weight: 600; color: var(--text-2); }
+.memory__confirm { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-lg); background: var(--wrong-soft); }
+.note-list { list-style: none; padding: 0; display: flex; flex-direction: column; }
+.note { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) 0; min-width: 0; }
+.note + .note { border-top: 1px solid var(--line); }
+.note__text { overflow-wrap: anywhere; line-height: var(--leading-body); }
+.note__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
+.note__meta { font-size: var(--text-sm); color: var(--text-muted); }
+.note__forget { flex: none; margin-right: calc(-1 * var(--space-3)); }
+.band__prev { font-size: var(--text-sm); color: var(--text-muted); }
+
+/* An on/off switch: a real checkbox (role="switch") over a drawn track, the whole row is the tap target. */
+.switch { position: relative; display: flex; align-items: center; gap: var(--space-3); min-height: var(--tap); cursor: pointer; font-weight: 600; }
+.switch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.switch__track { position: relative; flex: none; width: 2.75rem; height: 1.625rem; border-radius: var(--radius-pill); background: var(--track); box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color var(--dur-fast) var(--ease-out); }
+.switch__track::after { content: ""; position: absolute; top: 0.1875rem; left: 0.1875rem; width: 1.25rem; height: 1.25rem; border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-card); transition: transform var(--dur-fast) var(--ease-out); }
+.switch input:checked + .switch__track { background: var(--accent); box-shadow: none; }
+.switch input:checked + .switch__track::after { transform: translateX(1.125rem); }
+.switch:focus-within .switch__track { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .switch__track, .switch__track::after { transition: none; } }
+
 /* ---------- links: "or paste a link" ---------- */
 .link-field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .link-field__label { font-size: var(--text-sm); color: var(--text-muted); }

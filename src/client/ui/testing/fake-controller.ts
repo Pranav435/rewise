@@ -1,6 +1,7 @@
 /** A fake SessionController for UI tests. State is set by the test; calls are recorded, not simulated. */
 import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
-import type { MaterialAttachState, RecapVoice, SessionController } from "@shared/controller";
+import type { MaterialAttachState, MemorySnapshot, RecapVoice, SessionController } from "@shared/controller";
+import type { EarlierResult } from "@shared/memory";
 import type { Report } from "@shared/report";
 import { INITIAL_SESSION_STATE, type SessionEvent, type SessionState } from "@shared/session";
 import { DEFAULT_SETTINGS, type SessionRecord, type Settings } from "@shared/storage";
@@ -22,7 +23,15 @@ export interface FakeController extends SessionController {
     resourceRequests: ResourceRequest[];
     voiceRequests: RecapSpeechRequest[];
     deleted: string[];
+    memoryEnabled: boolean[];
+    notesAdded: string[];
+    forgotten: string[];
+    forgotAll: number;
   };
+  /** Replaces the memory snapshot and notifies memory subscribers. */
+  setMemory(patch: Partial<MemorySnapshot>): void;
+  /** What memory.earlierResults resolves with. */
+  earlier: Record<string, EarlierResult>;
   setState(patch: Partial<SessionState>): void;
   setMaterial(m: MaterialAttachState): void;
   setOrphan(o: SessionRecord | null): void;
@@ -53,6 +62,8 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
   const listeners = new Set<() => void>();
   const materialListeners = new Set<() => void>();
   const orphanListeners = new Set<() => void>();
+  const memoryListeners = new Set<() => void>();
+  let memory: MemorySnapshot = { enabled: true, loaded: true, notes: [], learning: {} };
   const notify = (set: Set<() => void>) => set.forEach((l) => l());
 
   const c: FakeController = {
@@ -72,6 +83,40 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       resourceRequests: [],
       voiceRequests: [],
       deleted: [],
+      memoryEnabled: [],
+      notesAdded: [],
+      forgotten: [],
+      forgotAll: 0,
+    },
+    earlier: {},
+    memory: {
+      get: () => memory,
+      subscribe(l) {
+        memoryListeners.add(l);
+        return () => memoryListeners.delete(l);
+      },
+      async setEnabled(enabled) {
+        c.calls.memoryEnabled.push(enabled);
+        c.setMemory({ enabled });
+      },
+      async add(text) {
+        c.calls.notesAdded.push(text);
+        const note = { id: `told-${c.calls.notesAdded.length}`, kind: "told" as const, text, source: "student" as const, sessionIds: [], createdAt: 0, updatedAt: 0 };
+        c.setMemory({ notes: [note, ...memory.notes] });
+      },
+      async forget(id) {
+        c.calls.forgotten.push(id);
+        c.setMemory({ notes: memory.notes.filter((m) => m.id !== id) });
+      },
+      async forgetAll() {
+        c.calls.forgotAll++;
+        c.setMemory({ notes: [] });
+      },
+      earlierResults: async () => c.earlier,
+    },
+    setMemory(patch) {
+      memory = { ...memory, ...patch };
+      notify(memoryListeners);
     },
     inputLevel: 0.4,
     resourceChunks: ["Photosynthesis is how ", "plants make food."],

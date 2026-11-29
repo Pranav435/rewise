@@ -82,3 +82,26 @@ describe("likelyRecapLang (the voice the phone downloads early)", () => {
     expect(likelyRecapLang({ words: 3, mix: [{ lang: "en", share: 1 }] })).toBeNull();
   });
 });
+
+describe("usual language", () => {
+  test("mergeProfiles weighs sessions by words and skips thin ones", async () => {
+    const { mergeProfiles } = await import("./language");
+    const merged = mergeProfiles([
+      { words: 300, mix: [{ lang: "hi", share: 0.5 }, { lang: "en", share: 0.5 }] },
+      { words: 100, mix: [{ lang: "en", share: 1 }] },
+      { words: 3, mix: [{ lang: "ta", share: 1 }] },
+    ]);
+    expect(merged.words).toBe(400);
+    expect(merged.mix).toEqual([{ lang: "en", share: 0.63 }, { lang: "hi", share: 0.38 }]);
+  });
+
+  test("pickLanguage keeps a measurable session's own mix and falls back only when it is too thin", async () => {
+    const { pickLanguage } = await import("./language");
+    const usual = { words: 200, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] };
+    const english = { words: 40, mix: [{ lang: "en", share: 1 }] };
+    expect(pickLanguage(english, usual)).toBe(english);
+    expect(pickLanguage({ words: 2, mix: [{ lang: "en", share: 1 }] }, usual)).toBe(usual);
+    expect(pickLanguage({ words: 2, mix: [] }, undefined)).toEqual({ words: 2, mix: [] });
+    expect(pickLanguage({ words: 2, mix: [] }, { words: 5, mix: [{ lang: "hi", share: 1 }] })).toEqual({ words: 2, mix: [] });
+  });
+});

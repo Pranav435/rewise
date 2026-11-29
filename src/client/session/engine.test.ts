@@ -30,7 +30,7 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; recapSpeech?: ApiClient["recapSpeech"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; recapSpeech?: ApiClient["recapSpeech"]; learn?: ApiClient["learnMemory"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
   const repo = opts.repo ?? createIdbRepository(new IDBFactory(), "t" + Math.random());
   const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
   const stream = { getTracks: () => [] } as unknown as MediaStream;
@@ -44,6 +44,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const announce = vi.fn();
   const vibrate = vi.fn();
   const analyseCalls: unknown[] = [];
+  const learnCalls: Array<Parameters<ApiClient["learnMemory"]>[0]> = [];
   let n = 0;
   const api: ApiClient = {
     getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
@@ -52,6 +53,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     attachLinkMaterial: opts.link ?? (async (url) => ({ id: "m2", kind: "link", fileName: "example.com", url, title: "Linked notes", topics: [], facts: [], pages: null })),
     streamResource: async function* () { yield "from-api"; },
     recapSpeech: opts.recapSpeech ?? (async (req) => ({ lang: "hi", paragraphs: req.paragraphs })),
+    learnMemory: async (req) => { learnCalls.push(req); return opts.learn ? opts.learn(req) : { observations: [], outdated: [] }; },
     analyse:
       opts.analyse ??
       (async function* (req) {
@@ -62,7 +64,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
       }),
   };
   const deps: EngineDeps = {
-    repo, api,
+    repo, memories: repo, api,
     createCapture: (options) => {
       const start = vi.fn(async () => undefined);
       const rebase = vi.fn();
@@ -92,7 +94,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const controller = createSessionController(deps);
   return {
     controller, repo, deps, timers, stream, prepared,
-    fire: (ms?: number) => { for (const t of timers.filter((x) => !x.cancelled && (ms === undefined || x.ms === ms))) { t.cancelled = true; t.fn(); } }, captures, speeches, announce, vibrate, tickers, analyseCalls,
+    fire: (ms?: number) => { for (const t of timers.filter((x) => !x.cancelled && (ms === undefined || x.ms === ms))) { t.cancelled = true; t.fn(); } }, captures, speeches, announce, vibrate, tickers, analyseCalls, learnCalls,
     setNow: (v: number) => (nowMs = v),
     setOnline: (v: boolean) => { online = v; if (v) onlineListeners.forEach((l) => l()); },
     status: () => controller.getState().status,
@@ -869,5 +871,195 @@ describe("recap voice", () => {
     h.deps.loadSampleResource = async () => null;
     expect(await h.controller.prepareRecapVoice({ paragraphs })).toEqual({ lang: "en", paragraphs });
     expect(recapSpeech).not.toHaveBeenCalled();
+  });
+});
+
+describe("memory: learning about the student", () => {
+  const LONG = "Basically photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai and oxygen bahar jaati hai through the leaves";
+  const note = { kind: "speaking" as const, text: 'You say "basically" a lot.', sameAs: null };
+  const learnsOneNote = async () => ({ observations: [note], outdated: [] });
+
+  async function sessionToReport(h: ReturnType<typeof setup>, lines: string[] = [LONG]): Promise<string> {
+    const before = h.speeches.length;
+    h.controller.start();
+    await vi.waitFor(() => expect(h.speeches[before]?.start).toHaveBeenCalled());
+    const events = h.speeches[before]!.events;
+    lines.forEach((text, i) => events.onSegment(seg(i, text)));
+    const id = h.controller.getState().sessionId as string;
+    h.controller.stop();
+    await h.waitStatus("report");
+    return id;
+  }
+  const learned = (h: ReturnType<typeof setup>, id: string) =>
+    vi.waitFor(() => expect(["done", "failed"]).toContain(h.controller.memory.get().learning[id]));
+
+  it("learns once from a finished session, keeps the note on this device, and never learns the same session twice", async () => {
+    const h = setup({ learn: learnsOneNote });
+    await h.controller.ready;
+    const id = await sessionToReport(h);
+    await learned(h, id);
+    expect(h.controller.memory.get().learning[id]).toBe("done");
+    expect(h.learnCalls).toHaveLength(1);
+    expect(h.learnCalls[0]).toMatchObject({ level: "class-10", report: { sessionId: id }, memories: [] });
+    expect(h.learnCalls[0]!.segments.map((s) => s.text)).toEqual([LONG]);
+    expect(h.learnCalls[0]!.language?.mix.map((m) => m.lang).sort()).toEqual(["en", "hi"]);
+    const notes = h.controller.memory.get().notes;
+    expect(notes).toEqual([expect.objectContaining({ kind: "speaking", text: note.text, source: "learned", sessionIds: [id] })]);
+    expect(await h.repo.listMemories("device")).toEqual(notes);
+    expect((await h.repo.getSession(id))?.learning).toBe("done");
+
+    h.controller.dispatch({ type: "REANALYSE" });
+    await h.waitStatus("report");
+    await flush();
+    expect(h.learnCalls).toHaveLength(1);
+  });
+
+  it("later requests carry the notes: the analysis gets them, resources also get the last result on the topic", async () => {
+    const h = setup({ learn: learnsOneNote });
+    await h.controller.ready;
+    const first = await sessionToReport(h);
+    await learned(h, first);
+    h.controller.dispatch({ type: "CLOSE" });
+    h.setNow(1_000_000 + 2 * 86_400_000);
+    const second = await sessionToReport(h);
+    const analysed = h.analyseCalls[1] as { student?: { memories: unknown[] } };
+    expect(analysed.student?.memories).toEqual([{ kind: "speaking", text: note.text }]);
+
+    const report = h.controller.getState().report!;
+    expect(await h.controller.memory.earlierResults(report)).toEqual({ t1: { sessionId: first, startedAt: 1_000_000, band: 1, missed: [], wrong: [] } });
+    const stream = vi.spyOn(h.deps.api, "streamResource");
+    for await (const c of h.controller.streamResource({ kind: "practice", topic: report.topics[0]!, level: "class-10", transcript: LONG, material: null })) void c;
+    expect(stream.mock.calls[0]![0].student).toEqual({
+      memories: [{ kind: "speaking", text: note.text }],
+      history: [{ topic: "Photosynthesis", daysAgo: 2, missed: [], wrong: [] }],
+      usualLanguage: expect.objectContaining({ words: expect.any(Number) }),
+    });
+    expect(second).not.toBe(first);
+  });
+
+  it("memory off: nothing is learned or sent, and the session is marked skipped", async () => {
+    const h = setup({ learn: learnsOneNote });
+    await h.controller.ready;
+    await h.controller.memory.setEnabled(false);
+    const id = await sessionToReport(h);
+    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.learning).toBe("skipped"));
+    expect(h.learnCalls).toHaveLength(0);
+    expect((h.analyseCalls[0] as { student?: unknown }).student).toBeUndefined();
+    expect(await h.repo.getMemoryPrefs("device")).toEqual({ enabled: false });
+  });
+
+  it("Forget everything while a learning call is out throws its answer away and stops what was waiting", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const h = setup({ learn: async () => { await gate; return learnsOneNote(); } });
+    await h.controller.ready;
+    await h.controller.memory.add("My own note");
+    const id = await sessionToReport(h);
+    await vi.waitFor(() => expect(h.controller.memory.get().learning[id]).toBe("learning"));
+    await h.controller.memory.forgetAll();
+    release();
+    await learned(h, id);
+    expect(h.controller.memory.get().notes).toEqual([]);
+    expect((await h.repo.getSession(id))?.learning).toBe("skipped");
+  });
+
+  it("memory switched off while a call is out: nothing kept, the session skipped (never stuck as done)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const h = setup({ learn: async () => { await gate; return learnsOneNote(); } });
+    await h.controller.ready;
+    const id = await sessionToReport(h);
+    await vi.waitFor(() => expect(h.controller.memory.get().learning[id]).toBe("learning"));
+    await h.controller.memory.setEnabled(false);
+    release();
+    await learned(h, id);
+    expect(h.controller.memory.get().notes).toEqual([]);
+    expect((await h.repo.getSession(id))?.learning).toBe("skipped");
+  });
+
+  it("a request the server refuses outright is not retried; sessions carry their owner; the call reads at most 3,000 words", async () => {
+    const h = setup({ learn: async () => { throw new ApiRequestError("too_large", "That transcript is too long.", false); } });
+    await h.controller.ready;
+    const long = Array.from({ length: 40 }, (_, i) => `${LONG} ${i}`); // about 1,000 words; the session says it four times
+    const id = await sessionToReport(h, [...long, ...long, ...long, ...long]);
+    await learned(h, id);
+    expect(h.controller.memory.get().learning[id]).toBe("failed");
+    const record = await h.repo.getSession(id);
+    expect(record?.learning).toBe("skipped");
+    expect(record?.owner).toBe("device");
+    const words = h.learnCalls[0]!.segments.reduce((n, s) => n + s.text.split(/\s+/).length, 0);
+    expect(words).toBeLessThanOrEqual(3000);
+    expect(words).toBeGreaterThan(2500);
+  });
+
+  it("a failed learning call stays pending and is retried when the phone is back online", async () => {
+    let fail = true;
+    const h = setup({ learn: async () => { if (fail) throw new ApiRequestError("upstream_unavailable", "offline", true); return learnsOneNote(); } });
+    await h.controller.ready;
+    const id = await sessionToReport(h);
+    await learned(h, id);
+    expect(h.controller.memory.get().learning[id]).toBe("failed");
+    expect((await h.repo.getSession(id))?.learning).toBe("pending");
+    fail = false;
+    h.setOnline(true);
+    await vi.waitFor(() => expect(h.controller.memory.get().learning[id]).toBe("done"));
+    expect(h.controller.memory.get().notes).toHaveLength(1);
+  });
+
+  it("deleting a session forgets what Rewise learned only from it", async () => {
+    const h = setup({ learn: learnsOneNote });
+    await h.controller.ready;
+    const id = await sessionToReport(h);
+    await learned(h, id);
+    expect(h.controller.memory.get().notes).toHaveLength(1);
+    await h.controller.history.delete(id);
+    expect(h.controller.memory.get().notes).toEqual([]);
+    expect(await h.repo.listMemories("device")).toEqual([]);
+  });
+
+  it("the student's own notes: add, refuse empty, too many or repeated, forget one, forget everything", async () => {
+    const h = setup();
+    await h.controller.ready;
+    await h.controller.memory.add("  I'm preparing for the   Class 10 boards ");
+    expect(h.controller.memory.get().notes).toEqual([expect.objectContaining({ kind: "told", source: "student", text: "I'm preparing for the Class 10 boards", sessionIds: [] })]);
+    await expect(h.controller.memory.add("   ")).rejects.toThrow("Write something first.");
+    await expect(h.controller.memory.add("i'm preparing for the class 10 boards")).rejects.toThrow("already has that note");
+    for (let i = 0; i < 7; i++) await h.controller.memory.add(`Note number ${i}`);
+    await expect(h.controller.memory.add("One too many")).rejects.toThrow("up to 8 notes");
+    const first = h.controller.memory.get().notes.at(-1)!;
+    await h.controller.memory.forget(first.id);
+    expect(h.controller.memory.get().notes).toHaveLength(7);
+    await h.controller.memory.forgetAll();
+    expect(h.controller.memory.get().notes).toEqual([]);
+    expect(await h.repo.listMemories("device")).toEqual([]);
+  });
+
+  it("the sample report never teaches Rewise anything and has no earlier results", async () => {
+    const h = setup({ learn: learnsOneNote });
+    await h.controller.ready;
+    await sessionToReport(h);
+    h.controller.dispatch({ type: "CLOSE" });
+    h.controller.openSampleReport();
+    await h.waitStatus("report");
+    await flush();
+    expect(h.learnCalls).toHaveLength(1);
+    expect(await h.controller.memory.earlierResults(h.controller.getState().report!)).toEqual({});
+  });
+
+  it("a reopened report's resources get the session's own words and mix from the phone", async () => {
+    const h = setup();
+    await h.controller.ready;
+    const id = await sessionToReport(h);
+    h.controller.dispatch({ type: "CLOSE" });
+    await flush();
+    const report = (await h.repo.getReport(id))!;
+    h.controller.dispatch({ type: "OPEN_REPORT", report });
+    await h.waitStatus("report");
+    const stream = vi.spyOn(h.deps.api, "streamResource");
+    const request = { kind: "gap-fix" as const, topic: report.topics[0]!, keyPointId: "k", level: "class-10" as const, transcript: "", material: null, language: { words: 0, mix: [] } };
+    for await (const c of h.controller.streamResource(request)) void c;
+    const sent = stream.mock.calls[0]![0];
+    expect(sent.transcript).toBe(LONG);
+    expect(sent.language?.words).toBeGreaterThan(8);
   });
 });

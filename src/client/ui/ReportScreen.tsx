@@ -19,6 +19,8 @@ import { StudioPanel } from "./workspace/StudioPanel";
 import { LogoMark, Workspace } from "./workspace/Workspace";
 import { IconAnswer, IconChevron, IconClock, IconPen, IconPlay, IconPractice, VerdictIcon } from "./icons";
 import { InstallOfferHost } from "./install/InstallOfferHost";
+import { LearnedCard } from "./memory/MemoryCards";
+import type { EarlierResult } from "@shared/memory";
 import { ShareReportButton } from "./share/ShareReportButton";
 
 /**
@@ -139,7 +141,21 @@ function KeyPointItem({
   );
 }
 
-function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
+/** "today", "yesterday", "24 Nov" (with the year when it is not this year). */
+function dayText(ms: number, now: number = Date.now()): string {
+  const day = (t: number) => {
+    const d = new Date(t);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  const days = Math.round((day(now) - day(ms)) / 86_400_000);
+  if (days === 0) return "earlier today";
+  if (days === 1) return "yesterday";
+  const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+  return `on ${new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) }).format(ms)}`;
+}
+
+function TopicCard({ topic, earlier, onOpen }: { topic: Topic; earlier?: EarlierResult; onOpen: OpenResource }) {
   const hasGap = topic.keyPoints.some((k) => k.verdict !== "solid");
   const headingId = `topic-${topic.id}`;
   return (
@@ -148,6 +164,11 @@ function TopicCard({ topic, onOpen }: { topic: Topic; onOpen: OpenResource }) {
         <h2 id={headingId}>{topic.title}</h2>
         <div className="band">
           <p className="band__name">{BAND_NAMES[topic.band]}</p>
+          {earlier && (
+            <p className="band__prev">
+              Last time, {dayText(earlier.startedAt)}: {BAND_NAMES[earlier.band]}
+            </p>
+          )}
           <div
             className="bar"
             role="meter"
@@ -339,6 +360,21 @@ export default function ReportScreen() {
   }, [reportReady]);
   // Memoised: a new object would restart an open resource sheet's request.
   const language = useMemo(() => languageProfile(state.segments), [state.segments]);
+  // The student's last result on each topic ("Last time, yesterday: Getting there"), from reports on this phone.
+  const [earlier, setEarlier] = useState<{ sessionId: string; results: Record<string, EarlierResult> } | null>(null);
+  useEffect(() => {
+    if (!reportReady || !report) return;
+    let live = true;
+    void controller.memory.earlierResults(report).then(
+      (results) => live && setEarlier({ sessionId: report.sessionId, results }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [controller, reportReady, report]);
+  const earlierFor = (topicId: string): EarlierResult | undefined =>
+    earlier && earlier.sessionId === report?.sessionId ? earlier.results[topicId] : undefined;
 
   const failed = branch === "failed";
   const insufficient = branch === "insufficient";
@@ -491,7 +527,7 @@ export default function ReportScreen() {
 
         {topics.map((t) =>
           t.full ? (
-            <TopicCard key={t.id} topic={t.full} onOpen={openResource} />
+            <TopicCard key={t.id} topic={t.full} earlier={earlierFor(t.id)} onOpen={openResource} />
           ) : (
             <section key={t.id} className="topic" aria-labelledby={`topic-${t.id}`}>
               <h2 id={`topic-${t.id}`}>{t.title}</h2>
@@ -510,6 +546,8 @@ export default function ReportScreen() {
             ))}
           </section>
         )}
+
+        {complete && report && <LearnedCard sessionId={report.sessionId} />}
       </div>
     );
   }

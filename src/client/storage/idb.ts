@@ -8,13 +8,19 @@
  *   segments  keyPath [sessionId, id]  (segment ids like "s0" repeat across sessions), index sessionId
  *   reports   keyPath sessionId, index savedAt
  *   settings  out-of-line key "settings"
+ *   memories      keyPath id, index owner (v2): notes about the student, one owner per row (src/shared/memory.ts)
+ *   memory-prefs  out-of-line key = owner (v2)
  */
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
-import { DEFAULT_SETTINGS, type SessionRecord, type Settings, type StudyRepository } from "@shared/storage";
+import { DEFAULT_MEMORY_PREFS, type Memory, type MemoryPrefs } from "@shared/memory";
+import { DEFAULT_SETTINGS, type MemoryRepository, type SessionRecord, type Settings, type StudyRepository } from "@shared/storage";
 
 const DB_NAME = "rewise";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+
+/** One repository for everything the phone keeps. */
+export type LocalRepository = StudyRepository & MemoryRepository;
 
 interface StoredSegment extends Segment {
   sessionId: string;
@@ -23,6 +29,9 @@ interface StoredReport {
   sessionId: string;
   savedAt: number;
   report: Report;
+}
+interface StoredMemory extends Memory {
+  owner: string;
 }
 
 const wrap = <T>(req: IDBRequest<T>): Promise<T> =>
@@ -49,7 +58,11 @@ function open(factory: IDBFactory, name: string, onClose: () => void): Promise<I
         db.createObjectStore("reports", { keyPath: "sessionId" }).createIndex("savedAt", "savedAt");
         db.createObjectStore("settings");
       }
-      // Future versions: add `if (ev.oldVersion < 2) { ... }` blocks here.
+      if (ev.oldVersion < 2) {
+        db.createObjectStore("memories", { keyPath: "id" }).createIndex("owner", "owner");
+        db.createObjectStore("memory-prefs");
+      }
+      // Future versions: add `if (ev.oldVersion < 3) { ... }` blocks here.
     };
     // Another tab is holding an older connection open; it closes on versionchange (below), so
     // the open simply stays pending until then.
@@ -66,7 +79,7 @@ function open(factory: IDBFactory, name: string, onClose: () => void): Promise<I
   });
 }
 
-export function createIdbRepository(factory: IDBFactory = indexedDB, name: string = DB_NAME): StudyRepository {
+export function createIdbRepository(factory: IDBFactory = indexedDB, name: string = DB_NAME): LocalRepository {
   let dbPromise: Promise<IDBDatabase> | null = null;
   const db = (): Promise<IDBDatabase> => {
     if (!dbPromise) {
@@ -198,6 +211,54 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
       const store = tx.objectStore("settings");
       const existing = (await wrap(store.get("settings"))) as Partial<Settings> | undefined;
       store.put({ ...DEFAULT_SETTINGS, ...existing, ...patch }, "settings");
+      await done(tx);
+    },
+
+    async listMemories(owner) {
+      const d = await db();
+      const rows = (await wrap(d.transaction("memories").objectStore("memories").index("owner").getAll(owner))) as StoredMemory[];
+      return rows
+        .map(({ owner: _omit, ...memory }) => {
+          void _omit;
+          return memory;
+        })
+        .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    },
+
+    async writeMemories(owner, change) {
+      const d = await db();
+      const tx = d.transaction("memories", "readwrite", { durability: "strict" });
+      const store = tx.objectStore("memories");
+      for (const id of change.remove) {
+        // Only this owner's row: an id never reaches into another owner's notes.
+        const row = (await wrap(store.get(id))) as StoredMemory | undefined;
+        if (row?.owner === owner) store.delete(id);
+      }
+      for (const memory of change.put) store.put({ ...memory, owner } satisfies StoredMemory);
+      await done(tx);
+    },
+
+    async clearMemories(owner) {
+      const d = await db();
+      const tx = d.transaction("memories", "readwrite", { durability: "strict" });
+      const store = tx.objectStore("memories");
+      const keys = await wrap(store.index("owner").getAllKeys(owner));
+      for (const key of keys) store.delete(key);
+      await done(tx);
+    },
+
+    async getMemoryPrefs(owner) {
+      const d = await db();
+      const stored = (await wrap(d.transaction("memory-prefs").objectStore("memory-prefs").get(owner))) as Partial<MemoryPrefs> | undefined;
+      return { ...DEFAULT_MEMORY_PREFS, ...stored };
+    },
+
+    async saveMemoryPrefs(owner, patch) {
+      const d = await db();
+      const tx = d.transaction("memory-prefs", "readwrite", { durability: "strict" });
+      const store = tx.objectStore("memory-prefs");
+      const existing = (await wrap(store.get(owner))) as Partial<MemoryPrefs> | undefined;
+      store.put({ ...DEFAULT_MEMORY_PREFS, ...existing, ...patch }, owner);
       await done(tx);
     },
   };

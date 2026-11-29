@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ConfigResponse } from "@shared/api";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings, SessionRecord } from "@shared/storage";
-import { useMaterialState, useOrphan, useSessionController } from "../session/context";
+import { useMaterialState, useMemory, useOrphan, useSessionController } from "../session/context";
+import { MemoryCard } from "./memory/MemoryCards";
 import { IconBack, IconChevron, IconMic, IconTurn } from "./icons";
 import { closeHomeSubview, isHomeSubviewOpen, openHomeSubview, subscribeHomeSubview } from "./navigation";
 import { SessionRows } from "./history/SessionList";
@@ -180,6 +181,7 @@ export default function HomeScreen() {
     el?.focus({ preventScroll: true });
   });
   const startRef = useRef<HTMLButtonElement>(null);
+  const memory = useMemory();
   // The "Start session" app shortcut opens /?start=1. A tap is still needed: audio needs a gesture.
   const [startIntent] = useState(() => new URLSearchParams(window.location.search).get("start") === "1");
 
@@ -351,6 +353,8 @@ export default function HomeScreen() {
           )}
         </section>
       )}
+      {/* After the first session (or once there are notes), so first launch stays short. */}
+      <MemoryCard visible={memory.loaded && ((!!sessions && sessions.length > 0) || memory.notes.length > 0)} />
       <UpdateReady />
     </div>
   );
@@ -391,7 +395,7 @@ function PrivacyNote({ onDismiss }: { onDismiss: () => void }) {
     <section className="card card--note" aria-label="Privacy">
       <p className="small">
         Rewise listens only while a session is running. Your voice goes to a speech service to become text and is not
-        kept; transcripts and reports stay on this phone.
+        kept; transcripts, reports and what Rewise learns about you stay on this phone.
       </p>
       <div className="row">
         <button type="button" className="btn btn--outline" onClick={onDismiss}>

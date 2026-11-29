@@ -7,6 +7,7 @@
  */
 import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "./api";
 import type { MaterialDigest } from "./material";
+import type { EarlierResult, Memory } from "./memory";
 import type { Report } from "./report";
 import type { SessionEvent, SessionState } from "./session";
 import type { Settings, SessionRecord } from "./storage";
@@ -78,6 +79,23 @@ export interface SessionController {
   finishOrphan(): void;
   discardOrphan(): void;
 
+  /**
+   * What Rewise knows about the student (src/shared/memory.ts). The notes belong to the current owner: this device
+   * today, a signed-in account once sign-in exists; the UI never needs to know which.
+   */
+  memory: {
+    /** Snapshot; same object until something changes (useSyncExternalStore-safe). */
+    get(): MemorySnapshot;
+    subscribe(listener: () => void): () => void;
+    setEnabled(enabled: boolean): Promise<void>;
+    /** Adds a note in the student's own words. Rejects with a plain-language message when it cannot. */
+    add(text: string): Promise<void>;
+    forget(id: string): Promise<void>;
+    forgetAll(): Promise<void>;
+    /** For each topic of `report` (by topic id), the student's newest earlier result on the same topic. */
+    earlierResults(report: Report): Promise<Record<string, EarlierResult>>;
+  };
+
   /** Opens the bundled sample report (fixture 1): works with no keys, no mic, no network. */
   openSampleReport(): void;
 
@@ -94,6 +112,26 @@ export interface SessionController {
    * except on abort: with no network it resolves with the displayed text. The sample report never reaches the network.
    */
   prepareRecapVoice(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapVoice>;
+}
+
+/** Learning from one session, as seen in this run of the app. */
+export type LearningState =
+  /** Offline: it will learn when the phone is back online. */
+  | "waiting"
+  | "learning"
+  | "done"
+  /** The call failed; it tries again on the next launch or when back online. */
+  | "failed";
+
+export interface MemorySnapshot {
+  /** Off: Rewise neither learns new notes nor uses the ones it has. */
+  enabled: boolean;
+  /** False until the notes have been read from the phone. */
+  loaded: boolean;
+  /** Most recently updated first. */
+  notes: readonly Memory[];
+  /** Sessions learned from (or waiting) in this run, by session id. */
+  learning: Readonly<Record<string, LearningState>>;
 }
 
 export interface RecapVoice {
