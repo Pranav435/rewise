@@ -65,15 +65,15 @@ export default function PrimingScreen() {
       <div className="screen__body">
         {denied ? (
           <>
-            <h1 ref={headingRef} tabIndex={-1}>
-              Microphone is blocked
-            </h1>
-            <p className="lede">Rewise can't hear you until the microphone is allowed. Follow the steps for your phone.</p>
+            <div className="stack">
+              <h1 ref={headingRef} tabIndex={-1}>
+                Microphone is blocked
+              </h1>
+              <p className="lede">Rewise can't hear you until the microphone is allowed. Follow the steps for your phone.</p>
+            </div>
             {ordered.map((p, i) => (
-              <section key={p} className="platform" aria-labelledby={`guide-${p}`}>
-                <h2 id={`guide-${p}`} style={{ fontSize: "var(--text-base)" }}>
-                  {GUIDES[p].title}
-                </h2>
+              <section key={p} className="card platform" aria-labelledby={`guide-${p}`}>
+                <h2 id={`guide-${p}`}>{GUIDES[p].title}</h2>
                 {mine && i === 0 && <p className="tag">Most likely your phone</p>}
                 <ol className="steps">
                   {GUIDES[p].steps.map((s) => (
@@ -88,11 +88,13 @@ export default function PrimingScreen() {
             <h1 ref={headingRef} tabIndex={-1}>
               Rewise needs your microphone
             </h1>
-            <ul className="steps lede" style={{ color: "var(--text)" }}>
+            <ul className="tips">
               <li>Put the phone on the desk.</li>
               <li>Explain in any mix of Hindi and English.</li>
               <li>Rewise stays silent until you stop.</li>
-              <li>Say "doubt" to park a question.</li>
+              <li>
+                Say <strong>“doubt”</strong> to park a question.
+              </li>
             </ul>
           </>
         )}

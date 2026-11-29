@@ -2,7 +2,7 @@ import type { Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import { useEffect, useRef } from "react";
 import { Sheet } from "../Sheet";
-import { IconChevron } from "../icons";
+import { IconTrash } from "../icons";
 import { bandNames, formatDuration, formatWhen } from "./format";
 
 export interface DeleteTarget {
@@ -112,20 +112,28 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
                   {meta}
                   <span className="session-row__title" title={title}>{title}</span>
                   {/* The line's height is always reserved, so rows do not jump when band names arrive. */}
-                  <span className="session-row__bands" style={{ minHeight: "1.5em" }}>
-                    {updating ? "Updating report…" : bands.join(" · ")}
+                  <span className="session-row__bands" style={{ minHeight: "1.75rem" }}>
+                    {updating ? (
+                      <span className="session-row__note">Updating report…</span>
+                    ) : (
+                      bands.map((b) => (
+                        <span key={b} className="band-chip">
+                          {b}
+                        </span>
+                      ))
+                    )}
                   </span>
                 </span>
-                <IconChevron />
               </button>
             )}
             <button
               type="button"
-              className="btn btn--quiet session-row__delete"
+              className="btn btn--icon session-row__delete"
               aria-label={`Delete session from ${when}${suffix}`}
               onClick={() => onDelete({ session: s, when })}
             >
-              Delete
+              <IconTrash />
+              <span className="visually-hidden">Delete</span>
             </button>
           </li>
         );
@@ -137,7 +145,7 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
 export function DeleteSessionSheet({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   return (
     <Sheet title="Delete this session?" onClose={onCancel} showClose={false}>
-      <p>Its transcript and report are removed from this phone.</p>
+      <p className="muted">Its transcript and report are removed from this phone.</p>
       <div className="stack">
         <button type="button" className="btn btn--danger btn--block" onClick={onConfirm}>
           Delete

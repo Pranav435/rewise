@@ -21,6 +21,7 @@ import {
 import { piperVoices, type NeuralSpeaker, type NeuralVoices, type VoiceDownload } from "../../audio/piper/client";
 import { useSessionController } from "../../session/context";
 import { announce } from "../announce";
+import { IconPause, IconPlay, IconStop } from "../icons";
 
 interface Props {
   text: string;
@@ -230,6 +231,7 @@ function Controls({
             if (!playing && !none) player.play();
           }}
         >
+          <IconPlay />
           {snap.state === "paused" ? "Resume" : "Play"}
         </button>
         <button
@@ -238,6 +240,7 @@ function Controls({
           aria-disabled={!playing || undefined}
           onClick={() => player?.pause()}
         >
+          <IconPause />
           Pause
         </button>
         <button
@@ -249,6 +252,7 @@ function Controls({
             playRef.current?.focus();
           }}
         >
+          <IconStop />
           Stop
         </button>
       </div>

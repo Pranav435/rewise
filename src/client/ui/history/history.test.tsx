@@ -241,7 +241,13 @@ describe("break-ui: worst-case data", () => {
     expect(rows[0]).toHaveTextContent(long);
     expect(rows[1]).toHaveTextContent(hindi);
     // every band appears once, as text, for the six-topic report
-    await waitFor(() => expect(rows[1]).toHaveTextContent("Starting out · Getting there · Strong · Exam ready"));
+    await waitFor(() =>
+      expect(
+        within(rows[1]!)
+          .getAllByText(/^(Starting out|Getting there|Strong|Exam ready)$/)
+          .map((el) => el.textContent),
+      ).toEqual(["Starting out", "Getting there", "Strong", "Exam ready"]),
+    );
     await userEvent.setup().click(screen.getByRole("button", { name: "See all sessions" }));
     expect(await screen.findAllByRole("listitem")).toHaveLength(200);
     // No inline fixed widths that could overflow; wrapping is by stylesheet (checked in e2e at 360 px).

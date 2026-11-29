@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f3ea" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#14151a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f2f1ee" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="Study out loud. Rewise listens." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -13,58 +13,136 @@
     <meta name="apple-mobile-web-app-title" content="Rewise" />
     <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <style>
-      html, body { background: #f7f3ea; margin: 0; }
-      @media (prefers-color-scheme: dark) { html, body { background: #14151a; } }
-      .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-      #shell button[disabled] { opacity: 1; }
-      .note-seen #shell-note { display: none; }
-      #shell .shell-class { display: none; }
-      .note-seen #shell .shell-class { display: flex; visibility: hidden; }
-    </style>
     <script>
+      // Apply a forced theme (ui/theme.ts, same key) before first paint, and point the browser chrome at it.
+      try {
+        var t = localStorage.getItem("rewise:theme");
+        if (t === "light" || t === "dark") {
+          document.documentElement.setAttribute("data-theme", t);
+          var c = t === "dark" ? "#121212" : "#f2f1ee";
+          var ms = document.querySelectorAll('meta[name="theme-color"]');
+          for (var i = 0; i < ms.length; i++) ms[i].setAttribute("content", c);
+        }
+      } catch (e) {}
       // Hide the shell's first-launch privacy note when it was already dismissed (HomeScreen sets this flag).
       try { if (localStorage.getItem("rewise:privacy-note-seen") === "1") document.documentElement.className += " note-seen"; } catch (e) {}
     </script>
+    <style>
+      html, body { background: #f2f1ee; margin: 0; }
+      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]), html:not([data-theme="light"]) body { background: #121212; } }
+      html[data-theme="dark"], html[data-theme="dark"] body { background: #121212; }
+      .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+      #shell button[disabled], #shell input[disabled] { opacity: 1; }
+      .note-seen #shell-note { display: none; }
+    </style>
     <link rel="stylesheet" href="/src/client/styles/global.css" />
     <title>Rewise</title>
   </head>
   <body>
     <div id="rewise-announcer" aria-live="polite" aria-atomic="true" class="visually-hidden"></div>
     <div id="root">
-      <!-- Static first paint: same markup and classes as HomeScreen's first frame. React replaces it. Keep in sync. -->
-      <main class="screen" id="shell">
-        <div class="screen__body">
-          <section class="card" aria-label="Privacy" id="shell-note">
-            <p class="small">
-              Rewise listens only while a session is running. Your voice goes to a speech service to become text and is
-              not kept; transcripts and reports stay on this phone.
-            </p>
-            <div class="row">
-              <button type="button" class="btn btn--outline" disabled>Got it</button>
-            </div>
-          </section>
-          <div class="hero">
-            <h1 class="brand">Rewise</h1>
-            <p class="lede">Study out loud. Rewise listens.</p>
-            <p class="small muted row shell-class" aria-hidden="true"><span>Class 10</span><span>·</span><span class="btn btn--quiet">Change</span></p>
-          </div>
-          <div class="stack">
-            <span class="file-pick">
-              <span class="btn btn--outline">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3l7.5-7.5" /></svg>
-                Add notes (photo or PDF)
-              </span>
+      <!-- Static first paint: same markup and classes as HomeScreen's first frame (Workspace). React replaces it. Keep in sync. -->
+      <div class="ws ws--home" id="shell" data-active="main">
+        <header class="ws-top">
+          <div class="ws-top__brand">
+            <span class="brand">
+              <svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="9" class="logo-mark__bg" /><path d="M8 9.5a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7.5L9.5 24v-3.6A3 3 0 0 1 8 17.5z" class="logo-mark__bubble" /><path d="M12 12.5v3M14.7 11v6M17.3 10.5v7M20 12.5v3" class="logo-mark__bars" /></svg>
+              <h1 class="brand__name">Rewise</h1>
             </span>
           </div>
+          <div class="ws-top__actions">
+            <button type="button" class="btn btn--icon topbar__icon" aria-label="Theme" disabled>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="12" rx="2" /><path d="M9 20h6M12 16.5V20" /></svg>
+            </button>
+          </div>
+        </header>
+        <main class="ws-grid">
+          <div class="ws-panel ws-panel--main" data-active="true">
+            <div class="ws-main">
+              <section class="card card--note" aria-label="Privacy" id="shell-note">
+                <p class="small">
+                  Rewise listens only while a session is running. Your voice goes to a speech service to become text and is
+                  not kept; transcripts and reports stay on this phone.
+                </p>
+                <div class="row">
+                  <button type="button" class="btn btn--outline" disabled>Got it</button>
+                </div>
+              </section>
+              <div class="welcome">
+                <span class="welcome__icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>
+                </span>
+                <h2 class="welcome__title">Let's start your session</h2>
+                <p class="welcome__lede">
+                  Explain a topic out loud in any mix of Hindi and English. Rewise listens, then shows what you know and
+                  where the gaps are.
+                </p>
+                <p class="welcome__ask">What would you like to do?</p>
+              </div>
+            </div>
+          </div>
+          <section class="ws-panel ws-panel--sources" data-active="false" aria-label="Sources">
+            <div class="panel">
+              <div class="panel-head"><h2>Sources</h2></div>
+              <p class="small muted">Add your notes. Rewise checks what you say against them.</p>
+              <div class="sources__add">
+                <span class="file-pick">
+                  <span class="btn btn--soft">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
+                    Add a photo or PDF
+                  </span>
+                </span>
+                <div class="link-field">
+                  <span class="link-field__label">or paste a link (web page or YouTube)</span>
+                  <div class="link-field__row">
+                    <input class="link-field__input" type="url" placeholder="https://" aria-label="Link" disabled />
+                    <button type="button" class="btn btn--outline" disabled>Add link</button>
+                  </div>
+                </div>
+              </div>
+              <div class="empty">
+                <svg class="empty__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" /><path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5" /></svg>
+                <p class="empty__title">Saved sources will appear here</p>
+                <p class="small muted">A photo of your notebook, a chapter PDF, a web page or a YouTube video.</p>
+              </div>
+            </div>
+          </section>
+          <section class="ws-panel ws-panel--studio" data-active="false" aria-label="Studio">
+            <div class="panel">
+              <div class="panel-head"><h2>Studio</h2></div>
+              <p class="studio-banner">Fixes and recaps come back in your own mix of <span lang="hi">हिन्दी</span> and English</p>
+              <div class="tiles">
+                <div class="tile tile--blue tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3.5" y="14" width="4.5" height="6.5" rx="1.5" /><rect x="16" y="14" width="4.5" height="6.5" rx="1.5" /></svg></span>Audio recap</div>
+                <div class="tile tile--pink tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6.5 3.5h8l4 4v12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" /><path d="M14.5 3.5v4h4M8.5 12h7M8.5 15.5h7M8.5 8.5h3" /></svg></span>Exam answer</div>
+                <div class="tile tile--green tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4.5 5.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H11l-4.5 4v-4a2 2 0 0 1-2-2z" /><path d="M10 8.2a2.1 2.1 0 1 1 2.8 2c-.5.2-.8.6-.8 1.1v.4M12 14v.01" /></svg></span>Practice quiz</div>
+                <div class="tile tile--orange tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M15.5 4.5l4 4L9 19l-5 1 1-5z" /><path d="M13.5 6.5l4 4" /></svg></span>Gap fixes</div>
+                <div class="tile tile--teal tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M19.5 11.5l-7.6 7.6a4.8 4.8 0 0 1-6.8-6.8l8-8a3.2 3.2 0 0 1 4.6 4.6l-7.9 7.9a1.6 1.6 0 0 1-2.3-2.3l7.1-7.1" /></svg></span>Notes check</div>
+                <div class="tile tile--violet tile--idle"><span class="tile__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 15V3.5M7.5 8L12 3.5 16.5 8" /><path d="M5 12.5v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg></span>Share</div>
+              </div>
+              <div class="empty">
+                <svg class="empty__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="2" /><rect x="13.5" y="3.5" width="7" height="7" rx="2" /><rect x="3.5" y="13.5" width="7" height="7" rx="2" /><path d="M17 13.5v7M13.5 17h7" /></svg>
+                <p class="empty__title">Studio output will appear here</p>
+                <p class="small muted">After a session, turn your report into an audio recap, an exam-ready answer, a practice quiz or a gap fix.</p>
+              </div>
+            </div>
+          </section>
+          <div class="ws-dock" data-shown="true">
+            <div class="start-bar">
+              <button type="button" class="btn btn--primary start-btn" disabled>
+                <span class="start-btn__mic" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>
+                </span>
+                Start session
+              </button>
+            </div>
+          </div>
+        </main>
+        <div class="ws-tabs" aria-hidden="true">
+          <span class="ws-tab"><span class="ws-tab__icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" /><path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5" /></svg></span><span class="ws-tab__label">Sources</span></span>
+          <span class="ws-tab" aria-selected="true"><span class="ws-tab__icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg></span><span class="ws-tab__label">Session</span></span>
+          <span class="ws-tab"><span class="ws-tab__icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="2" /><rect x="13.5" y="3.5" width="7" height="7" rx="2" /><rect x="3.5" y="13.5" width="7" height="7" rx="2" /><path d="M17 13.5v7M13.5 17h7" /></svg></span><span class="ws-tab__label">Studio</span></span>
         </div>
-        <div class="screen__actions">
-          <button type="button" class="btn btn--primary" disabled>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
-            Start session
-          </button>
-        </div>
-      </main>
+      </div>
     </div>
     <script type="module" src="/src/client/boot.ts"></script>
   </body>
