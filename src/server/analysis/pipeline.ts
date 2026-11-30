@@ -25,7 +25,7 @@ import type {
   ReportEvent,
   ResourceRequest,
 } from "@shared/api";
-import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
+import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS, RECAP_MAX_WORDS, RECAP_MIN_WORDS } from "@shared/config";
 import { FIRST_LEARNED_KINDS, LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
 import type { Level } from "@shared/level";
 import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
@@ -52,6 +52,9 @@ import {
   doubtsPrompt,
   materialPrompt,
   outlinePrompt,
+  RECAP_RESIZE_PURPOSE,
+  recapResizePrompt,
+  resourceLanguageRule,
   resourcePrompt,
   speechScriptPrompt,
   SpeechScriptOutputSchema,
@@ -737,16 +740,78 @@ export async function* streamResourceText(
   const focus =
     request.kind === "recap" ? request.report.topics.map((t) => t.title).join(" ") : `${request.topic.title} ${request.topic.title} ${request.transcript.slice(0, 2000)}`;
   const prompt = resourcePrompt(request, curriculumFor(deps, focus));
+  if (request.kind !== "recap") {
+    yield* streamPromptText(`resource:${request.kind}`, prompt, deps, signal, request.kind === "exam-answer" ? EXAM_ANSWER_MAX_WORDS : null);
+    return;
+  }
+  yield await recapToLength(prompt, resourceLanguageRule(request), deps, signal);
+}
+
+const wordsOutside = (n: number): number => (n < RECAP_MIN_WORDS ? RECAP_MIN_WORDS - n : n > RECAP_MAX_WORDS ? n - RECAP_MAX_WORDS : 0);
+const paragraphCount = (text: string): number => text.split(/\n\s*\n/).filter((p) => p.trim()).length;
+/** Japanese and Chinese are written without spaces between words: counting spaces says nothing about their length. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+const unspaced = (text: string): boolean => (text.match(UNSPACED)?.length ?? 0) > text.length / 5;
+
+/**
+ * The recap is held back until it is whole: it is read aloud only once it is whole (the voice needs all of it), so a
+ * draft in range is ready as soon as before and only its word-by-word appearance goes. A draft outside
+ * RECAP_MIN_WORDS..RECAP_MAX_WORDS is edited to length (recapResizePrompt) up to RECAP_MAX_EDITS times, each edit kept
+ * only when it is closer and keeps every paragraph; each edit costs about 8 s. Measured 2026-11-30 (runlog):
+ * with the planned prompt alone, 4 of 7 recaps landed in the range and the rest 9 to 29 words over.
+ */
+async function recapToLength(prompt: PromptParts, language: string, deps: AnalysisDeps, signal?: AbortSignal): Promise<string> {
+  const t = now();
+  let draft = "";
+  for await (const chunk of streamPromptText("resource:recap", prompt, deps, signal, null, false)) draft += chunk;
+  const draftWords = countWords(draft);
+  let text = draft.trim();
+  let words = draftWords;
+  let edits = 0;
+  // At most two edits: a big change comes out too timid the first time (348 words cut only to 324, measured).
+  while (wordsOutside(words) > 0 && text && !unspaced(text) && edits < RECAP_MAX_EDITS) {
+    edits++;
+    try {
+      let edited = "";
+      for await (const chunk of streamPromptText(RECAP_RESIZE_PURPOSE, recapResizePrompt(text, words, language), deps, signal, null, false)) edited += chunk;
+      const editedWords = countWords(edited);
+      if (!edited.trim() || wordsOutside(editedWords) >= wordsOutside(words) || paragraphCount(edited) !== paragraphCount(text)) break;
+      text = edited.trim();
+      words = editedWords;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      break; // the closest version so far stands: a recap a little long or short beats none
+    }
+  }
+  deps.log?.("resource.done", { kind: "recap", chars: text.length, draftWords, words, edits, ms: now() - t });
+  return text;
+}
+
+/** Edits a recap may get to reach its length. */
+const RECAP_MAX_EDITS = 2;
+
+/**
+ * Streams one resource prompt's text: plain text only, one retry on a retryable failure while nothing has been sent,
+ * and cut at `maxWords` (at a sentence end) when set.
+ */
+async function* streamPromptText(
+  purpose: string,
+  prompt: PromptParts,
+  deps: AnalysisDeps,
+  signal: AbortSignal | undefined,
+  maxWords: number | null,
+  log = true,
+): AsyncGenerator<string> {
   const t = now();
   let chars = 0;
-  const limiter = request.kind === "exam-answer" ? new WordLimiter(EXAM_ANSWER_MAX_WORDS) : null;
+  const limiter = maxWords ? new WordLimiter(maxWords) : null;
   // Resources are plain text (shown and read aloud); the model still writes "**bold**" now and then.
   const plain = new PlainTextFilter();
   const llmRequest = {
-    purpose: `resource:${request.kind}`,
+    purpose,
     system: prompt.system,
     content: prompt.content,
-    effort: request.kind === "exam-answer" ? ("medium" as const) : ("low" as const),
+    effort: purpose === "resource:exam-answer" ? ("medium" as const) : ("low" as const),
     maxTokens: MAX_TOKENS.resource,
   };
   const internal = new AbortController();
@@ -803,7 +868,7 @@ export async function* streamResourceText(
     signal?.removeEventListener("abort", onAbort);
     internal.abort();
   }
-  deps.log?.("resource.done", { kind: request.kind, chars, truncated, ms: now() - t });
+  if (log) deps.log?.("resource.done", { kind: purpose.replace(/^resource:/, ""), chars, truncated, ms: now() - t });
 }
 
 // ------------------------------------------------------------------ recap speech script

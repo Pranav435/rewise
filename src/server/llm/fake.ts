@@ -19,6 +19,7 @@ import type { MaterialDigest } from "@shared/material";
 import type { Segment } from "@shared/segment";
 import {
   KNOWN_NOTES_HEADING,
+  RECAP_RESIZE_PURPOSE,
   SPEECH_SCRIPT_INPUT_HEADING,
   type DoubtsOutput,
   type MaterialOutput,
@@ -304,12 +305,16 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
     },
 
     async *streamText(request: LlmTextRequest, signal?: AbortSignal): AsyncIterable<string> {
-      await sleep(delay("outline"), signal);
+      // Mock resizing is instant: it hands the draft back, and demo timing should not change because of it.
+      if (request.purpose !== RECAP_RESIZE_PURPOSE) await sleep(delay("outline"), signal);
       const prompt = textOf(request.content);
+      // Mock resizing hands the draft back as it was (the pipeline keeps the draft when nothing got closer).
       const text =
-        request.purpose === "resource:exam-answer" && /^Topic: Photosynthesis$/m.test(prompt)
-          ? FIXTURE1_EXAM_ANSWER
-          : "Demo mode: connect Workers AI to generate this. In live mode this text is written from your own explanation.";
+        request.purpose === RECAP_RESIZE_PURPOSE
+          ? prompt
+          : request.purpose === "resource:exam-answer" && /^Topic: Photosynthesis$/m.test(prompt)
+            ? FIXTURE1_EXAM_ANSWER
+            : "Demo mode: connect Workers AI to generate this. In live mode this text is written from your own explanation.";
       const chunkDelay = options.delayMs === 0 ? 0 : 25;
       for (let i = 0; i < text.length; i += 40) {
         await sleep(chunkDelay, signal);

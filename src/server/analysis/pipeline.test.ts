@@ -370,6 +370,94 @@ describe("exam-answer word limit", () => {
   });
 });
 
+describe("the recap's length", () => {
+  const para = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag}${i}`).join(" ") + ".";
+  const recapOf = (...sizes: number[]) => sizes.map((n, i) => para(n, `p${i}w`)).join("\n\n");
+  /** Answers each streamText call with the next text; records what each call asked. */
+  const sequence = (texts: Array<string | Error>) => {
+    const calls: Array<{ purpose: string; system: string; content: string }> = [];
+    const llm: LlmClient = {
+      kind: "fake",
+      async structured() {
+        throw new Error("unused");
+      },
+      async *streamText(r) {
+        calls.push({ purpose: r.purpose, system: r.system, content: r.content.map((c) => (c.type === "text" ? c.text : "")).join("") });
+        const next = texts[calls.length - 1];
+        if (next === undefined) throw new Error("no more texts");
+        if (next instanceof Error) throw next;
+        yield next;
+      },
+    };
+    return { llm, calls };
+  };
+  const recap = {
+    kind: "recap",
+    level: "class-10",
+    transcript: "Photosynthesis mein plant sunlight use karke glucose banata hai aur oxygen bahar nikalti hai, simple hai yaar.",
+    material: null,
+    report: { sessionId: "s", status: "complete", durationMs: 1, topics: [], doubts: [], gaps: [] },
+  } as never;
+  const run = async (llm: LlmClient) => {
+    let out = "";
+    for await (const c of streamResourceText(recap, { llm })) out += c;
+    return out;
+  };
+  const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+
+  it("plans the parts in code so they add up to the two minutes, and sends a recap in range as it is", async () => {
+    const { llm, calls } = sequence([recapOf(30, 120, 80, 50)]);
+    expect(words(await run(llm))).toBe(280);
+    expect(calls.map((c) => c.purpose)).toEqual(["resource:recap"]);
+    expect(calls[0]!.system).toContain("- Length: 260 to 300 words in all, about two minutes read aloud.");
+    expect(calls[0]!.system).toContain("Before you finish, check the length");
+  });
+
+  it("edits a long draft to length, paragraph by paragraph, in the student's own language rule", async () => {
+    const { llm, calls } = sequence([recapOf(40, 200, 100, 60), recapOf(28, 140, 70, 42)]);
+    expect(words(await run(llm))).toBe(280);
+    expect(calls.map((c) => c.purpose)).toEqual(["resource:recap", "resource:recap-resize"]);
+    const edit = calls[1]!.system;
+    expect(edit).toContain("It is 400 words now, so it needs about 120 words fewer.");
+    expect(edit).toContain("- Paragraph 2: 200 words now, about 140 after.");
+    expect(edit).toContain("How the student speaks (measured from their transcript)");
+    expect(edit).toContain("Hindi only in Roman script, never in Devanagari");
+    expect(calls[1]!.content.split("\n\n")).toHaveLength(4);
+  });
+
+  it("lengthens a short draft, and edits a second time when the first edit still misses", async () => {
+    const { llm, calls } = sequence([recapOf(20, 100, 60, 30), recapOf(25, 120, 70, 35), recapOf(28, 135, 80, 37)]);
+    expect(words(await run(llm))).toBe(280);
+    expect(calls[1]!.system).toContain("It is 210 words now, so it needs about 70 words more.");
+    expect(calls[2]!.system).toContain("It is 250 words now");
+  });
+
+  it("keeps the closest version: an edit that does not get closer, or fails, never replaces it, and two edits at most", async () => {
+    const long = recapOf(40, 200, 100, 60);
+    const worse = sequence([long, recapOf(50, 220, 110, 70)]);
+    expect(await run(worse.llm)).toBe(long);
+    expect(worse.calls).toHaveLength(2);
+
+    const failed = sequence([long, new Error("upstream down")]);
+    expect(await run(failed.llm)).toBe(long);
+
+    const stubborn = sequence([long, recapOf(40, 180, 100, 60), recapOf(40, 160, 100, 60), recapOf(28, 140, 70, 42)]);
+    expect(words(await run(stubborn.llm))).toBe(360);
+    expect(stubborn.calls).toHaveLength(3);
+
+    // An edit that is the right length but merged or dropped a paragraph is not the same recap.
+    const merged = sequence([long, recapOf(28, 210, 42)]);
+    expect(await run(merged.llm)).toBe(long);
+  });
+
+  it("does not count or edit a recap written without spaces between words (Japanese, Chinese)", async () => {
+    const japanese = Array.from({ length: 4 }, () => "光合成では植物が日光を使ってブドウ糖を作ります。酸素は葉の気孔から出ます。").join("\n\n");
+    const { llm, calls } = sequence([japanese]);
+    expect(await run(llm)).toBe(japanese);
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe("countPdfPages extras", () => {
   it("uses the larger of leaf objects and /Count", () => {
     const pdf = "<< /Type /Pages /Kids [1 0 R] /Count 7 >> << /Type /Page >>";

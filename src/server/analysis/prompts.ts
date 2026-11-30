@@ -15,7 +15,7 @@ import type { MaterialDigest } from "@shared/material";
 import type { Segment } from "@shared/segment";
 import type { OutlineDoubt, OutlineTopic, ResourceRequest } from "@shared/api";
 import type { Report, Topic } from "@shared/report";
-import { EXAM_ANSWER_MAX_WORDS } from "@shared/config";
+import { EXAM_ANSWER_MAX_WORDS, RECAP_MAX_WORDS, RECAP_MIN_WORDS } from "@shared/config";
 import { MIN_PROFILE_WORDS, isIndianLang, languageName, type IndianLang, type LanguageProfile } from "@shared/language";
 import { LEARNED_MEMORY_KINDS, type KnownMemory, type MemoryKind, type StudentContext } from "@shared/memory";
 import { languageProfileOfText, pickLanguage } from "../../core/language";
@@ -672,10 +672,15 @@ const PLAIN_TEXT_RULES = `Output plain text only: no markdown symbols (#, *, **,
  */
 const STAY_AT_LEVEL = `Stay inside the syllabus ceiling in the level line in everything you write, including examples and what to study next: no term, mechanism or topic first taught in a later class, not even as a preview, unless the student raised it.`;
 
+/** The language rule a resource is written to: the session's own mix, or the student's usual one when it is thin. */
+export function resourceLanguageRule(request: ResourceRequest): string {
+  return languageRule(pickLanguage(request.language ?? languageProfileOfText(request.transcript), request.student?.usualLanguage));
+}
+
 export function resourcePrompt(request: ResourceRequest, curriculum?: CurriculumPrompt): PromptParts {
   const materialText = formatMaterial(request.material);
   const student = request.student;
-  const language = languageRule(pickLanguage(request.language ?? languageProfileOfText(request.transcript), student?.usualLanguage));
+  const language = resourceLanguageRule(request);
   switch (request.kind) {
     case "exam-answer": {
       const system = `You turn a student's spoken explanation into an exam-ready written answer for Rewise.
@@ -762,9 +767,11 @@ ${materialText}`,
     case "recap": {
       const history = historyNotes(student);
       const system = `You write a two-minute spoken audio recap of a student's Rewise report. A text-to-speech voice will read it aloud.
-- About 260 to 300 words. Warm, encouraging, direct, like a good tutor who has just listened to them, talking to them: take how casual or formal to be, and how quick, from the way they speak in the transcript excerpt.
-- When you say what they explained well, you may echo their own words for it: a phrase or analogy of theirs of at most 6 words (the report's "They said" quotes are theirs), woven into your own sentence, in the script "How the student speaks" gives. At most twice in the whole recap, and never a whole sentence of theirs in quotation marks.
-- For each topic: one line on what they explained well, then what to revise (missed points) and the corrections for anything wrong. Then the answers to their doubts in one line each (leave this part out when they parked none). End with one sentence on what to study next: only the points they missed or got wrong in this report, by name. Never bring in a topic the report does not have.${history ? "\n- Their previous session on a topic is listed below. Where a point they missed or got wrong then is solid now, say so by name in one short line; where they missed it again, say it kindly, once." : ""}
+- Warm, encouraging, direct, like a good tutor who has just listened to them, talking to them: take how casual or formal to be, and how quick, from the way they speak in the transcript excerpt.
+${recapPlan(request.report)}
+- When you say what they explained well, you may echo their own words for it: a phrase or analogy of theirs of at most 6 words (the report's "They said" quotes are theirs), woven into your own sentence, in the script "How the student speaks" gives. At most twice in the whole recap. No quotation marks anywhere in the recap: a voice cannot read them, so never quote them.
+- Their words come from speech recognition, which mishears technical words: write every term correctly ("glucose", not "glue coz"; "ATP", not "80 P"), and never repeat a misheard word.
+- Never bring in a topic the report does not have.${history ? "\n- Their previous session on a topic is listed below. Where a point they missed or got wrong then is solid now, say so by name in one short sentence; where they missed it again, say it kindly, once." : ""}
 - ${STAY_AT_LEVEL}
 - Never mention scores, marks, percentages or band names.
 - Write in the language mix that "How the student speaks" describes: the same languages, in about the same proportion, in every paragraph. A student who speaks English only gets the whole recap in plain English with no Hindi words. Write each language in the script "How the student speaks" gives for it: Hindi only in Roman script, never in Devanagari.
@@ -791,6 +798,91 @@ ${request.transcript.slice(0, 3000) || "(not available)"}`,
       };
     }
   }
+}
+
+/**
+ * The recap's length, planned in code: a word budget for each part (opening, each topic, each doubt, what to study
+ * next) that adds up to a little over RECAP_MIN_WORDS. Measured 2026-11-30 (docs/RUNLOG.md): told
+ * "about 260 to 300 words" next to "one line on what they explained well ... one sentence on what to study next",
+ * gpt-oss-120b wrote 156 to 251 words in 10 of 10 recaps, following the one-liners rather than the total.
+ */
+export function recapPlan(report: Pick<Report, "topics" | "doubts">): string {
+  // Planned a little under the middle of the range: the model runs 5 to 15% over a plan it follows (runlog).
+  const target = RECAP_MIN_WORDS + 10;
+  const opening = 25;
+  const closing = 40;
+  const doubtEach = report.doubts.length <= 2 ? 40 : report.doubts.length <= 4 ? 30 : 20;
+  const doubts = report.doubts.length * doubtEach;
+  const topics = report.topics;
+  const round5 = (n: number) => Math.max(15, Math.round(n / 5) * 5);
+  const perTopic = topics.length ? Math.max(30, round5((target - opening - closing - doubts) / topics.length)) : 0;
+  // With three or more topics the time is short: each topic gets its main point each way, the rest go to the end.
+  const brief = topics.length >= 3;
+  const parts = topics.map((t): { words: number; line: string } => {
+    const revise = t.keyPoints.filter((k) => k.verdict !== "solid").length;
+    const toRevise = revise > 0;
+    if (brief) {
+      return {
+        words: perTopic,
+        line: toRevise
+          ? `  - ${t.title}: about ${perTopic} words in all: the main thing they explained well, in your own words, then the one most important point to revise (the right version, if they got it wrong). Leave its other points for "What to study next".`
+          : `  - ${t.title}: about ${perTopic} words in all: the main thing they explained well, in your own words, and why it is right.`,
+      };
+    }
+    const well = round5(perTopic * (toRevise ? 0.4 : 0.6));
+    const rest = round5(perTopic - well);
+    const head = `  - ${t.title} (about ${well + rest} words in all): about ${well} words on what they explained well, naming the points in your own words and saying why each is right; then about ${rest} words on`;
+    return {
+      words: well + rest,
+      line: toRevise
+        ? revise > 2
+          ? `${head} what to revise: the right version of anything wrong and the one or two most important points they missed, each with a reason, an example or a memory hook that makes it stick; then name the others in one sentence.`
+          : `${head} what to revise: each point they missed or explained only partly, and the right version of anything wrong, with a reason, an example or a memory hook that makes it stick.`
+        : `${head} keeping it exam-ready: one question on these same points they can ask themselves before the exam, and its answer.`,
+    };
+  });
+  const doubtLine = report.doubts.length
+    ? [`  - Their ${report.doubts.length === 1 ? "doubt" : "doubts"}: about ${doubtEach} words on each answer, in their mix.`]
+    : [];
+  const total = opening + parts.reduce((n, p) => n + p.words, 0) + doubts + closing;
+  return [
+    `- Length: ${RECAP_MIN_WORDS} to ${RECAP_MAX_WORDS} words in all, about two minutes read aloud. Plan it as these parts, in this order, each its own paragraph, with about this many words each (about ${total} in all):`,
+    `  - Opening: about ${opening} words, warm, in their register.`,
+    ...parts.map((p) => p.line),
+    ...doubtLine,
+    `  - What to study next: about ${closing} words: only the points they missed or got wrong in this report, by name (or, when there are none, the topic to keep fresh), and a line of encouragement.`,
+    `- Before you finish, check the length: under ${RECAP_MIN_WORDS} words ends too soon for them to settle in, so give the shortest part another reason or example; over ${RECAP_MAX_WORDS} is too long to listen to.`,
+  ].join("\n");
+}
+
+/** The purpose the recap's resize call goes out under (the fake LLM echoes it). */
+export const RECAP_RESIZE_PURPOSE = "resource:recap-resize";
+
+/**
+ * A recap draft outside RECAP_MIN_WORDS..RECAP_MAX_WORDS, edited to length. Told the count and how many words to cut
+ * or add (models edit by a relative amount far better than they count to an absolute one), keeping every part, the
+ * language mix and the scripts as they are.
+ */
+export function recapResizePrompt(draft: string, words: number, language: string): PromptParts {
+  const aim = Math.round((RECAP_MIN_WORDS + RECAP_MAX_WORDS) / 2);
+  const cut = words > RECAP_MAX_WORDS;
+  // Each paragraph scaled by the same factor, so the parts keep their balance and the total lands on the aim.
+  const paragraphs = draft.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const count = (p: string) => (p.match(/\S+/g) ?? []).length;
+  const targets = paragraphs.map((p, i) => `- Paragraph ${i + 1}: ${count(p)} words now, about ${Math.max(8, Math.round((count(p) * aim) / Math.max(1, words)))} after.`);
+  const how = cut
+    ? "To cut, drop repeated praise, a second example or a restated point first; keep every correction and every point to revise."
+    : "To add, give a paragraph another reason or a simple example, staying inside what the recap already covers: no new topic, term or fact beyond it.";
+  const system = `You edit a spoken audio recap of a student's report to the right length for two minutes read aloud: ${RECAP_MIN_WORDS} to ${RECAP_MAX_WORDS} words. It is ${words} words now, so it needs about ${Math.abs(words - aim)} words ${cut ? "fewer" : "more"}. Bring each paragraph to its length:
+${targets.join("\n")}
+- ${how}
+- Keep every paragraph, in the same order, with what it says: what they explained well, what to revise, the corrections, the answers to their doubts and what to study next.
+- Keep its voice: the same warmth and register, the same words for things, and the same language mix and scripts, paragraph by paragraph. Write any words you add in the language and script of the sentence they go in.
+- ${language}
+- Write each language in the script given above for it, in every sentence you write or keep: Hindi only in Roman script, never in Devanagari.
+- Return only the edited recap, paragraphs separated by a blank line.
+${PLAIN_TEXT_RULES}`;
+  return { system, content: [{ type: "text", text: paragraphs.join("\n\n") }] };
 }
 
 function describeReport(report: Report): string {

@@ -159,5 +159,6 @@ test("gap fix and recap prompts keep to the student's class, including what to s
     expect(system).toContain("Stay inside the syllabus ceiling in the level line in everything you write");
     expect(system).toContain("no bold or italics");
   }
-  expect(recap).toContain("End with one sentence on what to study next: only the points they missed or got wrong in this report, by name. Never bring in a topic the report does not have.");
+  expect(recap).toContain("What to study next: about 40 words: only the points they missed or got wrong in this report, by name");
+  expect(recap).toContain("Never bring in a topic the report does not have.");
 });

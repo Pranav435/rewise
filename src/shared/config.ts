@@ -45,5 +45,8 @@ export const EXAM_ANSWER_MAX_WORDS = 200;
 
 /** Recap voice (POST /api/recap/*): the phone splits sentences at 220 characters; this leaves headroom. */
 export const RECAP_MAX_SENTENCE_CHARS = 400;
+/** The two-minute recap, read aloud at about 140 words a minute (src/server/analysis/prompts.ts recapPlan). */
+export const RECAP_MIN_WORDS = 260;
+export const RECAP_MAX_WORDS = 300;
 /** A two-minute recap is about 1,800 characters; anything far longer is not a recap. */
 export const RECAP_MAX_CHARS = 6000;
