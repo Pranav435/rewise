@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { ReportSchema, type Report } from "@shared/report";
@@ -110,6 +110,20 @@ describe("study tools on a report", () => {
       kind: "gap-fix",
       keyPointId: kp.id,
     });
+  });
+
+  test("closing a gap fix returns focus to Gap fixes, even when the tap did not focus it", async () => {
+    const user = userEvent.setup();
+    mount(createFakeController());
+    const kp = fixture.topics[0]!.keyPoints.find((k) => k.verdict === "missed")!;
+    // fireEvent.click, unlike user.click, leaves focus where it was: what Safari does on a tap.
+    fireEvent.click(tool("Gap fixes"));
+    const chooser = await screen.findByRole("dialog", { name: /Gap fixes/ });
+    fireEvent.click(within(chooser).getByRole("button", { name: new RegExp(`^${kp.statement.slice(0, 30)}`) }));
+    await screen.findByRole("dialog", { name: /Fix this gap/ });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tool("Gap fixes")).toHaveFocus();
   });
 });
 

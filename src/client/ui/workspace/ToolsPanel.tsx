@@ -102,6 +102,9 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, le
 
   function run(key: ToolKey, trigger: HTMLButtonElement) {
     if (!report) return;
+    // Safari does not focus a button on tap. The "Choose one" sheet returns focus to whatever had it when it
+    // opened, and the sheet picked from it inherits that, so focus the tool first or it lands on the page.
+    trigger.focus();
     switch (key) {
       case "recap":
         onOpen?.({ kind: "recap", report }, trigger);
