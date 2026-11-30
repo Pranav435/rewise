@@ -14,3 +14,10 @@ test-results/
 certs/
 evals/results/
 .claude/
+
+# Pitch deck and presentation files: local only, never pushed
+pitch-deck/
+*.pptx
+*.ppt
+*.potx
+~$*
