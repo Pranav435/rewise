@@ -11,7 +11,7 @@ which absorbs light.
 Answer: Carbon dioxide.`;
 
 test("parses numbered questions with answers, including wrapped lines", () => {
-  const short = { type: "short", options: [], why: "" };
+  const short = { type: "short", options: [], why: "", keyWords: "" };
   expect(parsePractice(TEXT)).toEqual([
     { ...short, question: "Which pigment absorbs light?", answer: "Chlorophyll." },
     {
@@ -86,6 +86,7 @@ Answer: Carbon dioxide.
 5. [LONG] Explain why leaves are green.
 Answer: They hold chlorophyll,
 which reflects green light.
+Key words: chlorophyll; green light / green
 Why: Chlorophyll absorbs red and blue.`;
 
 test("parses tagged questions of every type, with options, answers and reasons", () => {
@@ -97,11 +98,16 @@ test("parses tagged questions of every type, with options, answers and reasons",
     options: ["Haemoglobin", "Chlorophyll", "Melanin", "Keratin"],
     answer: "1",
     why: "Chlorophyll is in the chloroplasts.",
+    keyWords: "",
   });
   expect(items[1]).toMatchObject({ answer: "false", why: "Roots have no chlorophyll." });
   expect(items[2]).toMatchObject({ question: "Gases pass through pores called ____.", answer: "stomata / stoma" });
   expect(items[3]).toMatchObject({ answer: "Carbon dioxide.", why: "" });
-  expect(items[4]).toMatchObject({ answer: "They hold chlorophyll, which reflects green light.", why: "Chlorophyll absorbs red and blue." });
+  expect(items[4]).toMatchObject({
+    answer: "They hold chlorophyll, which reflects green light.",
+    keyWords: "chlorophyll; green light / green",
+    why: "Chlorophyll absorbs red and blue.",
+  });
 });
 
 test("a choice question answered by its option's text still finds the option; a broken one becomes short answer", () => {
@@ -122,5 +128,5 @@ test("questionsOnly hides reasons and type tags while streaming", () => {
   const out = questionsOnly(TAGGED);
   expect(out).toContain("1. Which pigment absorbs light?");
   expect(out).toContain("B) Chlorophyll");
-  expect(out).not.toMatch(/\[MCQ\]|Why:|Answer/);
+  expect(out).not.toMatch(/\[MCQ\]|Why:|Answer|Key words/);
 });

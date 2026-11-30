@@ -337,8 +337,8 @@ const DEMO_PRACTICE: Record<string, string> = {
   MCQ: "[MCQ] Demo mode: which of these is the demo answer?\nA) This one\nB) Not this\nC) Nor this\nD) Nor this one\nAnswer: A\nWhy: In demo mode the first option is right.",
   "TRUE-FALSE": "[TRUE-FALSE] Demo mode: this statement is true.\nAnswer: True\nWhy: Demo statements are true.",
   FILL: "[FILL] Demo mode: the missing word is ____.\nAnswer: demo\nWhy: The demo word fills the blank.",
-  SHORT: "[SHORT] Demo mode: name the demo answer.\nAnswer: The demo answer.\nWhy: Connect Workers AI for real questions.",
-  LONG: "[LONG] Demo mode: explain why the demo works.\nAnswer: It works because the fake model writes it.\nWhy: Connect Workers AI for real questions.",
+  SHORT: "[SHORT] Demo mode: name the demo answer.\nAnswer: The demo answer.\nKey words: demo\nWhy: Connect Workers AI for real questions.",
+  LONG: "[LONG] Demo mode: explain why the demo works.\nAnswer: It works because the fake model writes it.\nKey words: fake / mock; model\nWhy: Connect Workers AI for real questions.",
 };
 
 function demoPractice(system: string): string {

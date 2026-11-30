@@ -5,7 +5,7 @@
  */
 import type { PracticeCheckResponse } from "@shared/api";
 
-const STOP = new Set(["a", "an", "the", "of", "to", "in", "is", "are", "and", "it", "its", "by", "for", "on", "with", "that", "this", "as", "only", "which", "they", "their", "from", "has", "have", "was", "were", "not", "but", "because"]);
+const STOP = new Set(["a", "an", "the", "of", "to", "in", "is", "are", "and", "it", "its", "by", "for", "on", "with", "that", "this", "as", "only", "which", "they", "their", "from", "has", "have", "was", "were", "not", "but", "because", "through", "into", "about", "then", "so", "also", "very"]);
 
 /** Lowercase letters and digits only, with articles dropped: "The Chlorophyll." and "chlorophyll" are the same. */
 export function normaliseAnswer(text: string): string {
@@ -37,4 +37,47 @@ export function overlapCheck(answer: string, modelAnswer: string): PracticeCheck
   if (share >= 0.6) return { verdict: "correct", feedback: "That has the main ideas of the model answer." };
   if (share >= 0.3) return { verdict: "partly", feedback: "Part of it is there. Compare with the model answer to see what is missing." };
   return { verdict: "wrong", feedback: "That misses the main idea. Read the model answer and try saying it in your own words." };
+}
+
+/** Words that can flip a sentence's meaning: an answer with one only counts as right on the phone when the model answer has one too. */
+const NEGATION = new Set(["not", "no", "never", "none", "nothing", "neither", "nor", "cannot", "cant", "dont", "doesnt", "isnt", "arent", "wasnt", "werent", "wont", "didnt", "nahi", "nahin", "nhi", "mat"]);
+
+/** Words for matching: normalised, apostrophes joined ("doesn't" is "doesnt"), plurals folded ("stomata", "leaves" stay; "cells" is "cell"). */
+function stems(text: string): string[] {
+  return normaliseAnswer(text.replace(/['’]/g, ""))
+    .split(" ")
+    .filter(Boolean)
+    .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w));
+}
+
+const negated = (words: readonly string[]): boolean => words.some((w) => NEGATION.has(w));
+
+/** True when `phrase` appears in `words` as whole words, in order. */
+function hasPhrase(words: readonly string[], phrase: readonly string[]): boolean {
+  if (!phrase.length) return false;
+  for (let i = 0; i + phrase.length <= words.length; i++) {
+    if (phrase.every((p, j) => words[i + j] === p)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when the phone can mark a written answer right without asking Rewise: it has every key word (any of each one's
+ * wordings: "chlorophyll; light / sunlight"), or, with no key words, every content word of a model answer of at most
+ * four. An answer with a "not" the model answer lacks, or one far longer than the model answer (a list of guesses),
+ * is left to Rewise. Never says wrong: anything it cannot confirm is checked by Rewise.
+ */
+export function writtenRight(answer: string, modelAnswer: string, keyWords: string): boolean {
+  const words = stems(answer);
+  const model = stems(modelAnswer);
+  if (!words.length) return false;
+  if (negated(words) && !negated(model)) return false;
+  if (words.length > model.length * 2 + 6) return false;
+  const groups = keyWords
+    .split(";")
+    .map((g) => g.split(/\s+\/\s+|\s*\/\s*/).map(stems).filter((alt) => alt.length))
+    .filter((g) => g.length);
+  if (groups.length) return groups.every((alts) => alts.some((alt) => hasPhrase(words, alt)));
+  const content = [...new Set(model.filter((w) => w.length > 2 && !STOP.has(w)))];
+  return content.length > 0 && content.length <= 4 && content.every((w) => words.includes(w));
 }

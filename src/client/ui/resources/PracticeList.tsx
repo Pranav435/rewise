@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { PRACTICE_TYPES, type PracticeCheckResponse, type PracticeType } from "@shared/api";
 import type { Level } from "@shared/level";
 import type { Verdict } from "@shared/report";
-import { blankMatches } from "../../../core/practice";
+import { blankMatches, writtenRight } from "../../../core/practice";
 import { useSessionController } from "../../session/context";
 import { VerdictIcon } from "../icons";
 import { PRACTICE_TYPE_LABELS, questionsOnly, type PracticeItem } from "./practice";
@@ -67,8 +67,9 @@ function Question({ item, n, level, topic, onResult }: QuestionProps) {
     }
     const answer = text.trim();
     if (!answer) return setEmpty(true);
-    if (item.type === "fill-blank" && blankMatches(answer, item.answer)) {
-      return settle({ verdict: "correct", feedback: item.why, checkedBy: "phone" });
+    // Right answers the phone can confirm (the blank's word, or every key word) need no model call.
+    if (item.type === "fill-blank" ? blankMatches(answer, item.answer) : writtenRight(answer, item.answer, item.keyWords)) {
+      return settle({ verdict: "correct", feedback: item.why || "That has the key idea.", checkedBy: "phone" });
     }
     abort.current?.abort();
     const ac = new AbortController();

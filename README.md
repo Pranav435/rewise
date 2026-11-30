@@ -107,7 +107,7 @@ End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time).
 
 ## Deploy (Cloudflare Workers)
 
-The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`, `/api/practice/check`, `/api/memory/learn`) 30 Deepgram tokens a minute, and 20 sign-up, sign-in and Google sign-in starts a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited for the analysis and speech routes.
+The app has no access code, so anyone with the URL can use it. Per-IP rate limits (Workers rate-limiting bindings in `wrangler.jsonc`) cap what one visitor can spend: 10 requests a minute across the analysis routes (`/api/analyse`, `/api/material`, `/api/material/link`, `/api/resource`, `/api/recap/speech`, `/api/memory/learn`), 30 practice answer checks a minute (`/api/practice/check`, its own limit), 30 Deepgram tokens a minute, and 20 sign-up, sign-in and Google sign-in starts a minute. A blocked request gets `429 rate_limited`. Mock mode is never limited for the analysis and speech routes.
 
 Accounts need a D1 database. Create it once and put the id it prints in `wrangler.jsonc` (`d1_databases`, binding `DB`; the tables are created on first use):
 

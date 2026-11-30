@@ -10,6 +10,8 @@ export interface Env {
   SPEECH_RATE_LIMIT?: RateLimit;
   /** Per-IP limit on sign-up, sign-in and starting a Google sign-in. */
   AUTH_RATE_LIMIT?: RateLimit;
+  /** Per-IP limit on checking written practice answers, apart from the analysis routes' limit. */
+  PRACTICE_RATE_LIMIT?: RateLimit;
   /** "1" forces mock mode for every provider. */
   FORCE_MOCK?: string;
   /** "1": reports in demo mode because this machine has no Cloudflare login (local dev only; scripts/sync-dev-vars.ts). */

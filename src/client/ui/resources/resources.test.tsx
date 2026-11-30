@@ -169,7 +169,7 @@ test("resource requests carry the language mix measured from the session's own w
 describe("practice sheet", () => {
   const SET = [
     "1. [MCQ] Which pigment absorbs light?\nA) Haemoglobin\nB) Chlorophyll\nC) Melanin\nD) Keratin\nAnswer: B\nWhy: It is in the chloroplasts.\n\n",
-    "2. [SHORT] Where do gases leave the leaf?\nAnswer: Through the stomata.\n\n",
+    "2. [SHORT] Where do gases leave the leaf?\nAnswer: Through the stomata.\nKey words: stomata / stoma\n\n",
     "3. [FILL] Plants take in ____ for photosynthesis.\nAnswer: carbon dioxide / CO2\n",
   ];
 
@@ -220,15 +220,29 @@ describe("practice sheet", () => {
     expect(within(dialog).getByText(/0 of 1 checked answer right, 1 to go\./)).toBeInTheDocument();
   });
 
-  test("a written answer is checked by Rewise and shows its feedback and the model answer", async () => {
+  test("a written answer with every key word is right on the phone, without asking Rewise", async () => {
     const user = userEvent.setup();
     const c = createFakeController();
     c.resourceChunks = SET;
-    c.checkResult = { verdict: "partly", feedback: "Stomata is right; say they are pores on the leaf." };
     mount(c);
     const dialog = await openPractice(user);
     const box = await within(dialog).findByRole("textbox", { name: /Question 2, short answer: Where do gases leave/ });
-    await user.type(box, "stomata");
+    await user.type(box, "out through the Stomata");
+    await user.click(within(dialog).getByRole("button", { name: "Check answer to question 2" }));
+    await within(dialog).findByText("Right.");
+    expect(c.calls.checkRequests).toHaveLength(0);
+    expect(within(dialog).getByText(/Through the stomata\./)).toBeVisible();
+  });
+
+  test("a written answer the phone cannot confirm is checked by Rewise, with its feedback and the model answer", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = SET;
+    c.checkResult = { verdict: "partly", feedback: "Pores is right; name them: stomata." };
+    mount(c);
+    const dialog = await openPractice(user);
+    const box = await within(dialog).findByRole("textbox", { name: /Question 2, short answer: Where do gases leave/ });
+    await user.type(box, "tiny pores");
     await user.click(within(dialog).getByRole("button", { name: "Check answer to question 2" }));
     await within(dialog).findByText("Partly right.");
     expect(c.calls.checkRequests[0]).toMatchObject({
@@ -236,9 +250,9 @@ describe("practice sheet", () => {
       topic: "Photosynthesis",
       question: "Where do gases leave the leaf?",
       modelAnswer: "Through the stomata.",
-      answer: "stomata",
+      answer: "tiny pores",
     });
-    expect(within(dialog).getByText("Stomata is right; say they are pores on the leaf.")).toBeVisible();
+    expect(within(dialog).getByText("Pores is right; name them: stomata.")).toBeVisible();
     expect(within(dialog).getByText(/Through the stomata\./)).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Try question 2 again" }));
     expect(box).toHaveFocus();
@@ -255,7 +269,7 @@ describe("practice sheet", () => {
     await user.type(blank, "CO2{Enter}");
     await within(dialog).findByText("Right.");
     expect(c.calls.checkRequests).toHaveLength(0);
-    await user.type(within(dialog).getByRole("textbox", { name: /Where do gases leave/ }), "leaves");
+    await user.type(within(dialog).getByRole("textbox", { name: /Where do gases leave/ }), "the roots");
     await user.click(within(dialog).getByRole("button", { name: "Check answer to question 2" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("You seem to be offline.");
     expect(within(dialog).getByRole("button", { name: "Check again" })).toBeInTheDocument();

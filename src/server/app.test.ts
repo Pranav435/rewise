@@ -334,6 +334,19 @@ describe("per-IP rate limits", () => {
     expect(calls).toEqual([]);
   });
 
+  it("practice checks have their own limit, apart from the analysis routes'", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const llm = limiter(false);
+    const practice = limiter(true);
+    const env: Env = { ...live, LLM_RATE_LIMIT: llm.binding, PRACTICE_RATE_LIMIT: practice.binding };
+    const open = await app.request("/api/practice/check", { method: "POST", headers: ip, body: "{}" }, env);
+    expect(open.status).toBe(400); // past the limit, refused by the contract
+    expect(practice.keys).toEqual(["203.0.113.7"]);
+    expect(llm.keys).toEqual([]);
+    const shut = await app.request("/api/practice/check", { method: "POST", headers: ip, body: "{}" }, { ...env, PRACTICE_RATE_LIMIT: limiter(false).binding });
+    expect(shut.status).toBe(429);
+  });
+
   it("an allowed IP goes through to the route", async () => {
     const app = createApp({ fetch: noNetwork, log: () => undefined });
     const res = await app.request("/api/analyse", { method: "POST", headers: ip, body: "{" }, { FORCE_MOCK: "0", LLM_RATE_LIMIT: limiter(true).binding });

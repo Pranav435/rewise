@@ -146,6 +146,7 @@ export function createApp(options: AppOptions = {}) {
     });
   const llmLimit = rateLimit((env) => env.LLM_RATE_LIMIT);
   const speechLimit = rateLimit((env) => env.SPEECH_RATE_LIMIT);
+  const practiceLimit = rateLimit((env) => env.PRACTICE_RATE_LIMIT);
 
   const tooLarge = (c: Context) => fail(c, 413, "too_large", "That request is too large.");
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
@@ -486,7 +487,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ practice: check one written answer
-  app.post(API_ROUTES.practiceCheck, llmLimit, requireJson, limit(PRACTICE_CHECK_BODY_LIMIT), async (c) => {
+  app.post(API_ROUTES.practiceCheck, practiceLimit, requireJson, limit(PRACTICE_CHECK_BODY_LIMIT), async (c) => {
     const parsed = PracticeCheckRequestSchema.safeParse(await readJson(c));
     if (!parsed.success) return fail(c, 400, "bad_request", "The request does not match the practice check contract.");
     const { deps, mode } = analysisDeps(c.env);

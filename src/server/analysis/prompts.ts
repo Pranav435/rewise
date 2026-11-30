@@ -677,6 +677,13 @@ export function resourceLanguageRule(request: ResourceRequest): string {
   return languageRule(pickLanguage(request.language ?? languageProfileOfText(request.transcript), request.student?.usualLanguage));
 }
 
+/**
+ * Short and long answers carry the words a right answer cannot do without, so the phone can mark an answer that has
+ * them all as right without a model call (src/core/practice.ts keyWordsMatch); anything else is checked by the model.
+ */
+const KEY_WORDS_RULE =
+  'After the answer, on its own line, write "Key words: " and the 1 to 4 words or short phrases that every right answer must contain, separated by "; ", with other right wordings of one of them after " / " (as in "Key words: chlorophyll; light / sunlight"). Pick the words that carry the idea, never filler, and only words a student would really use.';
+
 /** How each practice question type is asked for, and the tag it carries in the text (parsed on the phone). */
 const PRACTICE_TYPE_GUIDE: Record<PracticeType, { name: string; tag: string; rule: string }> = {
   mcq: {
@@ -697,12 +704,12 @@ const PRACTICE_TYPE_GUIDE: Record<PracticeType, { name: string; tag: string; rul
   short: {
     name: "short answer",
     tag: "SHORT",
-    rule: "Short answer: answered in a word or one sentence. The answer is a one sentence model answer.",
+    rule: `Short answer: answered in a word or one sentence. The answer is a one sentence model answer. ${KEY_WORDS_RULE}`,
   },
   long: {
     name: "long answer (explain why or how)",
     tag: "LONG",
-    rule: "Long answer: an explain-why or explain-how question answered in two to four sentences. The answer is a two to four sentence model answer.",
+    rule: `Long answer: an explain-why or explain-how question answered in two to four sentences. The answer is a two to four sentence model answer. ${KEY_WORDS_RULE}`,
   },
 };
 
@@ -805,7 +812,7 @@ ${request.transcript.slice(0, 4000) || "(not available)"}`,
 - 4 to 6 questions, numbered "1." to "6.", exam style for their level, in English. Use ONLY these question types, spread as evenly as the gaps allow: ${types.map((t) => PRACTICE_TYPE_GUIDE[t].name).join(", ")}.
 - Start every question line with its number and its type tag, exactly: ${types.map((t) => `"1. [${PRACTICE_TYPE_GUIDE[t].tag}]"`).join(", ")}.
 ${types.map((t) => `- [${PRACTICE_TYPE_GUIDE[t].tag}] ${PRACTICE_TYPE_GUIDE[t].rule}`).join("\n")}
-- After each question (and its options), on its own line, write "Answer: " and the answer in the form its type asks for; then, on its own line, "Why: " and one short sentence explaining it.
+- After each question (and its options), on its own line, write "Answer: " and the answer in the form its type asks for; for short and long answers, then the "Key words: " line; then, on its own line, "Why: " and one short sentence explaining it.
 - Do not ask about key points they already explained solidly. Never give the answer away inside the question.${history ? "\n- A point they also missed or got wrong in their previous session on this topic, and still have not got right, deserves a question first." : ""}
 ${PLAIN_TEXT_RULES}
 
@@ -828,10 +835,12 @@ Why: Chlorophyll in the chloroplasts absorbs light energy.
 
 4. [SHORT] Name the two raw materials of photosynthesis.
 Answer: Carbon dioxide and water.
+Key words: carbon dioxide / CO2; water / H2O
 Why: Both are combined, using light energy, to make glucose.
 
 5. [LONG] Explain why a plant kept in the dark for two days has no starch in its leaves.
 Answer: Without light there is no photosynthesis, so no glucose is made; the plant uses up its stored starch, so none is left in the leaves.
+Key words: light; photosynthesis; starch / glucose / food
 Why: Starch is made from the glucose of photosynthesis, which needs light.`;
       return {
         system,

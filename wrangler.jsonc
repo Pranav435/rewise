@@ -12,7 +12,10 @@
     { "name": "LLM_RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
     { "name": "SPEECH_RATE_LIMIT", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
     // Sign-up, sign-in and Google sign-in starts (src/server/accounts/routes.ts).
-    { "name": "AUTH_RATE_LIMIT", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
+    { "name": "AUTH_RATE_LIMIT", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } },
+    // Checking written practice answers (POST /api/practice/check): short and cheap, and a student answering
+    // question after question should not run into the analysis routes' 10 a minute.
+    { "name": "PRACTICE_RATE_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } }
   ],
   // Accounts, saved reports and cached syllabi (src/server/accounts/store.ts creates the tables on first use).
   // Local dev and preview use a local SQLite copy under .wrangler/state. Production: D1 "rewise" (APAC),
