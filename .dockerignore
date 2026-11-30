@@ -1,0 +1,33 @@
+# Secrets never enter the image: keys reach the container at run time through compose.yaml.
+.env
+.env.*
+!.env.example
+.dev.vars
+**/.dev.vars
+
+# Built or installed inside the image.
+node_modules/
+dist/
+.wrangler/
+
+# Local only.
+.git/
+.claude/
+coverage/
+playwright-report/
+test-results/
+.lighthouse/
+evals/results/
+certs/
+pitch-deck/
+*.docx
+*.pptx
+*.ppt
+*.potx
+*.log
+.DS_Store
+
+# Docker files themselves (the entrypoint in docker/ is needed).
+Dockerfile
+compose.yaml
+.dockerignore

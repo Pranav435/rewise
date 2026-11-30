@@ -1,0 +1,28 @@
+# docker compose up  ->  http://localhost:8787
+#
+# Works with no .env and no keys: speech is simulated, reports are examples and Google sign-in says it is not set
+# up. To turn a feature on, copy .env.example to .env and fill in its key; compose reads .env from this folder.
+services:
+  rewise:
+    build: .
+    image: rewise:local
+    ports:
+      - "${REWISE_PORT:-8787}:8787"
+    # Listed one by one (not env_file) so a missing .env is fine; blank means "not set".
+    environment:
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      FORCE_MOCK: ${FORCE_MOCK:-}
+      AI_OFFLINE: ${AI_OFFLINE:-}
+      REWISE_PORT: ${REWISE_PORT:-8787}
+    volumes:
+      # Accounts and saved reports survive `docker compose down` (not `down -v`).
+      - rewise-data:/app/.wrangler/state
+    restart: unless-stopped
+
+volumes:
+  rewise-data:

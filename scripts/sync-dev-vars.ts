@@ -24,7 +24,8 @@ const vars = new Map<string, string>();
 if (existsSync(".env")) {
   for (const line of readFileSync(".env", "utf8").split("\n")) {
     const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
-    if (m?.[1] && m[2] && KEYS.includes(m[1])) vars.set(m[1], m[2]);
+    // A "your_..." placeholder copied unchanged from .env.example counts as not set.
+    if (m?.[1] && m[2] && KEYS.includes(m[1]) && !m[2].startsWith("your_")) vars.set(m[1], m[2]);
   }
 }
 for (const key of KEYS) {

@@ -14,6 +14,16 @@ It is an installable progressive web app: a React client and a Hono API on Cloud
 
 ## Run it
 
+### With Docker
+
+```sh
+docker compose up --build      # then open http://localhost:8787
+```
+
+No `.env` and no keys are needed: speech is simulated, reports are examples, and "Continue with Google" says it is not set up. Everything else works, including email accounts (kept in the `rewise-data` volume; `docker compose down -v` deletes them). To turn a feature on, `cp .env.example .env`, replace that feature's `your_..._here` placeholder (placeholders count as not set), and run `docker compose up` again. Real reports in Docker need `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, since there is no `wrangler login` inside the container. `REWISE_PORT` changes the host port. The microphone works at `http://localhost`; a phone needs HTTPS (below).
+
+### With Node
+
 Requirements: Node 22 or newer, npm, macOS or Linux.
 
 ```sh
