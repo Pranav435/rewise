@@ -54,6 +54,53 @@ test("accounts: Google waits for its keys; email sign-up, profile, sign out and 
   await expect(page.getByLabel("Language you speak in sessions")).toHaveValue("en");
 });
 
+test("accounts: what Rewise knows is a page of the profile, and follows the account to another device", async ({ page, browser }, testInfo) => {
+  await page.goto("/");
+  const email = await createAccount(page);
+  await page.getByRole("button", { name: "Got it" }).click();
+  await page.getByRole("radio", { name: "Class 10" }).check();
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await page.getByRole("button", { name: "Your profile" }).click();
+  const card = page.getByRole("region", { name: "What Rewise knows about you" });
+  await expect(card.getByText("Nothing yet")).toBeVisible();
+  await card.getByRole("button", { name: "See what Rewise knows" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "What Rewise knows about you" })).toBeFocused();
+  await expect(page.getByText(/saved to your account/)).toBeVisible();
+
+  await page.getByLabel("Tell Rewise something about how you study").fill("I revise with diagrams");
+  await page.getByRole("button", { name: "Remember this" }).click();
+  await expect(page.getByRole("region", { name: "What you told Rewise" }).getByText("I revise with diagrams")).toBeVisible();
+
+  // The back gesture returns to the profile, on the button that opened the page.
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Your profile" })).toBeVisible();
+  await expect(card.getByText("1 memory")).toBeVisible();
+  await expect(card.getByRole("button", { name: "See what Rewise knows" })).toBeFocused();
+
+  // The note reaches the account shortly after the change...
+  await expect
+    .poll(async () => ((await (await page.request.get("/api/sync/memory")).json()) as { memory: { memories: unknown[] } | null }).memory?.memories.length ?? 0, { timeout: 10_000 })
+    .toBe(1);
+
+  // ...so another device that signs in finds it there.
+  const other = await browser.newContext({ baseURL: testInfo.project.use.baseURL, viewport: testInfo.project.use.viewport });
+  try {
+    const second = await other.newPage();
+    await second.goto("/");
+    await second.getByLabel("Email").fill(email);
+    await second.getByLabel("Password", { exact: true }).fill("correct horse battery");
+    await second.locator("form").getByRole("button", { name: "Sign in" }).click();
+    await second.getByRole("button", { name: "Your profile" }).click();
+    const there = second.getByRole("region", { name: "What Rewise knows about you" });
+    await expect(there.getByText("1 memory")).toBeVisible();
+    await there.getByRole("button", { name: "See what Rewise knows" }).click();
+    await expect(second.getByRole("region", { name: "What you told Rewise" }).getByText("I revise with diagrams")).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
 test("accounts: a wrong password is refused with a plain message", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Email").fill("nobody-here@example.com");

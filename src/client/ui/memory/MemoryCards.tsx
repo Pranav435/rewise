@@ -1,44 +1,80 @@
-import { useRef, useState } from "react";
+import { useId, useRef } from "react";
 import type { Memory } from "@shared/memory";
-import { useMemory } from "../../session/context";
+import { useMemory, useSessionController } from "../../session/context";
 import { IconBulb } from "../icons";
-import { MemoryList } from "./MemoryList";
-import { MemorySheet } from "./MemorySheet";
+import { openHomePage, openHomePageFromScreen } from "../navigation";
+import { MemoryList, memoriesCount } from "./MemoryList";
 
 /**
- * Home: one short card, the way in to what Rewise knows. Compact on purpose: on a phone "Your sessions" comes after it.
- * `visible` hides only the card: an open sheet stays open whatever happens inside it (Forget everything can take away
- * the reason the card was shown).
+ * Home: one short card, the way in to what Rewise knows (its own page, beside Profile and Settings). Compact on
+ * purpose: on a phone "Your sessions" comes after it.
  */
 export function MemoryCard({ visible }: { visible: boolean }) {
   const memory = useMemory();
-  const [open, setOpen] = useState(false);
   const n = memory.items.length;
+  if (!visible) return null;
   const line = !memory.enabled
     ? "Memory is off. Rewise isn't learning from your sessions."
     : n === 0
       ? "After a session, Rewise starts remembering how you talk and explain, so its help sounds more like you."
       : `Rewise remembers ${n === 1 ? "1 thing" : `${n} things`} about how you talk, explain and study.`;
 
-  // The sheet keeps one place in the tree (after the card), so hiding the card never rebuilds it.
   return (
-    <>
-      {visible && (
-        <section className="card memory-card" aria-labelledby="memory-card-h">
-          <div className="memory-card__head">
-            <span className="memory-card__icon" aria-hidden="true">
-              <IconBulb />
-            </span>
-            <h2 id="memory-card-h">What Rewise knows about you</h2>
+    <section className="card memory-card" aria-labelledby="memory-card-h">
+      <div className="memory-card__head">
+        <span className="memory-card__icon" aria-hidden="true">
+          <IconBulb />
+        </span>
+        <h2 id="memory-card-h">What Rewise knows about you</h2>
+      </div>
+      <p className="small muted">{line}</p>
+      <button type="button" className="btn btn--outline" data-opens="memory" onClick={() => openHomePage("memory")}>
+        {n > 0 ? "See what Rewise knows" : "Memory settings"}
+      </button>
+    </section>
+  );
+}
+
+/**
+ * Profile and Settings: memory at a glance (on or off, how many) and the way to its page. Back from the page returns
+ * here.
+ */
+export function MemorySummaryCard({ title }: { title: string }) {
+  const memory = useMemory();
+  const id = useId();
+  const n = memory.items.length;
+  return (
+    <section className="card settings-card" aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`}>{title}</h2>
+      <p className="small muted">
+        Rewise remembers how you talk, explain and study, so its help sounds more like you. You can see, correct or
+        turn this off.
+      </p>
+      {memory.loaded ? (
+        <dl className="summary-list">
+          <div>
+            <dt>Learn from my sessions</dt>
+            <dd>{memory.enabled ? "On" : "Off"}</dd>
           </div>
-          <p className="small muted">{line}</p>
-          <button type="button" className="btn btn--outline" onClick={() => setOpen(true)}>
-            {n > 0 ? "See what Rewise knows" : "Memory settings"}
-          </button>
-        </section>
+          <div>
+            <dt>Rewise remembers</dt>
+            <dd>{n === 0 ? "Nothing yet" : memoriesCount(n)}</dd>
+          </div>
+        </dl>
+      ) : (
+        <div className="skel skel--bar" aria-hidden="true" />
       )}
-      {open && <MemorySheet onClose={() => setOpen(false)} />}
-    </>
+      <div className="row">
+        <button
+          type="button"
+          className="btn btn--outline"
+          data-opens="memory"
+          onClick={() => openHomePage("memory", { returnHere: true })}
+        >
+          See what Rewise knows
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -47,12 +83,12 @@ export function MemoryCard({ visible }: { visible: boolean }) {
  * user meets it in reading order. Hidden for the sample, for old reports with nothing learned, and when memory is off.
  */
 export function LearnedCard({ sessionId }: { sessionId: string }) {
+  const controller = useSessionController();
   const memory = useMemory();
-  const [open, setOpen] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const state = memory.learning[sessionId];
   const fromThis = memory.items.filter((m) => m.sessionIds.includes(sessionId));
-  const hidden = !memory.enabled || sessionId.startsWith("sample-") || (!state && fromThis.length === 0);
+  if (!memory.enabled || sessionId.startsWith("sample-") || (!state && fromThis.length === 0)) return null;
 
   const meta = (m: Memory): string => (m.sessionIds.length > 1 ? `Seen again, in ${m.sessionIds.length} sessions` : "New");
   let body;
@@ -62,26 +98,25 @@ export function LearnedCard({ sessionId }: { sessionId: string }) {
   else if (state === "failed") body = <p className="small muted">Rewise couldn't learn from this session. It will try again later.</p>;
   else body = <p className="small muted">Nothing new to remember this time.</p>;
 
-  // The sheet outlives the card: switching memory off or forgetting everything inside it hides the card, not the sheet.
   return (
-    <>
-      {!hidden && (
-        <section className="card memory-card" aria-labelledby="learned-h">
-          <div className="memory-card__head">
-            <span className="memory-card__icon" aria-hidden="true">
-              <IconBulb />
-            </span>
-            <h2 id="learned-h" ref={headingRef} tabIndex={-1}>
-              What Rewise learned
-            </h2>
-          </div>
-          {body}
-          <button type="button" className="btn btn--outline" onClick={() => setOpen(true)}>
-            See everything Rewise knows
-          </button>
-        </section>
-      )}
-      {open && <MemorySheet onClose={() => setOpen(false)} />}
-    </>
+    <section className="card memory-card" aria-labelledby="learned-h">
+      <div className="memory-card__head">
+        <span className="memory-card__icon" aria-hidden="true">
+          <IconBulb />
+        </span>
+        <h2 id="learned-h" ref={headingRef} tabIndex={-1}>
+          What Rewise learned
+        </h2>
+      </div>
+      {body}
+      {/* Leaves the report for the memory page; Back from there goes where Done would have. */}
+      <button
+        type="button"
+        className="btn btn--outline"
+        onClick={() => openHomePageFromScreen("memory", () => controller.dispatch({ type: "CLOSE" }))}
+      >
+        See everything Rewise knows
+      </button>
+    </section>
   );
 }

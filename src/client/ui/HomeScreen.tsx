@@ -7,6 +7,7 @@ import { useMaterialState, useMemory, useOrphan, useSessionController } from "..
 import { Avatar, ProfilePage } from "./account/ProfilePage";
 import { SettingsPage } from "./account/SettingsPage";
 import { MemoryCard } from "./memory/MemoryCards";
+import { MemoryPage } from "./memory/MemoryPage";
 import {
   IconBack,
   IconChevron,
@@ -22,6 +23,7 @@ import {
   closeHomePage,
   closeHomeSubview,
   currentHomePage,
+  homePageArrival,
   isHomeSubviewOpen,
   openHomePage,
   openHomeSubview,
@@ -50,6 +52,13 @@ function rememberNoteSeen(): void {
   } catch {
     /* storage unavailable */
   }
+}
+
+/** The main area back at its top: on wide screens its panel scrolls, on phones the page does. */
+function scrollMainToTop(): void {
+  const panel = document.querySelector<HTMLElement>(".ws-panel--main");
+  if (panel) panel.scrollTop = 0;
+  if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
 }
 
 function formatStart(ms: number): string {
@@ -222,13 +231,10 @@ export default function HomeScreen() {
   const showNote = settings ? !settings.privacyNoteSeen : shellNote;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const sessionsHeadingRef = useRef<HTMLHeadingElement>(null);
-  const seeAllRef = useRef<HTMLButtonElement>(null);
   const page = useSyncExternalStore(subscribeHomeSubview, currentHomePage, () => null);
   const allView = page === "sessions";
   const wasPage = useRef<HomePage | null>(page);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
-  const settingsRef = useRef<HTMLButtonElement>(null);
-  const profileRef = useRef<HTMLButtonElement>(null);
   const account = useAccount();
   const accounts = useAccountStore();
   const session = account?.mode === "signed-in" ? account.session : null;
@@ -277,6 +283,8 @@ export default function HomeScreen() {
       : startIntent
         ? startRef.current
         : headingRef.current;
+    // Arriving straight on a page (from the report's "See everything Rewise knows"): it starts at its top.
+    if (currentHomePage()) scrollMainToTop();
     target?.focus({ preventScroll: true });
   }, [startIntent]);
 
@@ -296,23 +304,27 @@ export default function HomeScreen() {
     if (r) controller.dispatch({ type: "OPEN_REPORT", report: r });
   }
 
-  // Focus: opening a page lands on its heading; leaving it lands back on the control that opened it.
+  // Focus: opening a page lands on its heading. Back lands on the control that opened the page just left (each
+  // carries data-opens), on home or in the page it was opened from; failing that, on the heading.
   useEffect(() => {
     const was = wasPage.current;
     wasPage.current = page;
     if (page === was) return;
-    if (page === "sessions") sessionsHeadingRef.current?.focus({ preventScroll: true });
-    else if (page) pageHeadingRef.current?.focus({ preventScroll: true });
-    else {
-      const opener = was === "sessions" ? seeAllRef.current : was === "settings" ? settingsRef.current : profileRef.current;
-      (opener ?? headingRef.current)?.focus({ preventScroll: true });
-    }
+    const back = page === null || homePageArrival() === "back";
+    const scope = page ? pageHeadingRef.current?.closest(".settings-page") : document;
+    const opener = back && was ? scope?.querySelector<HTMLElement>(`[data-opens="${was}"]`) : null;
+    // A page starts at its top; coming back, the opener is brought into view (clear of the Start bar).
+    if (opener?.closest(".ws-panel--main")) opener.scrollIntoView?.({ block: "center" });
+    else scrollMainToTop();
+    const heading = page === "sessions" ? sessionsHeadingRef : page ? pageHeadingRef : headingRef;
+    (opener ?? heading.current)?.focus({ preventScroll: true });
   }, [page]);
 
-  // The profile is for an account; without one (or after signing out elsewhere) there is nothing to show.
+  // The profile is for an account, and memory for anyone Rewise may remember; a guest (or someone signed out
+  // elsewhere) has nothing to show there.
   useEffect(() => {
-    if (page === "profile" && !session) closeHomePage();
-  }, [page, session]);
+    if ((page === "profile" && !session) || (page === "memory" && guest)) closeHomePage();
+  }, [page, session, guest]);
 
   // Deleting the last session while in the full list: nothing left to show, go home.
   useEffect(() => {
@@ -352,7 +364,7 @@ export default function HomeScreen() {
         <button
           type="button"
           className="btn btn--icon avatar-btn"
-          ref={profileRef}
+          data-opens="profile"
           aria-label="Your profile"
           onClick={() => openHomePage("profile")}
         >
@@ -366,7 +378,7 @@ export default function HomeScreen() {
       <button
         type="button"
         className="btn btn--icon"
-        ref={settingsRef}
+        data-opens="settings"
         aria-label="Settings"
         onClick={() => openHomePage("settings")}
       >
@@ -379,6 +391,8 @@ export default function HomeScreen() {
     <SettingsPage headingRef={pageHeadingRef} />
   ) : page === "profile" && session ? (
     <ProfilePage session={session} headingRef={pageHeadingRef} />
+  ) : page === "memory" && !guest ? (
+    <MemoryPage headingRef={pageHeadingRef} />
   ) : allView ? (
     <div className="ws-main">
       <div className="subview-head">
@@ -439,8 +453,9 @@ export default function HomeScreen() {
       </section>
       {/* Rendered once IndexedDB answers, below the shell's content, so nothing above it shifts. */}
       {sessions && sessions.length === 0 && <SamplePreview onOpen={() => controller.openSampleReport()} />}
-      {/* After the first session (or once there are notes), so first launch stays short. */}
-      <MemoryCard visible={memory.loaded && ((!!sessions && sessions.length > 0) || memory.items.length > 0)} />
+      {/* After the first session (or once there are notes), so first launch stays short. Never for a guest:
+          Rewise remembers nothing without an account. */}
+      <MemoryCard visible={!guest && memory.loaded && ((!!sessions && sessions.length > 0) || memory.items.length > 0)} />
       <UpdateReady />
     </div>
   );
@@ -459,7 +474,7 @@ export default function HomeScreen() {
           onDelete={del.request}
         />
         {sessions.length > HOME_ROWS && (
-          <button type="button" className="btn btn--outline btn--block" ref={seeAllRef} onClick={openHomeSubview}>
+          <button type="button" className="btn btn--outline btn--block" data-opens="sessions" onClick={openHomeSubview}>
             See all sessions
           </button>
         )}

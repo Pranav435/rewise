@@ -780,14 +780,12 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 .session-row__delete { flex: none; align-self: flex-start; margin: var(--space-2) var(--space-2) 0 0; }
 .practice__item, .practice__answer, .practice__item p, .kp__gap { overflow-wrap: anywhere; }
 
-/* ---------- memory: what Rewise knows about you ---------- */
+/* ---------- memory: what Rewise knows about you (home and report cards; the page is a settings page) ---------- */
 .memory-card { gap: var(--space-4); }
 .memory-card__head { display: flex; align-items: center; gap: var(--space-3); }
 .memory-card__head h2 { font-size: var(--text-lg); }
 .memory-card__icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: var(--radius-sm); background: var(--raised); color: var(--text-2); flex: none; }
 .memory-card > .btn { align-self: flex-start; }
-.memory { display: flex; flex-direction: column; gap: var(--space-4); }
-.memory__heading { font-size: var(--text-base); margin-top: var(--space-2); }
 .memory__group { display: flex; flex-direction: column; gap: var(--space-2); }
 .memory__kind { font-size: var(--text-sm); font-weight: 600; color: var(--text-2); }
 .memory__confirm { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-lg); background: var(--wrong-soft); }
@@ -1002,6 +1000,8 @@ select.field__control {
 /* ---------- profile and settings ---------- */
 .settings-page { display: flex; flex-direction: column; gap: var(--space-4); }
 .settings-page__title { margin-bottom: var(--space-1); }
+/* A page's one-paragraph introduction, kept close to its title. */
+.settings-page__lede { margin-top: calc(-1 * var(--space-3)); line-height: var(--leading-body); }
 .settings-card { gap: var(--space-4); }
 .settings-card > h2 { font-size: var(--text-lg); }
 .profile-head { display: flex; align-items: center; gap: var(--space-4); min-width: 0; padding: var(--space-2) 0; }

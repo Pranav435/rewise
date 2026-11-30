@@ -2,9 +2,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SessionEvent, SessionStatus } from "@shared/session";
 import {
+  closeHomePage,
   closeHomeSubview,
+  currentHomePage,
+  homePageArrival,
   installNavigation,
   isHomeSubviewOpen,
+  openHomePage,
+  openHomePageFromScreen,
   openHomeSubview,
   registerSheet,
   screenOf,
@@ -162,6 +167,95 @@ describe("navigation", () => {
       nav.sync();
       pop(); // back from the list
       expect(isHomeSubviewOpen()).toBe(false);
+    });
+  });
+
+  describe("pages over home", () => {
+    test("a page opened from inside another stacks over it: back returns there, then home", () => {
+      const push = vi.spyOn(window.history, "pushState");
+      openHomePage("profile");
+      openHomePage("memory", { returnHere: true });
+      expect(push).toHaveBeenCalledTimes(2);
+      expect(currentHomePage()).toBe("memory");
+      pop();
+      expect(currentHomePage()).toBe("profile");
+      expect(homePageArrival()).toBe("back");
+      pop();
+      expect(currentHomePage()).toBeNull();
+      push.mockRestore();
+    });
+
+    test("the top bar swaps one page for another in the same entry", () => {
+      const push = vi.spyOn(window.history, "pushState");
+      const replace = vi.spyOn(window.history, "replaceState");
+      openHomePage("settings");
+      openHomePage("profile");
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(homePageArrival()).toBe("open");
+      pop();
+      expect(currentHomePage()).toBeNull();
+      push.mockRestore();
+      replace.mockRestore();
+    });
+
+    test("the top bar over a stack starts over: back to the first page's entry, swapped; Back then goes home", () => {
+      const go = vi.spyOn(window.history, "go").mockImplementation(() => pop());
+      const replace = vi.spyOn(window.history, "replaceState");
+      openHomePage("settings");
+      openHomePage("profile", { returnHere: true });
+      openHomePage("settings"); // the gear, while on the profile opened from Settings
+      expect(go).toHaveBeenCalledWith(-1);
+      expect(replace).toHaveBeenLastCalledWith({ rewise: "settings" }, "");
+      expect(currentHomePage()).toBe("settings");
+      pop(); // no dead press: straight home
+      expect(currentHomePage()).toBeNull();
+      go.mockRestore();
+      replace.mockRestore();
+    });
+
+    test("the Back button walks the same way as the gesture", () => {
+      const back = vi.spyOn(window.history, "back").mockImplementation(() => pop());
+      openHomePage("settings");
+      openHomePage("profile", { returnHere: true });
+      closeHomePage();
+      expect(currentHomePage()).toBe("settings");
+      closeHomePage();
+      expect(currentHomePage()).toBeNull();
+      expect(back).toHaveBeenCalledTimes(2);
+      back.mockRestore();
+    });
+
+    test("the report hands its entry to a page: no pop, and back from the page lands where Done would", () => {
+      const back = vi.spyOn(window.history, "back");
+      const replace = vi.spyOn(window.history, "replaceState");
+      openHomeSubview();
+      status = "report";
+      nav.sync();
+      openHomePageFromScreen("memory", () => {
+        status = "idle";
+        nav.sync();
+      });
+      expect(back).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenLastCalledWith({ rewise: "memory" }, "");
+      expect(currentHomePage()).toBe("memory");
+      pop();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(isHomeSubviewOpen()).toBe(true); // the list the report was opened from
+      pop();
+      expect(currentHomePage()).toBeNull();
+      back.mockRestore();
+      replace.mockRestore();
+    });
+
+    test("a hand-off the screen never takes is dropped", () => {
+      status = "report";
+      nav.sync();
+      openHomePageFromScreen("memory", () => undefined); // the screen stayed open
+      expect(currentHomePage()).toBeNull();
+      status = "idle";
+      nav.sync(); // closing it later goes home as usual
+      expect(currentHomePage()).toBeNull();
     });
   });
 });

@@ -7,7 +7,7 @@ import { AccountError, type AccountApi } from "../../account/api";
 import { AccountContext, createAccountStore, readAccountBoot, type AccountSnapshot, type AccountStore } from "../../account/store";
 import { SessionControllerContext } from "../../session/context";
 import HomeScreen from "../HomeScreen";
-import { closeHomePage } from "../navigation";
+import { closeHomePage, currentHomePage } from "../navigation";
 import { createFakeController, type FakeController } from "../testing/fake-controller";
 import AuthScreen from "./AuthScreen";
 
@@ -72,7 +72,9 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
-  act(() => closeHomePage());
+  act(() => {
+    while (currentHomePage()) closeHomePage();
+  });
   vi.unstubAllGlobals();
 });
 
@@ -235,6 +237,50 @@ describe("home with accounts", () => {
     // The form starts again from what was saved: nothing left to save.
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
     expect(screen.getByLabelText("Board")).toHaveValue("state-mh");
+  });
+
+  test("signed in: the profile shows what Rewise knows and opens its page; Back returns to the profile's button", async () => {
+    const user = userEvent.setup();
+    c.setMemory({ items: [{ id: "m1", kind: "interests", text: "You bring cricket into your examples.", source: "learned", sessionIds: ["s1"], createdAt: 1, updatedAt: 1 }] });
+    mountHome(storeFor(snapshot("signed-in")));
+    await user.click(await screen.findByRole("button", { name: "Your profile" }));
+    const card = screen.getByRole("region", { name: "What Rewise knows about you" });
+    expect(within(card).getByText("On")).toBeInTheDocument();
+    expect(within(card).getByText("1 memory")).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "See what Rewise knows" }));
+    expect(screen.getByRole("heading", { level: 1, name: "What Rewise knows about you" })).toHaveFocus();
+    expect(screen.getByText(/saved to your account/)).toBeInTheDocument();
+    expect(screen.getByText("You bring cricket into your examples.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Your profile" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "See what Rewise knows" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Your profile" })).toHaveFocus();
+  });
+
+  test("Settings links to the profile and to memory; Back from either returns to Settings", async () => {
+    const user = userEvent.setup();
+    mountHome(storeFor(snapshot("signed-in")));
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: "Change in your profile" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Your profile" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    const memory = screen.getByRole("region", { name: "Memory" });
+    expect(within(memory).getByText("Nothing yet")).toBeInTheDocument();
+    await user.click(within(memory).getByRole("button", { name: "See what Rewise knows" }));
+    expect(screen.getByRole("heading", { level: 1, name: "What Rewise knows about you" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(within(screen.getByRole("region", { name: "Memory" })).getByRole("button", { name: "See what Rewise knows" })).toHaveFocus();
+  });
+
+  test("a guest's Settings says nothing is remembered and offers no way to memory", async () => {
+    const user = userEvent.setup();
+    mountHome(storeFor(snapshot("guest")));
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const memory = screen.getByRole("region", { name: "Memory" });
+    expect(within(memory).getByText(/doesn't remember anything about you between visits/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "See what Rewise knows" })).toBeNull();
   });
 
   test("deleting the account asks first, landing on the safe choice", async () => {

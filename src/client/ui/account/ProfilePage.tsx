@@ -5,6 +5,7 @@ import { useAccountStore, type AccountStore } from "../../account/store";
 import { useSessionController } from "../../session/context";
 import { announce } from "../announce";
 import { IconBack } from "../icons";
+import { MemorySummaryCard } from "../memory/MemoryCards";
 import { closeHomePage } from "../navigation";
 import { StudyFields, SyllabusStatus, type StudyValues } from "./StudyFields";
 
@@ -319,7 +320,7 @@ function AccountCard({ store }: { store: AccountStore }) {
   );
 }
 
-/** Profile: who is signed in, their study details, the syllabus Rewise uses, password, sign out. */
+/** Profile: who is signed in, their study details, the syllabus Rewise uses, what Rewise knows, password, sign out. */
 export function ProfilePage({ session, headingRef }: { session: AccountSession; headingRef: RefObject<HTMLHeadingElement | null> }) {
   const store = useAccountStore();
   if (!store) return null;
@@ -352,6 +353,8 @@ export function ProfilePage({ session, headingRef }: { session: AccountSession; 
         <h2 id="syllabus-h">Your syllabus</h2>
         <SyllabusStatus board={profile.board} level={profile.level} />
       </section>
+
+      <MemorySummaryCard title="What Rewise knows about you" />
 
       <PasswordCard session={session} store={store} />
       <AccountCard store={store} />

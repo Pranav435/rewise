@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, test } from "vitest";
+import { useRef } from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { EMPTY_STUDY_PROFILE } from "@shared/account";
 import type { Memory } from "@shared/memory";
 import { ReportSchema, type Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import raw from "../../../../fixtures/reports/g01-photosynthesis.report.json?raw";
+import { AccountContext, type AccountSnapshot, type AccountStore } from "../../account/store";
 import { SessionControllerContext } from "../../session/context";
 import HomeScreen from "../HomeScreen";
 import ReportScreen from "../ReportScreen";
 import { createFakeController, type FakeController } from "../testing/fake-controller";
 import { LearnedCard } from "./MemoryCards";
-import { MemorySheet } from "./MemorySheet";
+import { closeHomePage, currentHomePage } from "../navigation";
+import { MemoryPage } from "./MemoryPage";
 
 const fixture: Report = { ...ReportSchema.parse(JSON.parse(raw)), sessionId: "s-now" };
 
@@ -31,42 +35,75 @@ beforeEach(() => {
   c = createFakeController();
   document.body.innerHTML = '<div id="rewise-announcer"></div>';
 });
+afterEach(() => {
+  act(() => {
+    while (currentHomePage()) closeHomePage();
+  });
+});
 
 const mount = (ui: React.ReactNode) => render(<SessionControllerContext.Provider value={c}>{ui}</SessionControllerContext.Provider>);
 
-describe("MemorySheet", () => {
-  test("groups memories by kind under headings, each with a uniquely named Forget button", () => {
+function Page() {
+  const ref = useRef<HTMLHeadingElement>(null);
+  return <MemoryPage headingRef={ref} />;
+}
+
+describe("MemoryPage", () => {
+  test("groups what was learned by kind, apart from the student's own, each with a uniquely named Forget button", () => {
     c.setMemory({ items: [
         note("a", { kind: "interests", text: "You use cricket in your examples.", sessionIds: ["1", "2", "3"] }),
         note("b", { kind: "told", source: "student", sessionIds: [], text: "I'm preparing for the boards." }),
       ],
     });
-    mount(<MemorySheet onClose={() => undefined} />);
-    const dialog = screen.getByRole("dialog", { name: "What Rewise knows about you" });
-    expect(within(dialog).getByRole("heading", { name: "2 memories" })).toBeInTheDocument();
-    expect(within(dialog).getByRole("heading", { name: "Your world" })).toBeInTheDocument();
-    expect(within(dialog).getByRole("heading", { name: "What you told Rewise" })).toBeInTheDocument();
-    expect(within(dialog).getByText("From 3 sessions")).toBeInTheDocument();
-    expect(within(dialog).getByText("You added this")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Forget: You use cricket in your examples." })).toBeInTheDocument();
-    expect(within(dialog).getByRole("switch", { name: "Learn from my sessions" })).toBeChecked();
+    mount(<Page />);
+    expect(screen.getByRole("heading", { level: 1, name: "What Rewise knows about you" })).toBeInTheDocument();
+    const learned = screen.getByRole("region", { name: "What Rewise has learned" });
+    expect(within(learned).getByText("1 memory, from your sessions")).toBeInTheDocument();
+    expect(within(learned).getByRole("heading", { level: 3, name: "Your world" })).toBeInTheDocument();
+    expect(within(learned).getByText("From 3 sessions")).toBeInTheDocument();
+    expect(within(learned).queryByText("I'm preparing for the boards.")).toBeNull();
+    const told = screen.getByRole("region", { name: "What you told Rewise" });
+    expect(within(told).getByText("You added this")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Forget: You use cricket in your examples." })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Learn from my sessions" })).toBeChecked();
   });
 
-  test("forgetting a note moves focus to the next one, and to the count heading when none is left", async () => {
+  test("says where the notes are kept: this phone, or the account when signed in", () => {
+    const { unmount } = mount(<Page />);
+    expect(screen.getByText(/stays on this phone/)).toBeInTheDocument();
+    unmount();
+    const signedIn: AccountSnapshot = {
+      mode: "signed-in",
+      session: { user: { id: "u1", email: "a@example.com", name: "A", avatarUrl: null, methods: ["password"], createdAt: 1 }, profile: EMPTY_STUDY_PROFILE },
+      signInOutcome: null,
+    };
+    const store = { get: () => signedIn, subscribe: () => () => undefined } as unknown as AccountStore;
+    render(
+      <AccountContext.Provider value={store}>
+        <SessionControllerContext.Provider value={c}>
+          <Page />
+        </SessionControllerContext.Provider>
+      </AccountContext.Provider>,
+    );
+    expect(screen.getByText(/saved to your account, so it follows you/)).toBeInTheDocument();
+    expect(screen.queryByText(/stays on this phone/)).toBeNull();
+  });
+
+  test("forgetting a note moves focus to the next one, and to its card's heading when none is left", async () => {
     const user = userEvent.setup();
     c.setMemory({ items: [note("a", { text: "First." }), note("b", { text: "Second." })] });
-    mount(<MemorySheet onClose={() => undefined} />);
+    mount(<Page />);
     await user.click(screen.getByRole("button", { name: "Forget: First." }));
     expect(c.calls.forgotten).toEqual(["a"]);
     await waitFor(() => expect(screen.getByRole("button", { name: "Forget: Second." })).toHaveFocus());
     await user.click(screen.getByRole("button", { name: "Forget: Second." }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Nothing yet" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "What Rewise has learned" })).toHaveFocus());
     expect(screen.getByText(/After your next session/)).toBeInTheDocument();
   });
 
   test("the switch turns memory off and says what that means", async () => {
     const user = userEvent.setup();
-    mount(<MemorySheet onClose={() => undefined} />);
+    mount(<Page />);
     await user.click(screen.getByRole("switch", { name: "Learn from my sessions" }));
     expect(c.calls.memoryEnabled).toEqual([false]);
     expect(screen.getByRole("switch")).not.toBeChecked();
@@ -75,13 +112,13 @@ describe("MemorySheet", () => {
 
   test("adds a note in the student's words, and shows the controller's refusal as an alert", async () => {
     const user = userEvent.setup();
-    mount(<MemorySheet onClose={() => undefined} />);
+    mount(<Page />);
     const field = screen.getByRole("textbox", { name: "Tell Rewise something about how you study" });
     await user.type(field, "I learn best with diagrams");
     await user.click(screen.getByRole("button", { name: "Remember this" }));
     expect(c.calls.memoriesAdded).toEqual(["I learn best with diagrams"]);
     expect(field).toHaveValue("");
-    expect(screen.getByText("I learn best with diagrams")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "What you told Rewise" })).getByText("I learn best with diagrams")).toBeInTheDocument();
 
     c.memory.add = async () => {
       throw new Error("Rewise already remembers that.");
@@ -92,12 +129,27 @@ describe("MemorySheet", () => {
     expect(field).toHaveAttribute("aria-invalid", "true");
   });
 
+  test("a full set of your own keeps the field usable and focused; the refusal explains why", async () => {
+    const user = userEvent.setup();
+    c.setMemory({ items: Array.from({ length: 8 }, (_, i) => note(`t${i}`, { kind: "told", source: "student", sessionIds: [], text: `Mine ${i}` })) });
+    c.memory.add = async () => {
+      throw new Error("You can add up to 8 of your own. Forget one to add another.");
+    };
+    mount(<Page />);
+    const field = screen.getByRole("textbox", { name: "Tell Rewise something about how you study" });
+    expect(field).toBeEnabled();
+    expect(field).toHaveAccessibleDescription("You've added 8 of your own. Forget one to add another.");
+    await user.type(field, "one more{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("You can add up to 8 of your own.");
+    expect(field).toHaveFocus();
+  });
+
   test("Forget everything asks first, lands on the safe choice, and can be kept or confirmed", async () => {
     const user = userEvent.setup();
     c.setMemory({ items: [note("a"), note("b")] });
-    mount(<MemorySheet onClose={() => undefined} />);
+    mount(<Page />);
     await user.click(screen.getByRole("button", { name: "Forget everything" }));
-    expect(screen.getByText("Forget all 2 memories? This can't be undone.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Forget all 2 memories? This can't be undone." })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Keep them" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Keep them" }));
     expect(screen.getByRole("button", { name: "Forget everything" })).toHaveFocus();
@@ -105,7 +157,9 @@ describe("MemorySheet", () => {
     await user.click(screen.getByRole("button", { name: "Forget everything" }));
     await user.click(screen.getByRole("button", { name: "Forget all" }));
     expect(c.calls.forgotAll).toBe(1);
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Nothing yet" })).toHaveFocus());
+    // The card goes with the memories; the page heading takes focus.
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "What Rewise knows about you" })).toHaveFocus());
+    expect(screen.queryByRole("heading", { name: "Forget everything" })).toBeNull();
   });
 });
 
@@ -145,31 +199,14 @@ describe("LearnedCard (end of a report)", () => {
   });
 });
 
-describe("the sheet outlives its card", () => {
-  test("switching memory off from the report's card hides the card but keeps the open sheet, focus inside it", async () => {
+describe("from the report", () => {
+  test("See everything Rewise knows closes the report onto the memory page", async () => {
     const user = userEvent.setup();
     c.setMemory({ items: [note("a", { sessionIds: ["s-now"] })], learning: { "s-now": "done" } });
     mount(<LearnedCard sessionId="s-now" />);
     await user.click(screen.getByRole("button", { name: "See everything Rewise knows" }));
-    const toggle = screen.getByRole("switch", { name: "Learn from my sessions" });
-    await user.click(toggle);
-    expect(screen.queryByRole("heading", { name: "What Rewise learned" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "What Rewise knows about you" })).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Learn from my sessions" })).toBe(toggle); // the same element: not rebuilt
-  });
-
-  test("a full set of your own keeps the field usable and focused; the refusal explains why", async () => {
-    const user = userEvent.setup();
-    c.setMemory({ items: Array.from({ length: 8 }, (_, i) => note(`t${i}`, { kind: "told", source: "student", sessionIds: [], text: `Mine ${i}` })) });
-    c.memory.add = async () => {
-      throw new Error("You can add up to 8 of your own. Forget one to add another.");
-    };
-    mount(<MemorySheet onClose={() => undefined} />);
-    const field = screen.getByRole("textbox", { name: "Tell Rewise something about how you study" });
-    expect(field).toBeEnabled();
-    await user.type(field, "one more{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("You can add up to 8 of your own.");
-    expect(field).toHaveFocus();
+    expect(c.calls.dispatch).toEqual([{ type: "CLOSE" }]);
+    expect(currentHomePage()).toBe("memory");
   });
 });
 
@@ -185,7 +222,7 @@ describe("on the report and home screens", () => {
     expect(screen.getByText("You name inputs and outputs.")).toBeInTheDocument();
   });
 
-  test("home shows a short memory card once there is a session, and opens the sheet", async () => {
+  test("home shows a short memory card once there is a session; it opens the memory page, and Back returns to it", async () => {
     const user = userEvent.setup();
     const rec: SessionRecord = { id: "s1", startedAt: 1, endedAt: 2, durationMs: 1, level: "class-10", status: "analysed", gaps: [], material: null, doubtCount: 0, title: "Photosynthesis" };
     c.setMemory({ items: [note("a", { text: "A." }), note("b", { text: "B." }), note("c", { text: "C." }), note("d", { text: "D." })] });
@@ -194,8 +231,12 @@ describe("on the report and home screens", () => {
     const card = (await screen.findByRole("heading", { name: "What Rewise knows about you" })).closest("section")!;
     expect(within(card).getByText("Rewise remembers 4 things about how you talk, explain and study.")).toBeInTheDocument();
     expect(within(card).queryAllByRole("listitem")).toHaveLength(0);
-    await user.click(within(card).getByRole("button", { name: "See what Rewise knows" }));
-    expect(screen.getByRole("dialog", { name: "What Rewise knows about you" })).toBeInTheDocument();
+    const open = within(card).getByRole("button", { name: "See what Rewise knows" });
+    await user.click(open);
+    expect(screen.getByRole("heading", { level: 1, name: "What Rewise knows about you" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "See what Rewise knows" })).toHaveFocus();
   });
 
   test("home leaves the card out on a first launch with no sessions and no memories", async () => {

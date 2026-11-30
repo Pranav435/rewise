@@ -6,7 +6,7 @@ import { useAccount, useAccountStore } from "../../account/store";
 import { useSessionController } from "../../session/context";
 import { announce } from "../announce";
 import { IconBack } from "../icons";
-import { MemorySheet } from "../memory/MemorySheet";
+import { MemorySummaryCard } from "../memory/MemoryCards";
 import { closeHomePage, openHomePage } from "../navigation";
 import { ThemeOptions } from "../ThemeButton";
 import { Avatar } from "./ProfilePage";
@@ -46,7 +46,6 @@ function GuestStudy() {
 export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeadingElement | null> }) {
   const account = useAccount();
   const store = useAccountStore();
-  const [memoryOpen, setMemoryOpen] = useState(false);
   const session = account?.mode === "signed-in" ? account.session : null;
   const profile = session?.profile;
 
@@ -75,7 +74,12 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
             </div>
             <p className="small muted">Your reports and what Rewise learns about you are saved to your account.</p>
             <div className="row">
-              <button type="button" className="btn btn--outline" onClick={() => openHomePage("profile")}>
+              <button
+                type="button"
+                className="btn btn--outline"
+                data-opens="profile"
+                onClick={() => openHomePage("profile", { returnHere: true })}
+              >
                 Your profile
               </button>
             </div>
@@ -116,7 +120,12 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
             </dl>
             <SyllabusStatus board={profile.board} level={profile.level} />
             <div className="row">
-              <button type="button" className="btn btn--outline" onClick={() => openHomePage("profile")}>
+              <button
+                type="button"
+                className="btn btn--outline"
+                data-opens="profile"
+                onClick={() => openHomePage("profile", { returnHere: true })}
+              >
                 Change in your profile
               </button>
             </div>
@@ -131,24 +140,14 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
         <ThemeOptions />
       </section>
 
-      <section className="card settings-card" aria-labelledby="set-memory-h">
-        <h2 id="set-memory-h">Memory</h2>
-        {session ? (
-          <>
-            <p className="small muted">
-              Rewise remembers how you talk, explain and study, so its help sounds more like you. You can see,
-              correct or turn this off.
-            </p>
-            <div className="row">
-              <button type="button" className="btn btn--outline" onClick={() => setMemoryOpen(true)}>
-                What Rewise knows about you
-              </button>
-            </div>
-          </>
-        ) : (
+      {account?.mode === "guest" ? (
+        <section className="card settings-card" aria-labelledby="set-memory-h">
+          <h2 id="set-memory-h">Memory</h2>
           <p className="small muted">Without an account Rewise doesn't remember anything about you between visits.</p>
-        )}
-      </section>
+        </section>
+      ) : (
+        <MemorySummaryCard title="Memory" />
+      )}
 
       <section className="card settings-card" aria-labelledby="set-privacy-h">
         <h2 id="set-privacy-h">Privacy</h2>
@@ -162,8 +161,6 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
             : "Without an account nothing leaves this phone except to be marked, and nothing is kept after you close Rewise."}
         </p>
       </section>
-
-      {memoryOpen && <MemorySheet onClose={() => setMemoryOpen(false)} />}
     </div>
   );
 }
