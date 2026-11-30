@@ -5,6 +5,7 @@
  */
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { MaterialAttachState, MemorySnapshot, SessionController } from "@shared/controller";
+import type { LibrarySnapshot } from "@shared/library";
 import type { SessionState } from "@shared/session";
 import type { SessionRecord } from "@shared/storage";
 
@@ -35,4 +36,10 @@ export function useMaterialState(): MaterialAttachState {
 export function useMemory(): MemorySnapshot {
   const controller = useSessionController();
   return useSyncExternalStore(controller.memory.subscribe, controller.memory.get, controller.memory.get);
+}
+
+/** How the student organises their sessions: categories, pins, their own names. */
+export function useLibrary(): LibrarySnapshot {
+  const controller = useSessionController();
+  return useSyncExternalStore(controller.library.subscribe, controller.library.get, controller.library.get);
 }

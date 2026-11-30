@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import { DEVICE_OWNER, type Memory } from "@shared/memory";
+import { EMPTY_LIBRARY, type SessionLibrary } from "@shared/library";
 import { createIdbRepository } from "./idb";
 
 const record = (id: string, over: Partial<SessionRecord> = {}): SessionRecord => ({
@@ -162,5 +163,43 @@ describe("memory store", () => {
     expect((await upgraded.getSettings()).level).toBe("class-9");
     await upgraded.writeMemories(DEVICE_OWNER, { put: [note("a")], remove: [] });
     expect(await upgraded.listMemories(DEVICE_OWNER)).toHaveLength(1);
+    expect(await upgraded.getLibrary(DEVICE_OWNER)).toEqual(EMPTY_LIBRARY);
+  });
+
+  it("upgrades a version 2 database in place: notes survive, and a library can be kept", async () => {
+    const factory = new IDBFactory();
+    await new Promise<void>((resolve, reject) => {
+      const req = factory.open("v2", 2);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        db.createObjectStore("sessions", { keyPath: "id" }).put(record("kept", { status: "analysed" }));
+        db.createObjectStore("segments", { keyPath: ["sessionId", "id"] }).createIndex("sessionId", "sessionId");
+        db.createObjectStore("reports", { keyPath: "sessionId" }).createIndex("savedAt", "savedAt");
+        db.createObjectStore("settings");
+        const memories = db.createObjectStore("memories", { keyPath: "id" });
+        memories.createIndex("owner", "owner");
+        memories.put({ ...note("a"), owner: DEVICE_OWNER });
+        db.createObjectStore("memory-prefs");
+      };
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    const upgraded = createIdbRepository(factory, "v2");
+    expect(await upgraded.listMemories(DEVICE_OWNER)).toHaveLength(1);
+    const library: SessionLibrary = { ...EMPTY_LIBRARY, categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { kept: "c1" }, updatedAt: 2 };
+    await upgraded.saveLibrary(DEVICE_OWNER, library);
+    expect(await upgraded.getLibrary(DEVICE_OWNER)).toEqual(library);
+  });
+
+  it("keeps one library per owner, and does not trust a stored copy that breaks the contract", async () => {
+    const mine: SessionLibrary = { ...EMPTY_LIBRARY, pinned: { s1: 5 }, names: { s1: "Before the test" }, updatedAt: 5 };
+    await repo.saveLibrary("user:a", mine);
+    expect(await repo.getLibrary("user:a")).toEqual(mine);
+    expect(await repo.getLibrary("user:b")).toEqual(EMPTY_LIBRARY);
+    await repo.saveLibrary("user:b", { ...mine, categories: [{ id: "", name: "", createdAt: 0 }] } as SessionLibrary);
+    expect(await repo.getLibrary("user:b")).toEqual(EMPTY_LIBRARY);
   });
 });

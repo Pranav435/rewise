@@ -1,9 +1,10 @@
 import { expect, test } from "./helpers/test";
 import { onboard } from "./helpers/steps";
 
-test("home page shows the Rewise heading", async ({ page }) => {
+test("home opens on the student's sessions", async ({ page }) => {
   await onboard(page);
-  await expect(page.getByRole("heading", { name: /rewise/i })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Your sessions" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session" })).toBeVisible();
 });
 
 test("GET /api/health", async ({ request }) => {

@@ -675,12 +675,12 @@ button.tool:active { background: var(--raised); }
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
 
 /* ---------- screen change: opacity fade-in on mount (screen and state always change together) ---------- */
-.screen, .session__inner, .ws { animation: screen-in var(--dur-base) var(--ease-out); }
+.screen, .session__inner, .ws, .page { animation: screen-in var(--dur-base) var(--ease-out); }
 @keyframes screen-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---------- stack-style screen transitions (View Transitions; direction from html[data-nav]) ---------- */
 @media (prefers-reduced-motion: no-preference) {
-  html[data-nav] .screen, html[data-nav] .session__inner, html[data-nav] .ws { animation: none; }
+  html[data-nav] .screen, html[data-nav] .session__inner, html[data-nav] .ws, html[data-nav] .page { animation: none; }
   html[data-nav]::view-transition-old(root),
   html[data-nav]::view-transition-new(root) { animation-duration: 280ms; animation-timing-function: var(--ease-out); animation-fill-mode: both; mix-blend-mode: normal; }
   html[data-nav="forward"]::view-transition-old(root) { animation-name: vt-out-left; }
@@ -777,8 +777,117 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 /* Its height is reserved inline (SessionList) so a row does not jump when its band names arrive. */
 .session-row__bands { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; align-items: center; margin-top: var(--space-1); }
 .session-row__note { font-size: var(--text-sm); color: var(--text-muted); overflow-wrap: anywhere; }
-.session-row__delete { flex: none; align-self: flex-start; margin: var(--space-2) var(--space-2) 0 0; }
+.session-row__more { flex: none; align-self: flex-start; margin: var(--space-2) var(--space-2) 0 0; }
 .practice__item, .practice__answer, .practice__item p, .kp__gap { overflow-wrap: anywhere; }
+
+/* ---------- pages: the student's sessions and the account pages (PageShell) ---------- */
+.page { min-height: 100dvh; display: flex; flex-direction: column; }
+.page-top {
+  display: flex;
+  flex-wrap: wrap; /* at large text sizes the controls drop under the name instead of running off-screen */
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  min-height: 3.5rem;
+  padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-2), env(safe-area-inset-right)) var(--space-2)
+    var(--gutter);
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.page-top__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1); margin-left: auto; min-width: 0; }
+.page-main {
+  flex: 1;
+  width: 100%;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: var(--space-5) max(1rem, env(safe-area-inset-right)) var(--space-8) var(--gutter);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.page--wide .page-main { max-width: 64rem; }
+@media (min-width: 64rem) {
+  .page-top { min-height: 4rem; padding-inline: var(--space-6); }
+  .page-main { padding-top: var(--space-7); }
+}
+
+/* The library: where the app opens. Groups of session cards under quiet headings. */
+.library { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+.library__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-4); }
+.library__head h1 { min-width: 0; }
+.library__new { gap: var(--space-2); }
+@media (max-width: 39.99rem) { .library__new { width: 100%; min-height: var(--tap-primary); } }
+.library__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); margin-top: calc(-1 * var(--space-2)); }
+.library__count { font-size: var(--text-sm); color: var(--text-muted); }
+.library__add { gap: var(--space-2); margin-right: calc(-1 * var(--space-3)); }
+.library__empty h2 { font-size: var(--text-base); }
+.library-group { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.library-group__head { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; min-height: var(--tap); border-bottom: 1px solid var(--line); }
+.library-group__title { font-size: var(--text-base); min-width: 0; overflow-wrap: anywhere; }
+.library-group__count { font-size: var(--text-sm); color: var(--text-muted); white-space: nowrap; }
+.library-group__more { margin-left: auto; margin-right: calc(-1 * var(--space-3)); }
+.library-group__empty { font-size: var(--text-sm); color: var(--text-muted); }
+.back-btn { gap: var(--space-2); margin-left: calc(-1 * var(--space-3)); }
+
+/* A row's or a category's ⋯ menu (Menu.tsx): a small floating list under its button. */
+.menu {
+  position: fixed;
+  z-index: 45;
+  min-width: 13rem;
+  max-width: calc(100vw - 1rem);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--line);
+}
+.menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  padding: 0 var(--space-4) 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.menu__item:focus { outline: none; }
+.menu__item:focus-visible { background: var(--raised); box-shadow: inset 0 0 0 2px var(--accent); }
+@media (hover: hover) { .menu__item:hover { background: var(--raised); } }
+.menu__icon { display: grid; place-items: center; color: var(--text-2); }
+.menu__item--danger, .menu__item--danger .menu__icon { color: var(--wrong); }
+
+/* Choosing a category in a sheet: one row per choice, the current one marked. */
+.pick-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.pick {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.pick[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--ink); background: var(--accent-soft); }
+.pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .pick:hover { background: var(--raised); } }
+.pick__name { min-width: 0; overflow-wrap: anywhere; }
+.pick__here { display: grid; place-items: center; color: var(--accent); }
 
 /* ---------- memory: what Rewise knows about you (home and report cards; the page is a settings page) ---------- */
 .memory-card { gap: var(--space-4); }
@@ -959,6 +1068,7 @@ h1, h2, h3, .card__title, .session-row__title, .meta--topics {
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .field__control:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field__error { font-size: var(--text-sm); color: var(--wrong); overflow-wrap: anywhere; }
 .field__control[aria-invalid="true"] { border-color: var(--wrong); }
 select.field__control {
   appearance: none;
@@ -1056,4 +1166,6 @@ select.field__control {
 @media (forced-colors: active) {
   .segmented__item[aria-pressed="true"] { outline: 2px solid CanvasText; }
   .avatar { border: 1px solid CanvasText; }
+  .menu { border: 1px solid CanvasText; }
+  .pick[aria-current="true"] { outline: 2px solid CanvasText; }
 }

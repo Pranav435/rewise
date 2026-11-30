@@ -1,5 +1,6 @@
 /**
- * Accounts: sign-in, the student's profile, and what a signed-in account keeps (reports and memory, synced).
+ * Accounts: sign-in, the student's profile, and what a signed-in account keeps (reports, memory and how the sessions
+ * are organised, synced).
  * Shared by the Worker (src/server/accounts) and the phone (src/client/account). Every body is validated with
  * these schemas on both sides.
  *
@@ -9,6 +10,7 @@ import { z } from "zod";
 import { LevelSchema } from "./level";
 import { ReportSchema } from "./report";
 import { MemorySchema, type MemoryPrefs } from "./memory";
+import { SessionLibrarySchema } from "./library";
 
 const MemoryPrefsSchema: z.ZodType<MemoryPrefs> = z.object({ enabled: z.boolean() });
 
@@ -162,6 +164,10 @@ export const SyncedMemorySchema = z.object({
 });
 export type SyncedMemory = z.infer<typeof SyncedMemorySchema>;
 
+/** How the student organises their sessions (src/shared/library.ts), as one document (last write wins). */
+export const SyncedLibrarySchema = SessionLibrarySchema;
+export type SyncedLibrary = z.infer<typeof SyncedLibrarySchema>;
+
 // ---------------------------------------------------------------- routes
 
 export const ACCOUNT_ROUTES = {
@@ -178,5 +184,6 @@ export const ACCOUNT_ROUTES = {
   reports: "/api/sync/reports",
   report: (sessionId: string) => `/api/sync/reports/${encodeURIComponent(sessionId)}`,
   memory: "/api/sync/memory",
+  library: "/api/sync/library",
   syllabus: "/api/syllabus",
 } as const;

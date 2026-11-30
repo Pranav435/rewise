@@ -1,50 +1,40 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ConfigResponse } from "@shared/api";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
-import type { Settings, SessionRecord } from "@shared/storage";
+import type { Settings } from "@shared/storage";
 import { useAccount, useAccountStore } from "../account/store";
-import { useMaterialState, useMemory, useOrphan, useSessionController } from "../session/context";
+import { useMaterialState, useOrphan, useSessionController } from "../session/context";
 import { Avatar, ProfilePage } from "./account/ProfilePage";
 import { SettingsPage } from "./account/SettingsPage";
-import { MemoryCard } from "./memory/MemoryCards";
 import { MemoryPage } from "./memory/MemoryPage";
-import {
-  IconBack,
-  IconChevron,
-  IconMarked,
-  IconMic,
-  IconMissed,
-  IconSettings,
-  IconPractice,
-  IconSolid,
-  IconWrong,
-} from "./icons";
+import { IconBack, IconChevron, IconMarked, IconMic, IconPractice, IconSettings } from "./icons";
 import {
   closeHomePage,
-  closeHomeSubview,
+  closeNewSession,
   currentHomePage,
+  currentHomeView,
   homePageArrival,
-  isHomeSubviewOpen,
   openHomePage,
-  openHomeSubview,
+  openNewSession,
   subscribeHomeSubview,
   type HomePage,
+  type HomeView,
 } from "./navigation";
-import { SessionRows } from "./history/SessionList";
-import { useDeleteSession } from "./history/useDeleteSession";
-import { useSessionHistory } from "./history/useSessionHistory";
-import { UpdateReady } from "./install/UpdateReady";
+import { LibraryPage } from "./library/LibraryPage";
+import { PageShell } from "./PageShell";
 import { NotesPanel } from "./workspace/NotesPanel";
 import { ToolsPanel } from "./workspace/ToolsPanel";
 import { LogoMark, Workspace, useWorkspace } from "./workspace/Workspace";
 
 /**
- * index.html paints a static copy of this screen's first frame (#shell-note is its privacy note, hidden by an
- * inline script once the student has dismissed it). The flag below lets React's first frame and the shell agree
- * before IndexedDB answers, so nothing shifts when React takes over. Anything that waits on IndexedDB (the class
- * chip, the sample preview, the sessions list) renders where it cannot push the shell's content down.
+ * Home: where the app opens. Three places, one at a time (src/client/ui/navigation.ts):
+ *  - the student's sessions (the library: LibraryPage), where the app opens;
+ *  - a new session being set up (the workspace: Start, notes, study tools), opened with New session;
+ *  - an account page over either (profile, settings, what Rewise knows).
+ * index.html paints a static copy of the sessions page's first frame (#shell-note is its privacy note, hidden by an
+ * inline script once the student has dismissed it). Anything that waits on IndexedDB renders where it cannot push the
+ * shell's content down.
  */
-const HOME_ROWS = 3;
 const NOTE_SEEN_KEY = "rewise:privacy-note-seen";
 function rememberNoteSeen(): void {
   try {
@@ -54,7 +44,12 @@ function rememberNoteSeen(): void {
   }
 }
 
-/** The main area back at its top: on wide screens its panel scrolls, on phones the page does. */
+/** The "Start session" app shortcut opens /?start=1: home opens on a new session. A tap is still needed for audio. */
+export function readStartIntent(): boolean {
+  return new URLSearchParams(window.location.search).get("start") === "1";
+}
+
+/** The main area back at its top: on wide screens the workspace panel scrolls, elsewhere the page does. */
 function scrollMainToTop(): void {
   const panel = document.querySelector<HTMLElement>(".ws-panel--main");
   if (panel) panel.scrollTop = 0;
@@ -127,7 +122,7 @@ const STEPS = [
   { Icon: IconMarked, title: "Get marked", desc: "See what was solid and what to fix" },
 ];
 
-/** The three real steps of a session, as one list inside the home card. index.html paints the same list. */
+/** The three real steps of a session, as one list inside the new session's card. */
 function Steps() {
   return (
     <ol className="how" aria-label="How a session works">
@@ -143,37 +138,6 @@ function Steps() {
         </li>
       ))}
     </ol>
-  );
-}
-
-/** Before any session: a small live preview of the bundled sample report. */
-function SamplePreview({ onOpen }: { onOpen: () => void }) {
-  return (
-    <button type="button" className="preview-card" aria-label="See a sample report" onClick={onOpen}>
-      <span className="preview-card__kicker">Sample report</span>
-      <span className="preview-card__title">Photosynthesis</span>
-      <span className="preview-card__band band--1">
-        <span className="band-pill">Getting there</span>
-        <span className="bar">
-          <span className="bar__fill preview-card__fill" />
-        </span>
-      </span>
-      <span className="preview-card__marks">
-        <span className="preview-mark preview-mark--solid">
-          <IconSolid />
-          Glucose from carbon dioxide and water
-        </span>
-        <span className="preview-mark preview-mark--missed">
-          <IconMissed />
-          What chlorophyll does
-        </span>
-        <span className="preview-mark preview-mark--wrong">
-          <IconWrong />
-          Where the oxygen leaves the plant
-        </span>
-      </span>
-      <span className="preview-card__cta">See a sample report</span>
-    </button>
   );
 }
 
@@ -216,6 +180,8 @@ function StartBar({
   );
 }
 
+type Place = HomeView | HomePage;
+
 export default function HomeScreen() {
   const controller = useSessionController();
   const orphan = useOrphan();
@@ -229,26 +195,18 @@ export default function HomeScreen() {
     () => document.getElementById("shell-note") !== null && !document.documentElement.classList.contains("note-seen"),
   );
   const showNote = settings ? !settings.privacyNoteSeen : shellNote;
+  /** The current place's h1: the sessions heading, the new session's question, or a page's title. */
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const sessionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const page = useSyncExternalStore(subscribeHomeSubview, currentHomePage, () => null);
-  const allView = page === "sessions";
-  const wasPage = useRef<HomePage | null>(page);
-  const pageHeadingRef = useRef<HTMLHeadingElement>(null);
+  const view = useSyncExternalStore(subscribeHomeSubview, currentHomeView, () => "library" as const);
+  const place: Place = page ?? view;
+  const wasPlace = useRef<Place>(place);
   const account = useAccount();
   const accounts = useAccountStore();
   const session = account?.mode === "signed-in" ? account.session : null;
   const guest = account?.mode === "guest";
-  const history = useSessionHistory(allView ? Infinity : HOME_ROWS);
-  const sessions = history.sessions;
-  const del = useDeleteSession(history.refresh, () => {
-    const el = sessionsHeadingRef.current ?? headingRef.current;
-    el?.focus({ preventScroll: true });
-  });
   const startRef = useRef<HTMLButtonElement>(null);
-  const memory = useMemory();
-  // The "Start session" app shortcut opens /?start=1. A tap is still needed: audio needs a gesture.
-  const [startIntent] = useState(() => new URLSearchParams(window.location.search).get("start") === "1");
+  const [startIntent] = useState(readStartIntent);
 
   useEffect(() => {
     let live = true;
@@ -275,18 +233,34 @@ export default function HomeScreen() {
     return () => window.clearInterval(id);
   }, [controller, config]);
 
+  // On arrival: Start when the shortcut asked for it, else the heading of wherever home opened.
   useEffect(() => {
-    const target = isHomeSubviewOpen()
-      ? sessionsHeadingRef.current
-      : currentHomePage()
-        ? pageHeadingRef.current
-      : startIntent
-        ? startRef.current
-        : headingRef.current;
+    const target = startIntent && !currentHomePage() && currentHomeView() === "new" ? startRef.current : headingRef.current;
     // Arriving straight on a page (from the report's "See everything Rewise knows"): it starts at its top.
     if (currentHomePage()) scrollMainToTop();
     target?.focus({ preventScroll: true });
   }, [startIntent]);
+
+  // Focus: opening a page or view lands on its heading. Back lands on the control that opened the one just left (each
+  // carries data-opens), in the page it was opened from or on the view; failing that, on the heading.
+  useEffect(() => {
+    const was = wasPlace.current;
+    wasPlace.current = place;
+    if (place === was) return;
+    const back = homePageArrival() === "back";
+    const scope = page ? (headingRef.current?.closest(".settings-page") ?? document) : document;
+    const opener = back ? scope.querySelector<HTMLElement>(`[data-opens="${was}"]`) : null;
+    // A place starts at its top; coming back, the opener is brought into view (clear of the Start bar).
+    if (opener && !opener.closest(".ws-top, .page-top")) opener.scrollIntoView?.({ block: "center" });
+    else scrollMainToTop();
+    (opener ?? headingRef.current)?.focus({ preventScroll: true });
+  }, [place, page]);
+
+  // The profile is for an account, and memory for anyone Rewise may remember; a guest (or someone signed out
+  // elsewhere) has nothing to show there.
+  useEffect(() => {
+    if ((page === "profile" && !session) || (page === "memory" && guest)) closeHomePage();
+  }, [page, session, guest]);
 
   const kept: Kept = session ? "account" : guest ? "nothing" : "phone";
   const level = settings?.level ?? null;
@@ -298,38 +272,6 @@ export default function HomeScreen() {
     setSettings((s) => (s ? { ...s, privacyNoteSeen: true } : s));
     await controller.settings.save({ privacyNoteSeen: true });
   }
-
-  async function openSession(session: SessionRecord) {
-    const r = await controller.history.getReport(session.id);
-    if (r) controller.dispatch({ type: "OPEN_REPORT", report: r });
-  }
-
-  // Focus: opening a page lands on its heading. Back lands on the control that opened the page just left (each
-  // carries data-opens), on home or in the page it was opened from; failing that, on the heading.
-  useEffect(() => {
-    const was = wasPage.current;
-    wasPage.current = page;
-    if (page === was) return;
-    const back = page === null || homePageArrival() === "back";
-    const scope = page ? pageHeadingRef.current?.closest(".settings-page") : document;
-    const opener = back && was ? scope?.querySelector<HTMLElement>(`[data-opens="${was}"]`) : null;
-    // A page starts at its top; coming back, the opener is brought into view (clear of the Start bar).
-    if (opener?.closest(".ws-panel--main")) opener.scrollIntoView?.({ block: "center" });
-    else scrollMainToTop();
-    const heading = page === "sessions" ? sessionsHeadingRef : page ? pageHeadingRef : headingRef;
-    (opener ?? heading.current)?.focus({ preventScroll: true });
-  }, [page]);
-
-  // The profile is for an account, and memory for anyone Rewise may remember; a guest (or someone signed out
-  // elsewhere) has nothing to show there.
-  useEffect(() => {
-    if ((page === "profile" && !session) || (page === "memory" && guest)) closeHomePage();
-  }, [page, session, guest]);
-
-  // Deleting the last session while in the full list: nothing left to show, go home.
-  useEffect(() => {
-    if (allView && sessions && sessions.length === 0) closeHomeSubview();
-  }, [allView, sessions]);
 
   if (pickingLevel) {
     return (
@@ -345,16 +287,6 @@ export default function HomeScreen() {
       </main>
     );
   }
-
-  const classChip = level && (
-    <button type="button" className="btn class-chip" onClick={() => setEditingLevel(true)}>
-      <span className="class-chip__face">
-        {LEVEL_LABELS[level]}
-        <span className="visually-hidden">. Change class</span>
-        <IconChevron />
-      </span>
-    </button>
-  );
 
   // Accounts wired (the app, not component tests): Settings and the profile or Sign in sit in the top bar, and
   // the theme moves into Settings so the bar fits a phone.
@@ -387,38 +319,81 @@ export default function HomeScreen() {
     </>
   );
 
-  const main = page === "settings" ? (
-    <SettingsPage headingRef={pageHeadingRef} />
-  ) : page === "profile" && session ? (
-    <ProfilePage session={session} headingRef={pageHeadingRef} />
-  ) : page === "memory" && !guest ? (
-    <MemoryPage headingRef={pageHeadingRef} />
-  ) : allView ? (
-    <div className="ws-main">
-      <div className="subview-head">
-        <button type="button" className="btn btn--quiet" onClick={closeHomeSubview}>
-          <IconBack />
-          Back
-        </button>
-      </div>
-      <section aria-labelledby="sessions-heading" className="sessions">
-        <h1 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
-          Your sessions
-        </h1>
-        {sessions && (
-          <SessionRows
-            sessions={sessions}
-            reports={history.reports}
-            now={history.now}
-            onOpen={(s) => void openSession(s)}
-            onDelete={del.request}
-            onVisible={history.request}
-          />
-        )}
-      </section>
-    </div>
-  ) : (
-    <div className="ws-main">
+  const accountPage =
+    page === "settings" ? (
+      <SettingsPage headingRef={headingRef} />
+    ) : page === "profile" && session ? (
+      <ProfilePage session={session} headingRef={headingRef} />
+    ) : page === "memory" && !guest ? (
+      <MemoryPage headingRef={headingRef} />
+    ) : null;
+
+  if (accountPage) {
+    return (
+      <PageShell actions={accountActions} themeButton={!account}>
+        {accountPage}
+      </PageShell>
+    );
+  }
+
+  if (view === "new") {
+    const classChip = level && (
+      <button type="button" className="btn class-chip" onClick={() => setEditingLevel(true)}>
+        <span className="class-chip__face">
+          {LEVEL_LABELS[level]}
+          <span className="visually-hidden">. Change class</span>
+          <IconChevron />
+        </span>
+      </button>
+    );
+    return (
+      <Workspace
+        className="ws--home"
+        brand={
+          <button type="button" className="btn btn--quiet back-btn" aria-label="Back to your sessions" onClick={closeNewSession}>
+            <IconBack />
+            Sessions
+          </button>
+        }
+        actions={
+          <>
+            {classChip}
+            {accountActions}
+          </>
+        }
+        themeButton={!account}
+        main={
+          <div className="ws-main">
+            <section className="hero-card" aria-labelledby="hero-h">
+              <h1 id="hero-h" ref={headingRef} tabIndex={-1} className="hero-card__title">
+                What are you explaining today?
+              </h1>
+              <p className="hero-card__lede">
+                Speak in English, Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada, mixed however you talk.
+                Rewise listens, then marks what you know and where the gaps are.
+              </p>
+              <Steps />
+              {/* Last in the card, so its late arrival pushes nothing above it. */}
+              {config?.speech === "mock" && <p className="demo-chip">Demo mode: speech is simulated</p>}
+              {config?.speech === "live" && config.analysis === "mock" && (
+                <p className="demo-chip">Demo mode: reports are examples</p>
+              )}
+            </section>
+          </div>
+        }
+        mainLabel="Session"
+        mainIcon={<IconMic />}
+        notes={<NotesPanel mode="home" />}
+        tools={<ToolsPanel report={null} />}
+        dock={<StartBar startIntent={startIntent} startRef={startRef} />}
+        dockOnAllTabs
+        followMaterial="home"
+      />
+    );
+  }
+
+  const notices = (
+    <>
       {showNote && <PrivacyNote onDismiss={dismissNote} kept={kept} />}
       {guest && <GuestCard onSignIn={() => accounts?.leaveGuest()} />}
       {orphan && (
@@ -437,85 +412,13 @@ export default function HomeScreen() {
           </div>
         </section>
       )}
-      <section className="hero-card" aria-labelledby="hero-h">
-        <h2 id="hero-h" className="hero-card__title">
-          What are you explaining today?
-        </h2>
-        <p className="hero-card__lede">
-          Speak in English, Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada, mixed however you talk. Rewise listens, then marks what you know and where the gaps are.
-        </p>
-        <Steps />
-        {/* Last in the card, so its late arrival pushes nothing above it. */}
-        {config?.speech === "mock" && <p className="demo-chip">Demo mode: speech is simulated</p>}
-        {config?.speech === "live" && config.analysis === "mock" && (
-          <p className="demo-chip">Demo mode: reports are examples</p>
-        )}
-      </section>
-      {/* Rendered once IndexedDB answers, below the shell's content, so nothing above it shifts. */}
-      {sessions && sessions.length === 0 && <SamplePreview onOpen={() => controller.openSampleReport()} />}
-      {/* After the first session (or once there are notes), so first launch stays short. Never for a guest:
-          Rewise remembers nothing without an account. */}
-      <MemoryCard visible={!guest && memory.loaded && ((!!sessions && sessions.length > 0) || memory.items.length > 0)} />
-      <UpdateReady />
-    </div>
+    </>
   );
 
-  const recents =
-    !page && sessions && sessions.length > 0 ? (
-      <section aria-labelledby="sessions-heading" className="sessions">
-        <h2 id="sessions-heading" ref={sessionsHeadingRef} tabIndex={-1}>
-          Your sessions
-        </h2>
-        <SessionRows
-          sessions={sessions.slice(0, HOME_ROWS)}
-          reports={history.reports}
-          now={history.now}
-          onOpen={(s) => void openSession(s)}
-          onDelete={del.request}
-        />
-        {sessions.length > HOME_ROWS && (
-          <button type="button" className="btn btn--outline btn--block" data-opens="sessions" onClick={openHomeSubview}>
-            See all sessions
-          </button>
-        )}
-      </section>
-    ) : undefined;
-
   return (
-    <>
-      <Workspace
-        className="ws--home"
-        brand={
-          <span className="brand">
-            <LogoMark />
-            {page ? (
-              <span className="brand__name">Rewise</span>
-            ) : (
-              <h1 className="brand__name" ref={headingRef} tabIndex={-1}>
-                Rewise
-              </h1>
-            )}
-          </span>
-        }
-        actions={
-          <>
-            {classChip}
-            {accountActions}
-          </>
-        }
-        themeButton={!account}
-        main={main}
-        mainLabel="Session"
-        mainIcon={<IconMic />}
-        notes={<NotesPanel mode="home" />}
-        tools={<ToolsPanel report={null} />}
-        recents={recents}
-        dock={page ? undefined : <StartBar startIntent={startIntent} startRef={startRef} />}
-        dockOnAllTabs
-        followMaterial="home"
-      />
-      {del.sheet}
-    </>
+    <PageShell actions={accountActions} themeButton={!account} wide>
+      <LibraryPage headingRef={headingRef} notices={notices} organise={!guest} guest={guest} onNew={openNewSession} />
+    </PageShell>
   );
 }
 

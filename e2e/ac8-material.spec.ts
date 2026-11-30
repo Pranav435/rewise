@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib";
 import { expect, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard, startButton, startSession, stopSession, waitForReport } from "./helpers/steps";
+import { onboard, openNewSession, startButton, startSession, stopSession, waitForReport } from "./helpers/steps";
 
 const PDF = "fixtures/material/elodea-lab-notes.pdf";
 const fileInput = (page: Page) => page.locator('input[type="file"]');
@@ -45,6 +45,7 @@ function makePng(w: number, h: number): Buffer {
 
 test("AC8a: PDF material reaches /api/analyse and is reflected in the report", async ({ page }) => {
   await onboard(page, "/?fixture=g11-elodea-material&speech=fast");
+  await openNewSession(page);
   await fileInput(page).setInputFiles(PDF);
   await expect(page.getByText("Notes attached")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("elodea-lab-notes.pdf").first()).toBeVisible();
@@ -82,6 +83,7 @@ test("AC8b: large image is downscaled to <= 2000px JPEG before upload", async ({
     };
   });
   await onboard(page);
+  await openNewSession(page);
   const matReq = page.waitForRequest((r) => r.url().includes("/api/material") && r.method() === "POST");
   await fileInput(page).setInputFiles({ name: "elodea-notes-photo.png", mimeType: "image/png", buffer: makePng(2400, 1200) });
   await matReq;
@@ -95,6 +97,7 @@ test("AC8b: large image is downscaled to <= 2000px JPEG before upload", async ({
 
 test("AC8c: oversized PDF shows a plain error, no crash, Start still works", async ({ page }) => {
   await onboard(page, "/?speech=fast");
+  await openNewSession(page);
   let uploaded = false;
   page.on("request", (r) => {
     if (r.url().includes("/api/material")) uploaded = true;

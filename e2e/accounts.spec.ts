@@ -11,8 +11,8 @@ test("accounts: without an account the report says it isn't saved, and it is gon
   await expect(page.getByRole("heading", { name: "This report isn't saved" })).toBeVisible();
   await page.getByRole("button", { name: "Done" }).click();
   await page.reload();
-  await expect(page.getByRole("button", { name: "Start session" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Your sessions" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Your first session starts here" })).toBeVisible();
+  await expect(page.locator("li[data-session-id]")).toHaveCount(0);
 });
 
 test("accounts: Google waits for its keys; email sign-up, profile, sign out and back in", async ({ page }) => {

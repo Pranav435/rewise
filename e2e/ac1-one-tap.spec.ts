@@ -1,12 +1,12 @@
 import { AUDIO_CLOCK_DEAD, expect, test } from "./helpers/test";
-import { onboard, startButton } from "./helpers/steps";
+import { onboard, openNewSession, startButton } from "./helpers/steps";
 
 test("AC1: capture starts within 1 s of the Start tap", async ({ page, audioClockAlive }) => {
   test.skip(!audioClockAlive, AUDIO_CLOCK_DEAD);
   await onboard(page, "/?speech=fast");
   // Warm-up load: second visit has the app code and settings cached.
   await page.goto("/?speech=fast");
-  await expect(startButton(page)).toBeVisible();
+  await openNewSession(page);
   await startButton(page).click();
   const delta = await page
     .waitForFunction(

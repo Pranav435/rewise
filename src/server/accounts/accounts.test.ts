@@ -228,6 +228,40 @@ describe("sync", () => {
     expect(((await (await c.send("PUT", "/api/sync/memory", older)).json()) as { memory: { updatedAt: number } }).memory.updatedAt).toBe(20);
     expect(((await (await c.send("GET", "/api/sync/memory")).json()) as { memory: { prefs: { enabled: boolean } } }).memory.prefs.enabled).toBe(true);
   });
+
+  it("library: how the sessions are organised follows the account; the newer copy wins; never another account's", async () => {
+    const { app } = setup();
+    const c = client(app);
+    await c.send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
+    expect(((await (await c.send("GET", "/api/sync/library")).json()) as { library: unknown }).library).toBeNull();
+
+    const newer = { categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { s1: "c1" }, pinned: { s2: 3 }, names: { s1: "Before the test" }, updatedAt: 20 };
+    const older = { ...newer, categories: [], placements: {}, updatedAt: 10 };
+    expect(((await (await c.send("PUT", "/api/sync/library", newer)).json()) as { library: { updatedAt: number } }).library.updatedAt).toBe(20);
+    expect(((await (await c.send("PUT", "/api/sync/library", older)).json()) as { library: { updatedAt: number } }).library.updatedAt).toBe(20);
+    expect(((await (await c.send("GET", "/api/sync/library")).json()) as { library: unknown }).library).toEqual(newer);
+
+    // A broken document is refused: a nameless category, a name too long for a session.
+    expect((await c.send("PUT", "/api/sync/library", { ...newer, categories: [{ id: "c1", name: " ", createdAt: 1 }], updatedAt: 30 })).status).toBe(400);
+    expect((await c.send("PUT", "/api/sync/library", { ...newer, names: { s1: "x".repeat(81) }, updatedAt: 30 })).status).toBe(400);
+
+    const b = client(app);
+    await b.send("POST", "/api/auth/signup", { name: "B", email: "b@b.co", password: "longenough" });
+    expect(((await (await b.send("GET", "/api/sync/library")).json()) as { library: unknown }).library).toBeNull();
+    expect((await client(app).send("GET", "/api/sync/library")).status).toBe(401);
+    expect((await client(app).send("PUT", "/api/sync/library", newer)).status).toBe(401);
+  });
+
+  it("deleting the account removes its library too", async () => {
+    const { app, store } = setup();
+    const c = client(app);
+    const res = await c.send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
+    const id = AccountSessionSchema.parse(((await res.json()) as { session: unknown }).session).user.id;
+    await c.send("PUT", "/api/sync/library", { categories: [], placements: {}, pinned: { s1: 1 }, names: {}, updatedAt: 1 });
+    expect(await store.getLibrary(id)).not.toBeNull();
+    expect((await c.send("DELETE", "/api/account")).status).toBe(200);
+    expect(await store.getLibrary(id)).toBeNull();
+  });
 });
 
 describe("Google", () => {

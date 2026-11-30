@@ -20,7 +20,15 @@ import {
   type SessionEvent,
   type SessionState,
 } from "@shared/session";
-import { DEFAULT_SETTINGS, type MemoryRepository, type SessionRecord, type Settings, type StudyRepository } from "@shared/storage";
+import {
+  DEFAULT_SETTINGS,
+  type LibraryRepository,
+  type MemoryRepository,
+  type SessionRecord,
+  type Settings,
+  type StudyRepository,
+} from "@shared/storage";
+import { EMPTY_LIBRARY, type SessionLibrary } from "@shared/library";
 import { MIN_PROFILE_WORDS } from "@shared/language";
 import { joinTranscript } from "@shared/segment";
 import { languageProfile } from "../../core/language";
@@ -34,6 +42,7 @@ import { sessionReducer } from "./reducer";
 import { SAMPLE_RECAP_SPEECH_FILE, sampleResourceFile } from "./sample-resources";
 import { splitParagraphs } from "../audio/recap-player";
 import { createMemoryEngine } from "./memory";
+import { createLibraryEngine } from "./library";
 import { DEVICE_OWNER } from "@shared/memory";
 import type { BoardId, SpeakingLanguage, SyncedReport, SyncedReportMeta } from "@shared/account";
 
@@ -41,6 +50,11 @@ export interface EngineDeps {
   repo: StudyRepository;
   /** Notes about the student (memory). The browser passes the same IndexedDB repository as `repo`. */
   memories: MemoryRepository;
+  /**
+   * How the student organises their sessions (the library). The browser passes the IndexedDB repository (wrapped to
+   * sync when signed in). Absent: kept in memory for this run only.
+   */
+  library?: LibraryRepository;
   api: ApiClient;
   createCapture(options: CaptureOptions): Capture;
   createSpeech(kind: "deepgram" | "fake", options?: { language: SpeakingLanguage | null }): SpeechProvider;
@@ -165,6 +179,15 @@ async function* withIdleTimeout<T>(
   }
 }
 
+/** A library kept for this run only, when EngineDeps has no library repository. */
+function runOnlyLibrary(): LibraryRepository {
+  const kept = new Map<string, SessionLibrary>();
+  return {
+    getLibrary: async (owner) => kept.get(owner) ?? EMPTY_LIBRARY,
+    saveLibrary: async (owner, value) => void kept.set(owner, value),
+  };
+}
+
 const SETTINGS_MIRROR_KEY = "rewise:settings-mirror";
 function readSettingsMirror(): Partial<Settings> | null {
   try {
@@ -244,6 +267,14 @@ export function createSessionController(deps: EngineDeps): EngineController {
   });
   const owner = deps.account?.owner ?? DEVICE_OWNER;
   const keepHistory = deps.account?.keepHistory !== false;
+  const library = createLibraryEngine({
+    repo: deps.library ?? runOnlyLibrary(),
+    owner,
+    keepNothing: !keepHistory,
+    now: () => deps.clock.now(),
+    randomId: () => deps.randomId(),
+    log: (message, error) => deps.log(message, error),
+  });
   const ownedBy = (r: SessionRecord): boolean => (r.owner ?? DEVICE_OWNER) === owner;
   /** The student's board as a request field, when they chose one. */
   const curriculum = (): { curriculum?: { board: BoardId } } => (settings.board ? { curriculum: { board: settings.board } } : {});
@@ -1108,6 +1139,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           await writeChain;
           await deps.repo.deleteSession(id);
           await memory.forgetSession(id);
+          await library.forgetSession(id);
           void deleteRemote(id);
         } catch (e) {
           deleted.delete(id); // still stored: background analysis may use it again
@@ -1180,6 +1212,17 @@ export function createSessionController(deps: EngineDeps): EngineController {
       forget: memory.forget,
       forgetAll: memory.forgetAll,
       earlierResults: memory.earlierResults,
+    },
+
+    library: {
+      get: library.get,
+      subscribe: library.subscribe,
+      addCategory: library.addCategory,
+      renameCategory: library.renameCategory,
+      deleteCategory: library.deleteCategory,
+      move: library.move,
+      setPinned: library.setPinned,
+      rename: library.rename,
     },
   };
 }

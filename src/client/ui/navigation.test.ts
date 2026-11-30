@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SessionEvent, SessionStatus } from "@shared/session";
 import {
   closeHomePage,
-  closeHomeSubview,
+  closeNewSession,
   currentHomePage,
+  currentHomeView,
   homePageArrival,
   installNavigation,
-  isHomeSubviewOpen,
   openHomePage,
   openHomePageFromScreen,
-  openHomeSubview,
+  openNewSession,
   registerSheet,
   screenOf,
   type Navigation,
@@ -98,7 +98,7 @@ describe("navigation", () => {
       pop();
       expect(close).toHaveBeenCalledTimes(1);
       expect(push).toHaveBeenCalledTimes(1); // the entry was consumed by the pop, not re-pushed
-      expect(isHomeSubviewOpen()).toBe(false);
+      expect(currentHomeView()).toBe("library");
       off();
       push.mockRestore();
     });
@@ -119,54 +119,106 @@ describe("navigation", () => {
     });
   });
 
-  describe("home sessions sub-view", () => {
-    test("opening pushes one entry; back closes it and the app stays open", () => {
+  describe("the new session over the library", () => {
+    test("the app opens on the library; New session pushes one entry; back returns and the app stays open", () => {
+      expect(currentHomeView()).toBe("library");
       const push = vi.spyOn(window.history, "pushState");
-      openHomeSubview();
-      openHomeSubview(); // idempotent
-      expect(isHomeSubviewOpen()).toBe(true);
+      openNewSession();
+      openNewSession(); // idempotent
+      expect(currentHomeView()).toBe("new");
       expect(push).toHaveBeenCalledTimes(1);
       pop();
-      expect(isHomeSubviewOpen()).toBe(false);
+      expect(currentHomeView()).toBe("library");
+      expect(homePageArrival()).toBe("back");
       expect(dispatch).not.toHaveBeenCalled();
       push.mockRestore();
     });
 
-    test("the visible Back button goes through history.back", () => {
+    test("its visible Back goes through history.back", () => {
       const back = vi.spyOn(window.history, "back").mockImplementation(() => pop());
-      openHomeSubview();
-      closeHomeSubview();
+      openNewSession();
+      closeNewSession();
       expect(back).toHaveBeenCalledTimes(1);
-      expect(isHomeSubviewOpen()).toBe(false);
+      expect(currentHomeView()).toBe("library");
       back.mockRestore();
     });
 
-    test("an open sheet closes before the sub-view and the entry is restored", () => {
-      openHomeSubview();
+    test("an open sheet closes before the new session", () => {
+      openNewSession();
       const close = vi.fn();
       const off = registerSheet(close);
-      const push = vi.spyOn(window.history, "pushState");
       pop();
       expect(close).toHaveBeenCalled();
-      expect(push).toHaveBeenCalledTimes(1);
-      expect(isHomeSubviewOpen()).toBe(true);
+      expect(currentHomeView()).toBe("new");
       off();
-      pop();
-      expect(isHomeSubviewOpen()).toBe(false);
-      push.mockRestore();
     });
 
-    test("a report opened from the sub-view returns to it", () => {
-      openHomeSubview();
+    test("Done on a report started from a new session lands on the library, past both entries", () => {
+      const go = vi.spyOn(window.history, "go").mockImplementation(() => undefined);
+      openNewSession();
+      status = "listening";
+      nav.sync();
+      status = "report";
+      nav.sync();
+      status = "idle"; // Done
+      nav.sync();
+      expect(go).toHaveBeenCalledWith(-2);
+      expect(currentHomeView()).toBe("library");
+      go.mockRestore();
+    });
+
+    test("back on that report closes it and lands on the library too", () => {
+      const go = vi.spyOn(window.history, "go").mockImplementation(() => undefined);
+      openNewSession();
+      status = "report";
+      nav.sync();
+      pop(); // the browser already took the report's entry
+      expect(dispatch).toHaveBeenCalledWith({ type: "CLOSE" });
+      expect(go).toHaveBeenCalledWith(-1); // and the new session's
+      expect(currentHomeView()).toBe("library");
+      go.mockRestore();
+    });
+
+    test("cancelling the microphone prompt stays on the new session", () => {
+      const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
+      openNewSession();
+      status = "priming";
+      nav.sync();
+      status = "idle"; // Not now
+      nav.sync();
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(currentHomeView()).toBe("new");
+      back.mockRestore();
+    });
+
+    test("a report opened from the library closes back to it", () => {
       status = "report";
       nav.sync();
       pop();
       expect(dispatch).toHaveBeenCalledWith({ type: "CLOSE" });
-      expect(isHomeSubviewOpen()).toBe(true);
-      status = "idle";
-      nav.sync();
-      pop(); // back from the list
-      expect(isHomeSubviewOpen()).toBe(false);
+      expect(currentHomeView()).toBe("library");
+    });
+
+    test("the Start shortcut opens on a new session with its own entry", () => {
+      nav.dispose();
+      const push = vi.spyOn(window.history, "pushState");
+      nav = installNavigation({ getStatus: () => status, dispatch, startNew: true });
+      expect(currentHomeView()).toBe("new");
+      expect(push).toHaveBeenCalledWith({ rewise: "new" }, "");
+      pop();
+      expect(currentHomeView()).toBe("library");
+      push.mockRestore();
+    });
+
+    test("pages open over the new session and back returns to it", () => {
+      openNewSession();
+      openHomePage("settings");
+      expect(currentHomePage()).toBe("settings");
+      pop();
+      expect(currentHomePage()).toBeNull();
+      expect(currentHomeView()).toBe("new");
+      pop();
+      expect(currentHomeView()).toBe("library");
     });
   });
 
@@ -229,7 +281,7 @@ describe("navigation", () => {
     test("the report hands its entry to a page: no pop, and back from the page lands where Done would", () => {
       const back = vi.spyOn(window.history, "back");
       const replace = vi.spyOn(window.history, "replaceState");
-      openHomeSubview();
+      openHomePage("settings");
       status = "report";
       nav.sync();
       openHomePageFromScreen("memory", () => {
@@ -241,7 +293,7 @@ describe("navigation", () => {
       expect(currentHomePage()).toBe("memory");
       pop();
       expect(dispatch).not.toHaveBeenCalled();
-      expect(isHomeSubviewOpen()).toBe(true); // the list the report was opened from
+      expect(currentHomePage()).toBe("settings"); // the page the report was opened from
       pop();
       expect(currentHomePage()).toBeNull();
       back.mockRestore();

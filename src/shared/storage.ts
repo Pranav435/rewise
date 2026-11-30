@@ -10,6 +10,7 @@ import type { MaterialDigest } from "./material";
 import type { LanguageProfile } from "./language";
 import type { Memory, MemoryPrefs } from "./memory";
 import type { BoardId, SpeakingLanguage } from "./account";
+import type { SessionLibrary } from "./library";
 
 export type SessionRecordStatus =
   /** Capture in progress, or the app was killed mid-session (an orphan on relaunch). */
@@ -108,4 +109,14 @@ export interface MemoryRepository {
   clearMemories(owner: string): Promise<void>;
   getMemoryPrefs(owner: string): Promise<MemoryPrefs>;
   saveMemoryPrefs(owner: string, patch: Partial<MemoryPrefs>): Promise<void>;
+}
+
+/**
+ * How each owner organises their sessions (src/shared/library.ts): one document per owner, replaced whole on every
+ * change. Implementation: src/client/storage/idb.ts; a signed-in account wraps it to sync (account/library-sync.ts).
+ */
+export interface LibraryRepository {
+  /** The owner's library; EMPTY_LIBRARY when there is none yet. */
+  getLibrary(owner: string): Promise<SessionLibrary>;
+  saveLibrary(owner: string, library: SessionLibrary): Promise<void>;
 }

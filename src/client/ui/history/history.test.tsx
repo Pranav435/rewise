@@ -2,20 +2,27 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { LibraryError } from "@shared/library";
 import { ReportSchema, type Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import raw from "../../../../fixtures/reports/g01-photosynthesis.report.json?raw";
 import { SessionControllerContext } from "../../session/context";
 import HomeScreen from "../HomeScreen";
-import { installNavigation, type Navigation } from "../navigation";
+import { currentHomeView, installNavigation, type Navigation } from "../navigation";
 import { createFakeController, type FakeController } from "../testing/fake-controller";
 import { bandNames, formatDuration, formatWhen } from "./format";
 
 const fixture: Report = ReportSchema.parse(JSON.parse(raw));
 const NOW = new Date(2026, 10, 27, 19, 45).getTime();
-/** The session rows. Study tools is a list on the same screen, so rows are counted inside the sessions list. */
-const rows = () => within(document.querySelector<HTMLElement>(".session-list")!).getAllByRole("listitem");
-const findRows = () => waitFor(() => rows());
+/** Every session row on the page, in the order shown (pinned, categories, then the rest). */
+const rows = () => Array.from(document.querySelectorAll<HTMLElement>("li[data-session-id]"));
+const findRows = () => waitFor(() => {
+  const r = rows();
+  if (r.length === 0) throw new Error("no rows yet");
+  return r;
+});
+/** A group of sessions by its heading. */
+const group = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
 const at = (daysAgo: number, h = 19, m = 40) => {
   const d = new Date(NOW);
   d.setDate(d.getDate() - daysAgo);
@@ -52,6 +59,13 @@ function setup(records: SessionRecord[], reports: Record<string, Report> = {}) {
     </SessionControllerContext.Provider>,
   );
   return view;
+}
+
+/** Opens a session's ⋯ menu (by its row's title) and picks an item. */
+async function pick(user: ReturnType<typeof userEvent.setup>, rowTitle: string, item: string) {
+  const row = rows().find((r) => r.textContent?.includes(rowTitle))!;
+  await user.click(within(row).getByRole("button", { name: /^Options for the session/ }));
+  await user.click(screen.getByRole("menuitem", { name: item }));
 }
 
 beforeEach(() => {
@@ -96,31 +110,35 @@ describe("format", () => {
   });
 });
 
-describe("Your sessions on home", () => {
-  test("shows the sample report entry and no list when there are no sessions", async () => {
+describe("Your sessions: where the app opens", () => {
+  test("with no sessions: the heading, New session, a first-session card and the sample report; no rows", async () => {
     setup([]);
     expect(await screen.findByRole("button", { name: "See a sample report" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Your sessions" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Your sessions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New session" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your first session starts here" })).toBeInTheDocument();
+    expect(rows()).toHaveLength(0);
   });
 
-  test("lists the 3 newest, newest first, with when, minutes, title and band names; no numbers", async () => {
+  test("every session, newest first, with when, minutes, class, title and band names; no numbers", async () => {
     const records = [
       rec("a", at(0), { title: "Photosynthesis" }),
-      rec("b", at(1), { title: "Respiration" }),
+      rec("b", at(1), { title: "Respiration", level: "class-9" }),
       rec("c", at(9), { title: "Nutrition" }),
       rec("d", at(10), { title: "Oldest" }),
     ];
     setup(records, { a: fixture, b: fixture, c: fixture, d: fixture });
-    const heading = await screen.findByRole("heading", { level: 2, name: "Your sessions" });
-    const rows = within(heading.closest("section")!).getAllByRole("listitem");
-    expect(rows).toHaveLength(3);
-    expect(rows[0]).toHaveTextContent(/^Today, .*3 min.*Photosynthesis/);
-    expect(rows[1]).toHaveTextContent(/^Yesterday, /);
-    expect(rows[2]).toHaveTextContent("Nutrition");
-    expect(screen.queryByText("Oldest")).toBeNull();
-    await waitFor(() => expect(rows[0]).toHaveTextContent("Getting there"));
-    expect(rows[0]!.textContent).not.toMatch(/%|0\.\d/);
+    const list = await findRows();
+    expect(list).toHaveLength(4);
+    expect(list[0]).toHaveTextContent(/^Today, .*3 min · Class 10.*Photosynthesis/);
+    expect(list[1]).toHaveTextContent(/^Yesterday, .*Class 9.*Respiration/);
+    expect(list[3]).toHaveTextContent("Oldest");
+    expect(screen.getByText("4 sessions")).toBeInTheDocument();
+    await waitFor(() => expect(list[0]).toHaveTextContent("Getting there"));
+    expect(list[0]!.textContent).not.toMatch(/%|0\.\d/);
     expect(screen.queryByRole("button", { name: "See a sample report" })).toBeNull();
+    // Without categories or pins the list needs no group headings.
+    expect(screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent)).not.toContain("Uncategorised");
   });
 
   test("tapping a row with a report dispatches OPEN_REPORT with it", async () => {
@@ -134,90 +152,263 @@ describe("Your sessions on home", () => {
     expect(c.calls.dispatch[0]).toMatchObject({ type: "OPEN_REPORT", report: { sessionId: "b" } });
   });
 
-  test("a pending session says why and is not an open button", async () => {
+  test("a pending session says why; its only button is its options", async () => {
     setup([rec("p", at(0), { status: "pending-analysis", title: null })]);
     const row = (await findRows())[0]!;
     expect(row).toHaveTextContent("Report pending");
     expect(row).toHaveTextContent("Rewise will make this report when you're online.");
-    expect(
-      within(row)
-        .getAllByRole("button")
-        .map((b) => b.textContent),
-    ).toEqual(["Delete"]);
+    expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      expect.stringMatching(/^Options for the session from Today, /),
+    ]);
   });
 
-  test("a list is re-read when history changes", async () => {
+  test("the list is re-read when history changes", async () => {
     setup([rec("a", at(0))], { a: fixture });
-    await screen.findByRole("heading", { name: "Your sessions" });
+    await findRows();
     act(() => c.setHistory([rec("n", at(0), { title: "Brand new" }), rec("a", at(0))]));
     expect(await screen.findByText("Brand new")).toBeInTheDocument();
   });
 
-  test("see all appears only past three and opens the full list; Back and the back gesture return", async () => {
+  test("New session opens the workspace with Start; Back and the back gesture return to the sessions", async () => {
     const user = userEvent.setup();
-    const many = Array.from({ length: 5 }, (_, i) => rec(`s${i}`, at(i), { title: `Topic ${i}` }));
-    const view = setup(many.slice(0, 3));
-    await screen.findByRole("heading", { name: "Your sessions" });
-    expect(screen.queryByRole("button", { name: "See all sessions" })).toBeNull();
-    act(() => c.setHistory(many));
-    await user.click(await screen.findByRole("button", { name: "See all sessions" }));
+    setup([rec("a", at(0))], { a: fixture });
+    await user.click(await screen.findByRole("button", { name: "New session" }));
+    expect(currentHomeView()).toBe("new");
+    expect(screen.getByRole("heading", { level: 1, name: "What are you explaining today?" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Start session" })).toBeInTheDocument();
+    expect(rows()).toHaveLength(0);
 
-    const h1 = await screen.findByRole("heading", { level: 1, name: "Your sessions" });
-    expect(h1).toHaveFocus();
-    expect(rows()).toHaveLength(5);
-    expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to your sessions" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "New session" })).toHaveFocus());
 
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "See all sessions" })).toHaveFocus());
-
-    await user.click(screen.getByRole("button", { name: "See all sessions" }));
-    await screen.findByRole("heading", { level: 1, name: "Your sessions" });
+    await user.click(screen.getByRole("button", { name: "New session" }));
     act(() => window.dispatchEvent(new PopStateEvent("popstate")));
-    expect(await screen.findByRole("button", { name: "Start session" })).toBeInTheDocument();
-    view.unmount();
+    expect(await screen.findByRole("heading", { level: 1, name: "Your sessions" })).toBeInTheDocument();
+  });
+});
+
+describe("a session's options", () => {
+  test("the menu offers Pin to top, Rename, Move to category and Delete; Escape closes it and returns focus", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0))], { a: fixture });
+    await findRows();
+    const more = screen.getByRole("button", { name: /^Options for the session from Today, / });
+    expect(more).toHaveAttribute("aria-haspopup", "menu");
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Pin to top", "Rename", "Move to category", "Delete"]);
+    expect(within(menu).getAllByRole("menuitem")[0]).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(within(menu).getByRole("menuitem", { name: "Rename" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(more).toHaveFocus();
   });
 
-  test("delete: separate named button, confirm sheet, Keep it changes nothing", async () => {
+  test("delete: confirm sheet; Keep it changes nothing and returns focus to the options", async () => {
     const user = userEvent.setup();
     setup([rec("a", at(0)), rec("b", at(1))], { a: fixture, b: fixture });
-    const del = await screen.findByRole("button", { name: /^Delete session from Today, / });
-    await user.click(del);
+    await findRows();
+    const more = screen.getAllByRole("button", { name: /^Options for the session from Today, / })[0]!;
+    await user.click(more);
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
     const dialog = screen.getByRole("dialog", { name: "Delete this session?" });
     expect(dialog).toHaveTextContent("Its transcript and report are removed from this phone.");
     await user.click(within(dialog).getByRole("button", { name: "Keep it" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(c.calls.deleted).toEqual([]);
-    expect(del).toHaveFocus();
+    expect(more).toHaveFocus();
   });
 
-  test("delete: confirming removes the row, announces, and focuses the list heading", async () => {
+  test("delete: confirming removes the row, announces, and focuses the heading", async () => {
     const user = userEvent.setup();
-    setup([rec("a", at(0)), rec("b", at(1))], { a: fixture, b: fixture });
-    await user.click(await screen.findByRole("button", { name: /^Delete session from Today, / }));
+    setup([rec("a", at(0), { title: "Gone soon" }), rec("b", at(1))], { a: fixture, b: fixture });
+    await findRows();
+    await pick(user, "Gone soon", "Delete");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(c.calls.deleted).toEqual(["a"]));
     await waitFor(() => expect(rows()).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Your sessions" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Your sessions" })).toHaveFocus());
     await waitFor(() => expect(document.getElementById("rewise-announcer")).toHaveTextContent("Session deleted."));
   });
 
-  test("deleting the last session returns to the sample-report entry with focus on the Rewise heading", async () => {
+  test("deleting the last session returns to the first-session card and the sample report", async () => {
     const user = userEvent.setup();
     setup([rec("a", at(0))], { a: fixture });
-    await user.click(await screen.findByRole("button", { name: /^Delete session from/ }));
+    await findRows();
+    await pick(user, "Photosynthesis", "Delete");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("button", { name: "See a sample report" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Rewise" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Your sessions" })).toHaveFocus());
+  });
+
+  test("pin to top: the session moves to Pinned, focus follows it; unpin puts it back", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Newest" }), rec("b", at(1), { title: "Older" })], { a: fixture, b: fixture });
+    await findRows();
+    await pick(user, "Older", "Pin to top");
+    const pinned = await waitFor(() => group("Pinned"));
+    expect(within(pinned).getAllByRole("listitem").map((li) => li.dataset.sessionId)).toEqual(["b"]);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["b", "a"]);
+    await waitFor(() => expect(within(pinned).getByRole("button", { name: /^Options for the session/ })).toHaveFocus());
+    expect(group("Other sessions")).toHaveTextContent("Newest");
+    await waitFor(() => expect(document.getElementById("rewise-announcer")).toHaveTextContent("Pinned to the top."));
+
+    await pick(user, "Older", "Unpin");
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Pinned" })).toBeNull());
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["a", "b"]);
+  });
+
+  test("rename: the student's name shows instead of the topics; an empty name goes back to them", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Photosynthesis" })], { a: fixture });
+    await findRows();
+    await pick(user, "Photosynthesis", "Rename");
+    const dialog = screen.getByRole("dialog", { name: "Rename session" });
+    const field = within(dialog).getByLabelText("Session name");
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveValue("Photosynthesis");
+    await user.clear(field);
+    await user.type(field, "Revision before the unit test");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(rows()[0]).toHaveTextContent("Revision before the unit test");
+    expect(c.library.get().library.names).toEqual({ a: "Revision before the unit test" });
+
+    await pick(user, "Revision before the unit test", "Rename");
+    await user.clear(screen.getByLabelText("Session name"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(rows()[0]).toHaveTextContent("Photosynthesis"));
+    expect(c.library.get().library.names).toEqual({});
+  });
+});
+
+describe("categories", () => {
+  test("New category makes an empty group; moving a session puts it there; the rest are Uncategorised", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Ohm's law" }), rec("b", at(1), { title: "Photosynthesis" })], { a: fixture, b: fixture });
+    await findRows();
+    await user.click(screen.getByRole("button", { name: "New category" }));
+    const dialog = screen.getByRole("dialog", { name: "New category" });
+    await user.type(within(dialog).getByLabelText("Category name"), "  Physics ");
+    await user.click(within(dialog).getByRole("button", { name: "Make category" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(group("Physics")).toHaveTextContent("0 sessions");
+    expect(group("Physics")).toHaveTextContent("Nothing here yet.");
+    expect(group("Uncategorised")).toHaveTextContent("2 sessions");
+
+    await pick(user, "Ohm's law", "Move to category");
+    const move = screen.getByRole("dialog", { name: "Move to a category" });
+    expect(within(move).getByRole("button", { name: /Uncategorised/ })).toHaveAttribute("aria-current", "true");
+    await user.click(within(move).getByRole("button", { name: "Physics" }));
+    await waitFor(() => expect(within(group("Physics")).getAllByRole("listitem")).toHaveLength(1));
+    expect(group("Physics")).toHaveTextContent("Ohm's law");
+    expect(group("Uncategorised")).toHaveTextContent("1 session");
+    await waitFor(() => expect(within(group("Physics")).getByRole("button", { name: /^Options for the session/ })).toHaveFocus());
+    await waitFor(() => expect(document.getElementById("rewise-announcer")).toHaveTextContent("Moved to Physics."));
+  });
+
+  test("a category can be made from Move and the session goes straight into it", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Photosynthesis" })], { a: fixture });
+    await findRows();
+    await pick(user, "Photosynthesis", "Move to category");
+    await user.click(within(screen.getByRole("dialog", { name: "Move to a category" })).getByRole("button", { name: "New category" }));
+    const dialog = screen.getByRole("dialog", { name: "New category" });
+    await user.type(within(dialog).getByLabelText("Category name"), "Biology");
+    await user.click(within(dialog).getByRole("button", { name: "Make it and move the session" }));
+    await waitFor(() => expect(group("Biology")).toHaveTextContent("Photosynthesis"));
+    expect(screen.queryByRole("heading", { name: "Uncategorised" })).toBeNull();
+  });
+
+  test("a name already used is refused under the field, and the sheet stays open", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0))], { a: fixture });
+    c.setLibrary({ categories: [{ id: "c1", name: "Physics", createdAt: 1 }] });
+    await findRows();
+    await user.click(screen.getByRole("button", { name: "New category" }));
+    const field = screen.getByLabelText("Category name");
+    await user.type(field, "physics");
+    await user.click(screen.getByRole("button", { name: "Make category" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You already have a category called “physics”.");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("dialog", { name: "New category" })).toBeInTheDocument();
+  });
+
+  test("a failed save says so and changes nothing", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0))], { a: fixture });
+    await findRows();
+    c.libraryError = new LibraryError("Rewise couldn't save that. Try again.");
+    await pick(user, "Photosynthesis", "Pin to top");
+    await waitFor(() => expect(document.getElementById("rewise-announcer")).toHaveTextContent("Rewise couldn't save that. Try again."));
+    expect(screen.queryByRole("heading", { name: "Pinned" })).toBeNull();
+  });
+
+  test("rename a category from its menu", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0))], { a: fixture });
+    c.setLibrary({ categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { a: "c1" } });
+    await findRows();
+    await user.click(screen.getByRole("button", { name: "Options for the category Physics" }));
+    await user.click(screen.getByRole("menuitem", { name: "Rename category" }));
+    const field = screen.getByLabelText("Category name");
+    expect(field).toHaveValue("Physics");
+    await user.clear(field);
+    await user.type(field, "Physics (Class 10)");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Physics (Class 10)" })).toBeInTheDocument();
+  });
+
+  test("deleting a category asks first and keeps its sessions, now uncategorised", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Ohm's law" }), rec("b", at(1))], { a: fixture, b: fixture });
+    c.setLibrary({ categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { a: "c1" } });
+    await findRows();
+    await user.click(screen.getByRole("button", { name: "Options for the category Physics" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete category" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete “Physics”?" });
+    expect(dialog).toHaveTextContent("Its 1 session moves to Uncategorised. No session is deleted.");
+    await user.click(within(dialog).getByRole("button", { name: "Delete category" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Physics" })).toBeNull());
+    expect(rows()).toHaveLength(2);
+    expect(c.calls.deleted).toEqual([]);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Your sessions" })).toHaveFocus());
+  });
+
+  test("a pinned session shows its category; deleting a session forgets its pin and place", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Ohm's law" }), rec("b", at(1))], { a: fixture, b: fixture });
+    c.setLibrary({ categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { a: "c1" }, pinned: { a: 5 } });
+    const pinned = await waitFor(() => group("Pinned"));
+    expect(pinned).toHaveTextContent(/Class 10 · Physics/);
+    expect(group("Physics")).toHaveTextContent("Its sessions are pinned at the top.");
+    await pick(user, "Ohm's law", "Delete");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(c.library.get().library.pinned).toEqual({}));
+    expect(c.library.get().library.placements).toEqual({});
   });
 });
 
 describe("break-ui: worst-case data", () => {
-  test("same-minute sessions get unique delete names", async () => {
+  test("same-minute sessions get unique option names, across groups too", async () => {
     setup([rec("a", at(0)), rec("b", at(0)), rec("c", at(0))]);
-    await screen.findByRole("heading", { name: "Your sessions" });
-    const names = screen.getAllByRole("button", { name: /^Delete session/ }).map((b) => b.getAttribute("aria-label"));
+    c.setLibrary({ pinned: { b: 1 } });
+    await findRows();
+    const names = screen.getAllByRole("button", { name: /^Options for the session/ }).map((b) => b.getAttribute("aria-label"));
     expect(new Set(names).size).toBe(3);
     expect(names[0]).toMatch(/\(1 of 3\)$/);
+  });
+
+  test("same-minute, same-title sessions get unique open names too", async () => {
+    setup([rec("a", at(0)), rec("b", at(0))], { a: fixture, b: fixture });
+    await findRows();
+    const names = screen.getAllByRole("button", { name: /Photosynthesis/ }).map((b) => b.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(2);
+    expect(names[0]).toMatch(/\(1 of 2\)$/);
   });
 
   test("200 sessions, very long and Devanagari titles, a 6-topic report: renders, wraps, nothing is truncated in the DOM", async () => {
@@ -239,20 +430,18 @@ describe("break-ui: worst-case data", () => {
       }),
     );
     setup(records, Object.fromEntries(records.map((r) => [r.id, six])));
-    const rows = await findRows();
-    expect(rows).toHaveLength(3); // home shows 3
-    expect(rows[0]).toHaveTextContent(long);
-    expect(rows[1]).toHaveTextContent(hindi);
+    const list = await findRows();
+    expect(list).toHaveLength(200);
+    expect(list[0]).toHaveTextContent(long);
+    expect(list[1]).toHaveTextContent(hindi);
     // every band appears once, as text, for the six-topic report
     await waitFor(() =>
       expect(
-        within(rows[1]!)
+        within(list[1]!)
           .getAllByText(/^(Starting out|Getting there|Strong|Exam ready)$/)
           .map((el) => el.textContent),
       ).toEqual(["Starting out", "Getting there", "Strong", "Exam ready"]),
     );
-    await userEvent.setup().click(screen.getByRole("button", { name: "See all sessions" }));
-    expect(await findRows()).toHaveLength(200);
     // No inline fixed widths that could overflow; wrapping is by stylesheet (checked in e2e at 360 px).
     for (const el of document.querySelectorAll<HTMLElement>(".session-row *")) expect(el.style.width).toBe("");
   });
@@ -276,14 +465,15 @@ describe("review fixes", () => {
     const topic = fixture.topics[0]!;
     reports.a = { ...fixture, topics: [{ ...topic, band: 3 }] };
     act(() => c.setHistory([rec("a", at(0), { endedAt: 99 })]));
-    await waitFor(() => expect(row).toHaveTextContent("Exam ready"));
-    expect(row).not.toHaveTextContent("Getting there");
+    await waitFor(() => expect(rows()[0]).toHaveTextContent("Exam ready"));
+    expect(rows()[0]).not.toHaveTextContent("Getting there");
   });
 
   test("Session deleted is not announced while listening", async () => {
     const user = userEvent.setup();
-    setup([rec("a", at(0)), rec("b", at(1))], { a: fixture, b: fixture });
-    await user.click(await screen.findByRole("button", { name: /^Delete session from Today, / }));
+    setup([rec("a", at(0), { title: "Gone soon" }), rec("b", at(1))], { a: fixture, b: fixture });
+    await findRows();
+    await pick(user, "Gone soon", "Delete");
     c.setState({ status: "listening" });
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(c.calls.deleted).toEqual(["a"]));
@@ -292,17 +482,10 @@ describe("review fixes", () => {
     expect(document.getElementById("rewise-announcer")).toBeEmptyDOMElement();
   });
 
-  test("same-minute, same-title sessions get unique open names too", async () => {
-    setup([rec("a", at(0)), rec("b", at(0))], { a: fixture, b: fixture });
-    await screen.findByRole("heading", { name: "Your sessions" });
-    const names = screen.getAllByRole("button", { name: /Photosynthesis/ }).map((b) => b.getAttribute("aria-label"));
-    expect(new Set(names).size).toBe(2);
-    expect(names[0]).toMatch(/\(1 of 2\)$/);
-  });
-
   test("a failed link offers Try another link; a failed file still offers Try another file", async () => {
+    const user = userEvent.setup();
     setup([]);
-    await screen.findByRole("button", { name: "See a sample report" });
+    await user.click(await screen.findByRole("button", { name: "New session" }));
     act(() => c.setMaterial({ status: "error", fileName: "https://example.com/a", message: "That link can't be opened." }));
     expect(await screen.findByRole("button", { name: "Try another link" })).toBeInTheDocument();
     expect(screen.queryByText("Try another file")).toBeNull();
@@ -320,7 +503,6 @@ describe("review fixes", () => {
   });
 
   test("reports load in batches of 20: never more than 20 reads in flight, and only visible rows when scrolling is observed", async () => {
-    const user = userEvent.setup();
     const records = Array.from({ length: 200 }, (_, i) => rec(`s${i}`, at(0) - i * 3_600_000));
     let active = 0;
     let peak = 0;
@@ -337,7 +519,8 @@ describe("review fixes", () => {
     }
     vi.stubGlobal("IntersectionObserver", FakeIO);
     try {
-      setup(records);
+      c = createFakeController();
+      c.setHistory(records);
       c.history.getReport = async (id) => {
         reads.push(id);
         active++;
@@ -346,9 +529,12 @@ describe("review fixes", () => {
         active--;
         return fixture;
       };
-      c.setHistory(records);
-      await user.click(await screen.findByRole("button", { name: "See all sessions" }));
-      await screen.findByRole("heading", { level: 1, name: "Your sessions" });
+      render(
+        <SessionControllerContext.Provider value={c}>
+          <HomeScreen />
+        </SessionControllerContext.Provider>,
+      );
+      await findRows();
       await waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(20));
       await new Promise((r) => setTimeout(r, 50));
       expect(reads.length).toBe(20); // the first batch only; the other rows have not scrolled into view

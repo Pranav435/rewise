@@ -23,8 +23,8 @@ export async function createAccount(page: Page): Promise<string> {
 }
 
 /**
- * Fresh-start onboarding: choose how to use Rewise, dismiss the privacy note and pick Class 10. Leaves the home
- * screen. Tests that need reports to outlive a reload pass "account".
+ * Fresh-start onboarding: choose how to use Rewise, dismiss the privacy note and pick Class 10. Leaves the student's
+ * sessions, where the app opens. Tests that need reports to outlive a reload pass "account".
  */
 export async function onboard(page: Page, url = "/", who: Who = "guest"): Promise<void> {
   await page.goto(url);
@@ -33,11 +33,24 @@ export async function onboard(page: Page, url = "/", who: Who = "guest"): Promis
   await page.getByRole("button", { name: "Got it" }).click();
   await page.getByRole("radio", { name: "Class 10" }).check();
   await page.getByRole("button", { name: "Save" }).click();
+  await expect(newSessionButton(page)).toBeVisible();
+}
+
+/** From the student's sessions to a new session: the workspace with Start, notes and study tools. */
+export async function openNewSession(page: Page): Promise<void> {
+  await newSessionButton(page).click();
   await expect(startButton(page)).toBeVisible();
+}
+
+/** On a new session already, or open one from the sessions page. */
+export async function ensureNewSession(page: Page): Promise<void> {
+  await expect(newSessionButton(page).or(startButton(page))).toBeVisible();
+  if (await newSessionButton(page).isVisible()) await openNewSession(page);
 }
 
 /** Phones show one workspace panel at a time: open the Notes tab (a no-op where all panels show). */
 export async function openNotes(page: Page): Promise<void> {
+  await ensureNewSession(page);
   const tab = page.getByRole("tab", { name: "Notes" });
   if (await tab.isVisible()) await tab.click();
 }
@@ -56,11 +69,15 @@ export async function studyTool(page: Page, name: string) {
 }
 
 export const startButton = (page: Page) => page.getByRole("button", { name: "Start session" });
+export const newSessionButton = (page: Page) => page.getByRole("button", { name: "New session" });
+/** The session rows on the sessions page. */
+export const sessionRows = (page: Page) => page.locator("li[data-session-id]");
 export const stopButton = (page: Page) => page.getByRole("button", { name: "Stop session" });
 export const reportHeading = (page: Page) => page.locator("#report-heading");
 
-/** Tap Start and wait for the session screen (listening). */
+/** Tap Start (opening a new session first if on the sessions page) and wait for the session screen (listening). */
 export async function startSession(page: Page): Promise<void> {
+  await ensureNewSession(page);
   await startButton(page).click();
   await expect(page.getByText("Listening", { exact: true })).toBeVisible({ timeout: 10_000 });
 }

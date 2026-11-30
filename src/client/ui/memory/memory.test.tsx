@@ -292,7 +292,7 @@ describe("on the report and home screens", () => {
 
   test("home leaves the card out on a first launch with no sessions and no memories", async () => {
     mount(<HomeScreen />);
-    await screen.findByRole("heading", { name: "What are you explaining today?" });
+    await screen.findByRole("heading", { level: 1, name: "Your sessions" });
     await waitFor(() => expect(screen.queryByRole("heading", { name: "What Rewise knows about you" })).toBeNull());
   });
 });

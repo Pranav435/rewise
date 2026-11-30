@@ -112,6 +112,31 @@ export const IconPlus = (p: P) => (
     <path d="M12 5v14M5 12h14" />
   </svg>
 );
+/** A row's or a category's menu: three dots. */
+export const IconMore = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="5.5" cy="12" r="1.25" fill="currentColor" />
+    <circle cx="12" cy="12" r="1.25" fill="currentColor" />
+    <circle cx="18.5" cy="12" r="1.25" fill="currentColor" />
+  </svg>
+);
+export const IconPin = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9 3.5h6M10 3.5v6.2l-3.5 3.8h11L14 9.7V3.5M12 13.5v7" />
+  </svg>
+);
+/** Categories: a folder. */
+export const IconFolder = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+  </svg>
+);
+export const IconFolderPlus = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+    <path d="M12 11v5M9.5 13.5h5" />
+  </svg>
+);
 /** Fix a gap: the teacher's pen. */
 export const IconPen = (p: P) => (
   <svg {...base(p)}>

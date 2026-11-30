@@ -2,9 +2,20 @@
 import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
 import type { MaterialAttachState, MemorySnapshot, RecapVoice, SessionController } from "@shared/controller";
 import type { EarlierResult } from "@shared/memory";
+import { EMPTY_LIBRARY, type LibrarySnapshot, type SessionLibrary } from "@shared/library";
 import type { Report } from "@shared/report";
 import { INITIAL_SESSION_STATE, type SessionEvent, type SessionState } from "@shared/session";
 import { DEFAULT_SETTINGS, type SessionRecord, type Settings } from "@shared/storage";
+import {
+  addCategory,
+  deleteCategory,
+  findCategory,
+  forgetSession,
+  moveSession,
+  renameCategory,
+  renameSession,
+  setPinned,
+} from "../../../core/library";
 
 export interface FakeController extends SessionController {
   calls: {
@@ -30,6 +41,10 @@ export interface FakeController extends SessionController {
   };
   /** Replaces the memory snapshot and notifies memory subscribers. */
   setMemory(patch: Partial<MemorySnapshot>): void;
+  /** Replaces the library and notifies library subscribers. Changes made through controller.library apply for real. */
+  setLibrary(library: Partial<SessionLibrary>): void;
+  /** When set, the next library change rejects with it (then it clears). */
+  libraryError: Error | null;
   /** What memory.earlierResults resolves with. */
   earlier: Record<string, EarlierResult>;
   setState(patch: Partial<SessionState>): void;
@@ -64,7 +79,25 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
   const orphanListeners = new Set<() => void>();
   const memoryListeners = new Set<() => void>();
   let memory: MemorySnapshot = { enabled: true, loaded: true, items: [], learning: {} };
+  const libraryListeners = new Set<() => void>();
+  let library: LibrarySnapshot = { loaded: true, library: EMPTY_LIBRARY };
+  let clock = 1000;
+  let ids = 0;
   const notify = (set: Set<() => void>) => set.forEach((l) => l());
+  /** Applies a library change the way the engine does (core/library), or rejects with libraryError. */
+  const change = async (apply: (lib: SessionLibrary, now: number) => SessionLibrary): Promise<SessionLibrary> => {
+    if (c.libraryError) {
+      const e = c.libraryError;
+      c.libraryError = null;
+      throw e;
+    }
+    const next = apply(library.library, ++clock);
+    if (next !== library.library) {
+      library = { loaded: true, library: next };
+      notify(libraryListeners);
+    }
+    return next;
+  };
 
   const c: FakeController = {
     calls: {
@@ -117,6 +150,37 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
     setMemory(patch) {
       memory = { ...memory, ...patch };
       notify(memoryListeners);
+    },
+    libraryError: null,
+    library: {
+      get: () => library,
+      subscribe(l) {
+        libraryListeners.add(l);
+        return () => libraryListeners.delete(l);
+      },
+      async addCategory(name) {
+        const id = `cat-${++ids}`;
+        return findCategory(await change((lib, now) => addCategory(lib, { id, name, now })), id)!;
+      },
+      async renameCategory(id, name) {
+        await change((lib, now) => renameCategory(lib, id, name, now));
+      },
+      async deleteCategory(id) {
+        await change((lib, now) => deleteCategory(lib, id, now));
+      },
+      async move(sessionId, categoryId) {
+        await change((lib, now) => moveSession(lib, sessionId, categoryId, now));
+      },
+      async setPinned(sessionId, pinned) {
+        await change((lib, now) => setPinned(lib, sessionId, pinned, now));
+      },
+      async rename(sessionId, name) {
+        await change((lib, now) => renameSession(lib, sessionId, name, now));
+      },
+    },
+    setLibrary(patch) {
+      library = { loaded: true, library: { ...library.library, ...patch } };
+      notify(libraryListeners);
     },
     inputLevel: 0.4,
     resourceChunks: ["Photosynthesis is how ", "plants make food."],
@@ -187,6 +251,11 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       delete: async (id) => {
         c.calls.deleted.push(id);
         history = history.filter((r) => r.id !== id);
+        const next = forgetSession(library.library, id, ++clock);
+        if (next !== library.library) {
+          library = { loaded: true, library: next };
+          notify(libraryListeners);
+        }
         notify(historyListeners);
       },
       subscribe(l) {

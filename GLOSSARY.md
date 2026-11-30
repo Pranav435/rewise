@@ -32,6 +32,20 @@ _Avoid_: Dialect, locale
 The student's class (Class 6 to 12) or College, which sets how deep a complete explanation must go.
 _Avoid_: Grade, standard, difficulty
 
+## Your sessions
+
+**Library**:
+How a student organises their sessions: their categories, which category each session is in, which are pinned, and names they gave sessions. Shown as "Your sessions", where the app opens. Kept per owner on the phone and, signed in, in their account. It never changes a session or its report.
+_Avoid_: Folders, collection, history (that is the list itself)
+
+**Category**:
+A named group of sessions the student makes: a subject, a class, a test, anything. A session is in one category or in none ("Uncategorised"). Deleting a category deletes no session.
+_Avoid_: Folder, tag, subject (a category need not be one)
+
+**Pinned**:
+A session the student put at the top of "Your sessions". It shows there only, with the name of its category.
+_Avoid_: Starred, favourite
+
 ## The report
 
 **Report**:

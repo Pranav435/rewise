@@ -29,7 +29,8 @@ async function reachHome(page: Page) {
     .check({ timeout: 3000, force: true })
     .then(() => true, () => false);
   if (picked) await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("heading", { name: "Rewise", level: 1 })).toBeVisible();
+  // Home: the student's sessions, or (the Start shortcut, /?start=1) a new session.
+  await expect(page.getByRole("button", { name: "New session" }).or(page.getByRole("button", { name: "Start session" }))).toBeVisible();
 }
 
 test.describe("manifest and icons", () => {
