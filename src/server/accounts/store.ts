@@ -4,14 +4,16 @@
  *   local dev and preview need no migration step.
  * - createMemoryStore: in-memory, for unit tests.
  *
- * Kept per account: the user, how they sign in, sessions (token hashes only), the study profile, saved reports and
- * the memory document. Transcripts are never stored. Also kept, shared by everyone: syllabi read from the boards.
+ * Kept per account: the user, how they sign in, sessions (token hashes only), the study profile, saved reports, the
+ * memory document and the library document (how the sessions are organised). Transcripts are never stored. Also kept,
+ * shared by everyone: syllabi read from the boards.
  */
 import {
   AUTH_PROVIDERS,
   EMPTY_STUDY_PROFILE,
   type AuthProvider,
   type StudyProfile,
+  type SyncedLibrary,
   type SyncedMemory,
   type SyncedReport,
   type SyncedReportMeta,
@@ -69,6 +71,9 @@ export interface AccountStore {
   getMemory(userId: string): Promise<SyncedMemory | null>;
   putMemory(userId: string, memory: SyncedMemory): Promise<void>;
 
+  getLibrary(userId: string): Promise<SyncedLibrary | null>;
+  putLibrary(userId: string, library: SyncedLibrary): Promise<void>;
+
   getSyllabus(key: string): Promise<{ json: string; fetchedAt: number } | null>;
   putSyllabus(key: string, json: string, fetchedAt: number): Promise<void>;
 }
@@ -121,6 +126,11 @@ const SCHEMA = [
     PRIMARY KEY (user_id, session_id)
   )`,
   `CREATE TABLE IF NOT EXISTS memory_docs (
+    user_id TEXT PRIMARY KEY,
+    json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS library_docs (
     user_id TEXT PRIMARY KEY,
     json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
@@ -228,7 +238,7 @@ export function createD1Store(db: D1Database): AccountStore {
     async deleteUser(id) {
       await ensureSchema(db);
       await db.batch(
-        ["oauth_accounts", "auth_sessions", "profiles", "reports", "memory_docs"]
+        ["oauth_accounts", "auth_sessions", "profiles", "reports", "memory_docs", "library_docs"]
           .map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id))
           .concat(db.prepare(`DELETE FROM users WHERE id = ?`).bind(id)),
       );
@@ -390,6 +400,22 @@ export function createD1Store(db: D1Database): AccountStore {
       ).run();
     },
 
+    async getLibrary(userId) {
+      const row = await (await q(`SELECT json FROM library_docs WHERE user_id = ?`, userId)).first<{ json: string }>();
+      return row ? (JSON.parse(row.json) as SyncedLibrary) : null;
+    },
+    async putLibrary(userId, library) {
+      await (
+        await q(
+          `INSERT INTO library_docs (user_id, json, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT (user_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
+          userId,
+          JSON.stringify(library),
+          library.updatedAt,
+        )
+      ).run();
+    },
+
     async getSyllabus(key) {
       const row = await (await q(`SELECT json, fetched_at FROM syllabi WHERE key = ?`, key)).first<{
         json: string;
@@ -420,6 +446,7 @@ export function createMemoryStore(): AccountStore {
   const profiles = new Map<string, StudyProfile>();
   const reports = new Map<string, Map<string, SyncedReport>>();
   const memories = new Map<string, SyncedMemory>();
+  const libraries = new Map<string, SyncedLibrary>();
   const syllabi = new Map<string, { json: string; fetchedAt: number }>();
   const clone = <T>(v: T): T => structuredClone(v);
 
@@ -447,6 +474,7 @@ export function createMemoryStore(): AccountStore {
       profiles.delete(id);
       reports.delete(id);
       memories.delete(id);
+      libraries.delete(id);
     },
     async linkOAuth(provider, subject, userId) {
       const key = `${provider}:${subject}`;
@@ -511,6 +539,13 @@ export function createMemoryStore(): AccountStore {
     },
     async putMemory(userId, memory) {
       memories.set(userId, clone(memory));
+    },
+    async getLibrary(userId) {
+      const l = libraries.get(userId);
+      return l ? clone(l) : null;
+    },
+    async putLibrary(userId, library) {
+      libraries.set(userId, clone(library));
     },
     async getSyllabus(key) {
       return syllabi.get(key) ?? null;

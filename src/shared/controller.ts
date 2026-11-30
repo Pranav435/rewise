@@ -9,6 +9,7 @@ import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "./api"
 import type { MaterialDigest } from "./material";
 import type { LanguageProfile } from "./language";
 import type { EarlierResult, Memory } from "./memory";
+import type { Category, LibrarySnapshot } from "./library";
 import type { Report } from "./report";
 import type { SessionEvent, SessionState } from "./session";
 import type { Settings, SessionRecord } from "./storage";
@@ -95,6 +96,26 @@ export interface SessionController {
     forgetAll(): Promise<void>;
     /** For each topic of `report` (by topic id), the student's newest earlier result on the same topic. */
     earlierResults(report: Report): Promise<Record<string, EarlierResult>>;
+  };
+
+  /**
+   * How the student organises their sessions (src/shared/library.ts): categories, pins and their own names for
+   * sessions. Every change rejects with a LibraryError whose message can be shown as it is (a name already used, a
+   * save that failed). Deleting a session forgets its place, pin and name on its own.
+   */
+  library: {
+    /** Snapshot; same object until something changes (useSyncExternalStore-safe). */
+    get(): LibrarySnapshot;
+    subscribe(listener: () => void): () => void;
+    addCategory(name: string): Promise<Category>;
+    renameCategory(id: string, name: string): Promise<void>;
+    /** Its sessions go back to uncategorised; no session is deleted. */
+    deleteCategory(id: string): Promise<void>;
+    /** Into a category, or (null) out of any. */
+    move(sessionId: string, categoryId: string | null): Promise<void>;
+    setPinned(sessionId: string, pinned: boolean): Promise<void>;
+    /** The student's own name for the session; blank or null goes back to the one Rewise gave it. */
+    rename(sessionId: string, name: string | null): Promise<void>;
   };
 
   /** Opens the bundled sample report (fixture 1): works with no keys, no mic, no network. */

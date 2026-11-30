@@ -1,6 +1,6 @@
 import { expect, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard, runSessionToReport, startButton, startSession, stopButton } from "./helpers/steps";
+import { onboard, openNewSession, runSessionToReport, startButton, startSession, stopButton } from "./helpers/steps";
 
 test.use({ viewport: { width: 360, height: 640 } });
 
@@ -57,8 +57,17 @@ async function unnamedButtons(page: Page): Promise<number> {
   );
 }
 
-test("a11y: home screen", async ({ page }) => {
+test("a11y: the sessions page", async ({ page }) => {
   await onboard(page);
+  expect(await unnamedButtons(page), "buttons without a name").toBe(0);
+  expect(await undersizedButtons(page, /^$/), "buttons under 48x48").toEqual([]);
+  expect(await tinyText(page), "text under 13px").toEqual([]);
+  await noHorizontalScroll(page, "sessions");
+});
+
+test("a11y: new session", async ({ page }) => {
+  await onboard(page);
+  await openNewSession(page);
   expect(await unnamedButtons(page), "buttons without a name").toBe(0);
   const box = (await startButton(page).boundingBox())!;
   // Big enough to hit with the phone on the desk, not a banner: 56px.

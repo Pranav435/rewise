@@ -23,6 +23,7 @@ import {
   PasswordChangeSchema,
   ProfileUpdateSchema,
   SignupRequestSchema,
+  SyncedLibrarySchema,
   SyncedMemorySchema,
   SyncedReportSchema,
   type AccountSession,
@@ -41,6 +42,7 @@ export const SESSION_TTL_MS = 30 * DAY_MS;
 const OAUTH_TTL_SECONDS = 10 * 60;
 const REPORT_BODY_LIMIT = 512 * 1024;
 const MEMORY_BODY_LIMIT = 512 * 1024;
+const LIBRARY_BODY_LIMIT = 512 * 1024;
 const SMALL_BODY_LIMIT = 8 * 1024;
 
 export interface AccountEnv extends OAuthEnv {
@@ -376,7 +378,7 @@ export function accountRoutes(deps: AccountDeps) {
     return c.json({ ok: true });
   });
 
-  // ------------------------------------------------------------ sync: reports and memory
+  // ------------------------------------------------------------ sync: reports, memory and the library
 
   app.get(ACCOUNT_ROUTES.reports, withStore, requireUser, async (c: Ctx) => {
     c.header("cache-control", "no-store");
@@ -419,6 +421,23 @@ export function accountRoutes(deps: AccountDeps) {
     if (existing && existing.updatedAt > parsed.data.updatedAt) return c.json({ memory: existing });
     await store.putMemory(userId, parsed.data);
     return c.json({ memory: parsed.data });
+  });
+
+  app.get(ACCOUNT_ROUTES.library, withStore, requireUser, async (c: Ctx) => {
+    c.header("cache-control", "no-store");
+    return c.json({ library: await c.get("store").getLibrary(c.get("user").id) });
+  });
+
+  /** How the sessions are organised: last write wins by updatedAt, like memory; the answer is the copy now kept. */
+  app.put(ACCOUNT_ROUTES.library, withStore, guardWrite, limit(LIBRARY_BODY_LIMIT), requireUser, async (c: Ctx) => {
+    const parsed = SyncedLibrarySchema.safeParse(await readJson(c));
+    if (!parsed.success) return fail(c, 400, err("bad_request", "That library does not match the sync contract."));
+    const store = c.get("store");
+    const userId = c.get("user").id;
+    const existing = await store.getLibrary(userId);
+    if (existing && existing.updatedAt > parsed.data.updatedAt) return c.json({ library: existing });
+    await store.putLibrary(userId, parsed.data);
+    return c.json({ library: parsed.data });
   });
 
   return app;

@@ -6,9 +6,9 @@ import { createCapture, prepareAudio } from "../capture/capture";
 import { createWakeLock } from "../capture/wake-lock";
 import { ReportSchema } from "@shared/report";
 import type { SpeechProvider } from "@shared/speech";
-import { createIdbRepository } from "../storage/idb";
+import { createIdbRepository, type LocalRepository } from "../storage/idb";
 import type { EngineDeps, RemoteHistory } from "./engine";
-import type { MemoryRepository } from "@shared/storage";
+import type { LibraryRepository, MemoryRepository } from "@shared/storage";
 import { loadSampleResource } from "./sample-resources";
 
 const reportFiles = import.meta.glob("../../../fixtures/reports/g01-photosynthesis.report.json", { import: "default" }) as Record<
@@ -65,16 +65,21 @@ export interface BrowserDepsOptions {
   remote?: RemoteHistory;
   /** Wraps the phone's memory store (a signed-in account syncs it: src/client/account/memory-sync.ts). */
   wrapMemories?: (local: MemoryRepository) => MemoryRepository;
+  /** Wraps the phone's library store (a signed-in account syncs it: src/client/account/library-sync.ts). */
+  wrapLibrary?: (local: LibraryRepository) => LibraryRepository;
 }
 
-export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps {
+/** `local` is the phone's own store, unwrapped: for launch-time work that must not trigger a sync push. */
+export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps & { local: LocalRepository } {
   const repo = createIdbRepository();
   const api = createApiClient();
   return {
+    local: repo,
     ...(options.account ? { account: options.account } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     repo,
     memories: options.wrapMemories ? options.wrapMemories(repo) : repo,
+    library: options.wrapLibrary ? options.wrapLibrary(repo) : repo,
     api,
     createCapture,
     prepareAudio,

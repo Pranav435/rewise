@@ -10,6 +10,7 @@ import type { Segment } from "@shared/segment";
 import type { MicPermission } from "@shared/session";
 import type { SpeechEvents, SpeechProvider } from "@shared/speech";
 import type { SessionRecord } from "@shared/storage";
+import { DEVICE_OWNER } from "@shared/memory";
 import { createIdbRepository } from "../storage/idb";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import { createSessionController, type EngineDeps } from "./engine";
@@ -818,6 +819,23 @@ describe("session engine", () => {
     expect(await h.controller.history.list()).toEqual([]);
     expect(await h.repo.getReport(id)).toBeNull();
     expect(listener).toHaveBeenCalled();
+  });
+
+  it("library: organising a session saves it on the phone; deleting the session forgets its pin, category and name", async () => {
+    const deps = setup().deps;
+    const repo = deps.repo as ReturnType<typeof createIdbRepository>;
+    const controller = createSessionController({ ...deps, library: repo });
+    await controller.ready;
+    await repo.createSession({ id: "s1", startedAt: 1, endedAt: 2, durationMs: 1, level: "class-10", status: "analysed", gaps: [], material: null, doubtCount: 0, title: "T" });
+    const physics = await controller.library.addCategory("Physics");
+    await controller.library.move("s1", physics.id);
+    await controller.library.setPinned("s1", true);
+    await controller.library.rename("s1", "Before the test");
+    expect(await repo.getLibrary(DEVICE_OWNER)).toMatchObject({ placements: { s1: physics.id }, names: { s1: "Before the test" } });
+
+    await controller.history.delete("s1");
+    expect(controller.library.get().library).toMatchObject({ placements: {}, pinned: {}, names: {}, categories: [physics] });
+    expect(await repo.getLibrary(DEVICE_OWNER)).toMatchObject({ placements: {}, pinned: {}, names: {} });
   });
 
   it("history.list excludes the session recording now", async () => {

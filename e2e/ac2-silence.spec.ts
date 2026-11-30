@@ -1,5 +1,5 @@
 import { expect, test } from "./helpers/test";
-import { onboard, peekUntil, waitForReport } from "./helpers/steps";
+import { onboard, openNewSession, peekUntil, waitForReport } from "./helpers/steps";
 
 interface Log {
   play: number[];
@@ -82,6 +82,7 @@ test("AC2: silence while listening", async ({ page }) => {
   });
   await page.addInitScript(instrument);
   await onboard(page, "/?fixture=g15-heart-doubt-negation&speech=fast");
+  await openNewSession(page);
   await page.getByRole("button", { name: "Start session" }).click();
   await expect(page.getByText("Listening", { exact: true })).toBeVisible();
   await page.waitForTimeout(500);

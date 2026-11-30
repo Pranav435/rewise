@@ -10,17 +10,26 @@
  *   settings  out-of-line key "settings"
  *   memories      keyPath id, index owner (v2): notes about the student, one owner per row (src/shared/memory.ts)
  *   memory-prefs  out-of-line key = owner (v2)
+ *   library       out-of-line key = owner (v3): how the owner organises their sessions (src/shared/library.ts)
  */
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import { DEFAULT_MEMORY_PREFS, type Memory, type MemoryPrefs } from "@shared/memory";
-import { DEFAULT_SETTINGS, type MemoryRepository, type SessionRecord, type Settings, type StudyRepository } from "@shared/storage";
+import { EMPTY_LIBRARY, SessionLibrarySchema } from "@shared/library";
+import {
+  DEFAULT_SETTINGS,
+  type LibraryRepository,
+  type MemoryRepository,
+  type SessionRecord,
+  type Settings,
+  type StudyRepository,
+} from "@shared/storage";
 
 const DB_NAME = "rewise";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 /** One repository for everything the phone keeps. */
-export type LocalRepository = StudyRepository & MemoryRepository;
+export type LocalRepository = StudyRepository & MemoryRepository & LibraryRepository;
 
 interface StoredSegment extends Segment {
   sessionId: string;
@@ -62,7 +71,10 @@ function open(factory: IDBFactory, name: string, onClose: () => void): Promise<I
         db.createObjectStore("memories", { keyPath: "id" }).createIndex("owner", "owner");
         db.createObjectStore("memory-prefs");
       }
-      // Future versions: add `if (ev.oldVersion < 3) { ... }` blocks here.
+      if (ev.oldVersion < 3) {
+        db.createObjectStore("library");
+      }
+      // Future versions: add `if (ev.oldVersion < 4) { ... }` blocks here.
     };
     // Another tab is holding an older connection open; it closes on versionchange (below), so
     // the open simply stays pending until then.
@@ -259,6 +271,21 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
       const store = tx.objectStore("memory-prefs");
       const existing = (await wrap(store.get(owner))) as Partial<MemoryPrefs> | undefined;
       store.put({ ...DEFAULT_MEMORY_PREFS, ...existing, ...patch }, owner);
+      await done(tx);
+    },
+
+    async getLibrary(owner) {
+      const d = await db();
+      const stored: unknown = await wrap(d.transaction("library").objectStore("library").get(owner));
+      // A copy that no longer matches the contract (written by a future version, or damaged) is not trusted.
+      const parsed = SessionLibrarySchema.safeParse(stored);
+      return parsed.success ? parsed.data : EMPTY_LIBRARY;
+    },
+
+    async saveLibrary(owner, library) {
+      const d = await db();
+      const tx = d.transaction("library", "readwrite", { durability: "strict" });
+      tx.objectStore("library").put(library, owner);
       await done(tx);
     },
   };

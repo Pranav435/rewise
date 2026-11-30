@@ -8,6 +8,7 @@ import App from "./App";
 import { SessionControllerContext } from "./session/context";
 import { createFakeController, type FakeController } from "./ui/testing/fake-controller";
 import { isFreshSession } from "./pwa/fresh-report";
+import { isSafeToRestartNow } from "./pwa/idle-probe";
 
 const fixture: Report = ReportSchema.parse(JSON.parse(raw));
 
@@ -143,7 +144,19 @@ describe("session", () => {
   });
 });
 
+/** Home opens on the student's sessions; Start lives on a new session. */
+async function newSession(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "New session" }));
+}
+
 describe("home", () => {
+  test("opens on the student's sessions, with New session first", async () => {
+    setup();
+    expect(await screen.findByRole("heading", { level: 1, name: "Your sessions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New session" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Start session/ })).toBeNull();
+  });
+
   test("sample report button calls openSampleReport", async () => {
     const user = userEvent.setup();
     const { c } = setup();
@@ -151,11 +164,42 @@ describe("home", () => {
     expect(c.calls.openSampleReport).toBe(1);
   });
 
-  test("Start calls controller.start", async () => {
+  test("New session opens the workspace; Start calls controller.start; Back returns to the sessions", async () => {
     const user = userEvent.setup();
     const { c } = setup();
-    await user.click(await screen.findByRole("button", { name: /Start session/ }));
+    await newSession(user);
+    expect(screen.getByRole("heading", { level: 1, name: "What are you explaining today?" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: /Start session/ }));
     expect(c.calls.start).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Back to your sessions" }));
+    expect(await screen.findByRole("button", { name: "New session" })).toHaveFocus();
+  });
+
+  test("an update may restart the app on the sessions page, never on a new session being set up", async () => {
+    const user = userEvent.setup();
+    setup();
+    await screen.findByRole("heading", { level: 1, name: "Your sessions" });
+    expect(isSafeToRestartNow()).toBe(true);
+    await newSession(user);
+    expect(isSafeToRestartNow()).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Back to your sessions" }));
+    await screen.findByRole("heading", { level: 1, name: "Your sessions" });
+    expect(isSafeToRestartNow()).toBe(true);
+  });
+
+  test("the Start shortcut (/?start=1) opens straight on a new session, Start focused, and Back still reaches the sessions", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/?start=1");
+    try {
+      setup();
+      const start = await screen.findByRole("button", { name: /Start session/ });
+      await vi.waitFor(() => expect(start).toHaveFocus());
+      expect(screen.getByText("Tap Start when you're ready")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Back to your sessions" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Your sessions" })).toBeInTheDocument();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   test("class picker saves the level", async () => {
@@ -164,6 +208,7 @@ describe("home", () => {
     await user.click(await screen.findByRole("radio", { name: "Class 8" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(c.calls.saved).toContainEqual({ level: "class-8" });
+    await newSession(user);
     expect(await screen.findByText("Class 8")).toBeInTheDocument();
   });
 
@@ -193,6 +238,7 @@ describe("home", () => {
     const c = createFakeController();
     c.setConfig({ speech: "mock", analysis: "mock", maxSessionMs: 1800000 });
     setup(c);
+    await newSession(userEvent.setup());
     expect(await screen.findByText("Demo mode: speech is simulated")).toBeInTheDocument();
   });
 
@@ -200,6 +246,7 @@ describe("home", () => {
     const c = createFakeController();
     c.setConfig({ speech: "live", analysis: "mock", maxSessionMs: 1800000 });
     setup(c);
+    await newSession(userEvent.setup());
     expect(await screen.findByText("Demo mode: reports are examples")).toBeInTheDocument();
     expect(screen.queryByText("Demo mode: speech is simulated")).not.toBeInTheDocument();
   });
@@ -246,7 +293,7 @@ describe("screen transitions", () => {
     const { c } = setup();
     act(() => c.setState({ status: "report", report: fixture }));
     // Old screen and old state are still on screen until the browser has taken its snapshot.
-    expect(screen.getByRole("button", { name: /Start session/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Your sessions" })).toBeInTheDocument();
     expect(document.documentElement.dataset.nav).toBe("forward");
     expect(queued).not.toBeNull();
     act(() => queued!());

@@ -1,13 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { SessionControllerContext, useSessionController, useSessionState } from "./session/context";
 import { markFreshSession } from "./pwa/fresh-report";
 import { hasUnsavedText, isSafeToRestart } from "./pwa/auto-update";
 import { setBusyProbe, setSafeToRestartProbe } from "./pwa/idle-probe";
 import { createHeldState, withHeldState } from "./ui/screen-transition";
-import HomeScreen from "./ui/HomeScreen";
+import HomeScreen, { readStartIntent } from "./ui/HomeScreen";
 import PrimingScreen from "./ui/PrimingScreen";
 import SessionScreen from "./ui/SessionScreen";
-import { currentHomePage, hasOpenSheet, installNavigation, screenOf } from "./ui/navigation";
+import { currentHomePage, currentHomeView, hasOpenSheet, installNavigation, openNewSession, screenOf } from "./ui/navigation";
 import type { SessionStatus } from "@shared/session";
 
 /** A session is recording: no update checks or downloads. */
@@ -39,6 +39,13 @@ export default function App() {
 function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
   const controller = real;
   const state = useSessionState();
+  // The "Start session" shortcut opens on a new session, decided before the first frame so the sessions page never
+  // flashes first (navigation gives it its history entry once installed). Idempotent, so a repeat call is harmless.
+  const [startNew] = useState(() => {
+    const yes = readStartIntent();
+    if (yes) openNewSession();
+    return yes;
+  });
 
   useEffect(() => {
     setBusyProbe(() => LIVE_STATUSES.has(controller.getState().status));
@@ -46,7 +53,8 @@ function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
       isSafeToRestart({
         status: controller.getState().status,
         material: controller.getMaterial().status,
-        pageOpen: currentHomePage() !== null,
+        // A new session being set up counts as open: a restart would land the student on their sessions instead.
+        pageOpen: currentHomePage() !== null || currentHomeView() === "new",
         sheetOpen: hasOpenSheet(),
         unsavedText: hasUnsavedText(document),
       }),
@@ -66,13 +74,14 @@ function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
     const nav = installNavigation({
       getStatus: () => controller.getState().status,
       dispatch: (e) => controller.dispatch(e),
+      startNew,
     });
     const unsub = controller.subscribe(() => nav.sync());
     return () => {
       unsub();
       nav.dispose();
     };
-  }, [controller]);
+  }, [controller, startNew]);
 
   const screen = screenOf(state.status);
 

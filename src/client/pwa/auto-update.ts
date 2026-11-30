@@ -41,7 +41,7 @@ export interface RestartState {
   status: SessionStatus;
   /** Notes attached on home for the next session ("none" when there are none). */
   material: "none" | "uploading" | "ready" | "error";
-  /** A page of the account (Profile, Settings, memory, sessions) is open over home. */
+  /** A page of the account (Profile, Settings, memory) is open over home, or a new session is being set up. */
   pageOpen: boolean;
   sheetOpen: boolean;
   unsavedText: boolean;

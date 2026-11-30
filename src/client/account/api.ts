@@ -4,6 +4,7 @@ import {
   ACCOUNT_ROUTES,
   AccountSessionSchema,
   AuthProvidersResponseSchema,
+  SyncedLibrarySchema,
   SyncedMemorySchema,
   SyncedReportListSchema,
   SyncedReportSchema,
@@ -14,6 +15,7 @@ import {
   type PasswordChange,
   type ProfileUpdate,
   type SignupRequest,
+  type SyncedLibrary,
   type SyncedMemory,
   type SyncedReport,
   type SyncedReportMeta,
@@ -60,6 +62,7 @@ const send = (method: string, body?: unknown): RequestInit => ({
 
 const Ok = zod.object({ ok: zod.literal(true) });
 const MemoryEnvelope = zod.object({ memory: SyncedMemorySchema.nullable() });
+const LibraryEnvelope = zod.object({ library: SyncedLibrarySchema.nullable() });
 
 export const accountApi = {
   providers: (): Promise<AuthProvidersResponse> => request(ACCOUNT_ROUTES.providers, {}, AuthProvidersResponseSchema),
@@ -90,6 +93,10 @@ export const accountApi = {
   getMemory: async (): Promise<SyncedMemory | null> => (await request(ACCOUNT_ROUTES.memory, {}, MemoryEnvelope)).memory,
   putMemory: async (memory: SyncedMemory): Promise<SyncedMemory | null> =>
     (await request(ACCOUNT_ROUTES.memory, send("PUT", memory), MemoryEnvelope)).memory,
+  getLibrary: async (): Promise<SyncedLibrary | null> => (await request(ACCOUNT_ROUTES.library, {}, LibraryEnvelope)).library,
+  /** Resolves with the copy the account now keeps: this one, or a newer one from another device. */
+  putLibrary: async (library: SyncedLibrary): Promise<SyncedLibrary | null> =>
+    (await request(ACCOUNT_ROUTES.library, send("PUT", library), LibraryEnvelope)).library,
 
   syllabus: (board: BoardId, level: Level): Promise<SyllabusResponse> =>
     request(`${ACCOUNT_ROUTES.syllabus}?board=${encodeURIComponent(board)}&level=${encodeURIComponent(level)}`, {}, SyllabusResponseSchema),

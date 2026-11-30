@@ -1,10 +1,11 @@
 import { AUDIO_CLOCK_DEAD, expect, test } from "./helpers/test";
-import { onboard, startButton } from "./helpers/steps";
+import { onboard, openNewSession, startButton } from "./helpers/steps";
 
 test("capture path: WAV-fed mic frames flow through the app (level moves, no pause banner)", async ({ page, audioClockAlive }, testInfo) => {
   test.skip(testInfo.project.name !== "pixel-chromium", "Chromium-only: WebKit's mock mic outputs exact zeros, so no level can move; AC1 covers WebKit capture start");
   test.skip(!audioClockAlive, AUDIO_CLOCK_DEAD);
   await onboard(page, "/?speech=fast");
+  await openNewSession(page);
   await startButton(page).click();
   const started = await page
     .waitForFunction(() => performance.getEntriesByName("rewise:capture-started").length > 0, undefined, { timeout: 15_000 })

@@ -1,36 +1,56 @@
+import { LEVEL_LABELS } from "@shared/level";
 import type { Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import { useEffect, useRef } from "react";
 import { useAccount } from "../../account/store";
+import { MenuButton, type MenuItem } from "../Menu";
 import { Sheet } from "../Sheet";
-import { IconTrash } from "../icons";
+import { IconMore } from "../icons";
 import { bandNames, formatDuration, formatWhen } from "./format";
 
-export interface DeleteTarget {
+/** A session a row's menu acts on, with what the row shows for it. */
+export interface SessionTarget {
   session: SessionRecord;
+  /** "Today, 7:40 pm". */
   when: string;
+  /** The name shown: the student's own, else the topics Rewise heard. */
+  title: string;
 }
+
+/** Kept for the delete flow (useDeleteSession). */
+export type DeleteTarget = SessionTarget;
 
 interface Props {
   sessions: SessionRecord[];
   reports: ReadonlyMap<string, Report | null>;
   now: number;
+  /** The student's own names for sessions (the library), shown instead of the topics Rewise heard. */
+  names?: Readonly<Record<string, string>>;
+  /** Added to a row's meta line (on a pinned row, the category it is in). */
+  note?: (session: SessionRecord) => string | null;
+  /** " (1 of 2)" by session id for rows whose names would otherwise repeat; computed here when absent. */
+  suffixes?: ReadonlyMap<string, string>;
   onOpen: (session: SessionRecord) => void;
-  onDelete: (target: DeleteTarget) => void;
+  /** What the row's ⋯ menu offers. */
+  actions: (target: SessionTarget) => MenuItem[];
   /** Called with a row's id once it is near the viewport, so reports load in batches as the list scrolls. */
   onVisible?: (ids: string[]) => void;
 }
 
-/** "(1 of 2)" for sessions from the same minute (same `when`), so button names stay unique; "" otherwise. */
-function uniqueSuffixes(whens: string[]): string[] {
+/** " (1 of 2)" for sessions from the same minute (same `when`), so button names stay unique; "" otherwise. */
+export function uniqueSuffixes(sessions: readonly SessionRecord[], now: number): Map<string, string> {
+  const whens = sessions.map((s) => formatWhen(s.startedAt, now));
   const total = new Map<string, number>();
   for (const w of whens) total.set(w, (total.get(w) ?? 0) + 1);
   const seen = new Map<string, number>();
-  return whens.map((w) => {
-    const n = (seen.get(w) ?? 0) + 1;
-    seen.set(w, n);
-    return total.get(w)! > 1 ? ` (${n} of ${total.get(w)})` : "";
-  });
+  return new Map(
+    sessions.map((s, i) => {
+      const w = whens[i]!;
+      const n = (seen.get(w) ?? 0) + 1;
+      seen.set(w, n);
+      return [s.id, total.get(w)! > 1 ? ` (${n} of ${total.get(w)})` : ""];
+    }),
+  );
 }
 
 /** Reports "near the viewport" rows to `onVisible`; without IntersectionObserver every row counts as visible. */
@@ -60,9 +80,13 @@ function useRowVisibility(ids: string[], onVisible: ((ids: string[]) => void) | 
   return listRef;
 }
 
-export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisible }: Props) {
-  const whens = sessions.map((s) => formatWhen(s.startedAt, now));
-  const suffixes = uniqueSuffixes(whens);
+/** The title a session shows: the student's own name, else the topics Rewise heard. */
+export function sessionTitle(session: SessionRecord, hasReport: boolean, names?: Readonly<Record<string, string>>): string {
+  return names?.[session.id] ?? (hasReport ? (session.title ?? "No topics heard") : "Report pending");
+}
+
+export function SessionRows({ sessions, reports, now, names, note, suffixes, onOpen, actions, onVisible }: Props) {
+  const own = suffixes ?? uniqueSuffixes(sessions, now);
   const listRef = useRowVisibility(
     sessions.map((s) => s.id),
     onVisible,
@@ -71,20 +95,20 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
     // role="list" restores list semantics that Safari drops when list-style is none.
     // eslint-disable-next-line jsx-a11y/no-redundant-roles
     <ul className="session-list" role="list" ref={listRef}>
-      {sessions.map((s, i) => {
-        const when = whens[i]!;
-        const suffix = suffixes[i]!;
+      {sessions.map((s) => {
+        const when = formatWhen(s.startedAt, now);
+        const suffix = own.get(s.id) ?? "";
         const report = reports.get(s.id);
         // A session whose re-analysis is waiting keeps its old report reachable.
         const hasReport = s.status === "analysed" || (s.status === "pending-analysis" && !!report);
         const updating = s.status === "pending-analysis" && hasReport;
         const bands = hasReport ? bandNames(report) : [];
-        const title = hasReport ? (s.title ?? "No topics heard") : "Report pending";
+        const title = sessionTitle(s, hasReport, names);
+        const extra = note?.(s);
+        const level = LEVEL_LABELS[s.level] ?? "";
         const meta = (
           <span className="session-row__meta">
-            {when}
-            {" · "}
-            {formatDuration(s.durationMs)}
+            {[when, formatDuration(s.durationMs), level, extra].filter(Boolean).join(" · ")}
           </span>
         );
         return (
@@ -111,7 +135,9 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
               >
                 <span className="session-row__text">
                   {meta}
-                  <span className="session-row__title" title={title}>{title}</span>
+                  <span className="session-row__title" title={title}>
+                    {title}
+                  </span>
                   {/* The line's height is always reserved, so rows do not jump when band names arrive. */}
                   <span className="session-row__bands" style={{ minHeight: "1.75rem" }}>
                     {updating ? (
@@ -127,15 +153,13 @@ export function SessionRows({ sessions, reports, now, onOpen, onDelete, onVisibl
                 </span>
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn--icon session-row__delete"
-              aria-label={`Delete session from ${when}${suffix}`}
-              onClick={() => onDelete({ session: s, when })}
+            <MenuButton
+              className="session-row__more"
+              label={`Options for the session from ${when}${suffix}`}
+              items={actions({ session: s, when, title })}
             >
-              <IconTrash />
-              <span className="visually-hidden">Delete</span>
-            </button>
+              <IconMore />
+            </MenuButton>
           </li>
         );
       })}

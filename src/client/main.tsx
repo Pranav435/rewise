@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App, { preloadScreens } from "./App";
 import { accountApi } from "./account/api";
 import { pullMemory, syncedMemories } from "./account/memory-sync";
+import { reconcileLibrary, syncedLibrary } from "./account/library-sync";
 import { AccountContext, createAccountStore, ownerFor, readAccountBoot } from "./account/store";
 import { createSessionController } from "./session/engine";
 import { createBrowserDeps, preloadSessionChunks } from "./session/browser-deps";
@@ -50,6 +51,7 @@ async function boot(): Promise<void> {
             delete: (id: string) => accountApi.deleteReport(id),
           },
           wrapMemories: (local) => syncedMemories(local, owner, accountApi),
+          wrapLibrary: (local) => syncedLibrary(local, owner, accountApi),
         }
       : {}),
   });
@@ -60,7 +62,9 @@ async function boot(): Promise<void> {
     await deps.repo
       .saveSettings({ ...(level ? { level } : {}), board, speakingLanguage })
       .catch(() => undefined);
-    await pullMemory(deps.memories, owner, accountApi);
+    // Side by side, so the library adds no wait of its own. The phone's repository, not the syncing wrapper:
+    // reconciling must not schedule a push of what it just took from the account.
+    await Promise.all([pullMemory(deps.memories, owner, accountApi), reconcileLibrary(deps.local, owner, accountApi)]);
   }
 
   const controller = createSessionController(deps);

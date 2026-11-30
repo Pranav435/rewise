@@ -7,16 +7,22 @@ import {
   peekUntil,
   reportHeading,
   runSessionToReport,
+  sessionRows,
   startSession,
   stopSession,
   waitForReport,
 } from "./helpers/steps";
 
-const sessionsHeading = (page: Page) => page.getByRole("heading", { name: "Your sessions" });
-const rows = (page: Page) =>
-  page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Delete session/ }) });
+const sessionsHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "Your sessions" });
+const rows = sessionRows;
 
-test("P1 history: two sessions, newest first, open the older, back, delete one", async ({ page }) => {
+/** Opens the ⋯ menu of the row at `index` and picks `item`. */
+async function pick(page: Page, index: number, item: string): Promise<void> {
+  await rows(page).nth(index).getByRole("button", { name: /^Options for the session/ }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
+
+test("P1 history: Done lands on the sessions; two sessions, newest first, open the older, back, delete one", async ({ page }) => {
   await runSessionToReport(page, undefined, "account");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(sessionsHeading(page)).toBeVisible();
@@ -37,10 +43,8 @@ test("P1 history: two sessions, newest first, open the older, back, delete one",
   await expect(sessionsHeading(page)).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
 
-  // Delete the newest: confirm sheet, then one row remains and focus is on the list heading.
-  // Delete the older (second) row. Do not rely on the same-minute "(n of N)" suffix: the two
-  // sessions can straddle a minute boundary.
-  await rows(page).nth(1).getByRole("button", { name: /^Delete session/ }).click();
+  // Delete the older (second) row from its menu: confirm sheet, then one row remains and focus is on the heading.
+  await pick(page, 1, "Delete");
   const sheet = page.getByRole("dialog", { name: "Delete this session?" });
   await expect(sheet).toContainText("removed from this phone, and the report from your account.");
   await sheet.getByRole("button", { name: "Delete" }).click();
@@ -52,7 +56,52 @@ test("P1 history: two sessions, newest first, open the older, back, delete one",
   await expect(rows(page)).toHaveCount(1);
 });
 
-test("P1 history: 200 worst-case sessions, full list, no overflow at 360 px and 200% text", async ({ page }) => {
+test("P1 library: a category, a move, a pin and a name survive a reload and reach the account", async ({ page }) => {
+  await runSessionToReport(page, undefined, "account");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(rows(page)).toHaveCount(1);
+
+  // The ⋯ menu from the keyboard, in a real browser: focus moves into it, arrows move, Escape returns to the button.
+  const options = rows(page).first().getByRole("button", { name: /^Options for the session/ });
+  await options.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Pin to top" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(options).toBeFocused();
+
+  await page.getByRole("button", { name: "New category" }).click();
+  await page.getByLabel("Category name").fill("Biology");
+  await page.getByRole("button", { name: "Make category" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Biology" })).toBeVisible();
+
+  await pick(page, 0, "Move to category");
+  await page.getByRole("dialog", { name: "Move to a category" }).getByRole("button", { name: "Biology" }).click();
+  const biology = page.locator("section", { has: page.getByRole("heading", { level: 2, name: "Biology" }) });
+  await expect(biology.locator("li[data-session-id]")).toHaveCount(1);
+
+  await pick(page, 0, "Rename");
+  await page.getByLabel("Session name").fill("Before the unit test");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(rows(page).first()).toContainText("Before the unit test");
+
+  await pick(page, 0, "Pin to top");
+  const pinned = page.locator("section", { has: page.getByRole("heading", { level: 2, name: "Pinned" }) });
+  await expect(pinned).toContainText("Biology"); // a pinned session says which category it is in
+
+  await page.reload();
+  await expect(pinned.locator("li[data-session-id]")).toHaveCount(1);
+  await expect(rows(page).first()).toContainText("Before the unit test");
+  await expect(page.getByRole("heading", { level: 2, name: "Biology" })).toBeVisible();
+
+  await expect
+    .poll(async () => ((await (await page.request.get("/api/sync/library")).json()) as { library: { categories: Array<{ name: string }> } | null }).library?.categories.map((c) => c.name), { timeout: 10_000 })
+    .toEqual(["Biology"]);
+});
+
+test("P1 history: 200 worst-case sessions, every one listed, no overflow at 360 px and 200% text", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await onboard(page, "/", "account");
   // The seeded sessions belong to this account; keep the 200 uploads that would follow off the server.
@@ -102,6 +151,7 @@ test("P1 history: 200 worst-case sessions, full list, no overflow at 360 px and 
   }, { base: report, owner });
   await page.reload();
   await expect(sessionsHeading(page)).toBeVisible();
+  await expect(rows(page)).toHaveCount(200);
 
   const overflow = () =>
     page.evaluate(() => {
@@ -116,17 +166,9 @@ test("P1 history: 200 worst-case sessions, full list, no overflow at 360 px and 
     });
   expect(await overflow()).toEqual({ page: 0, bad: [] });
 
-  await page.getByRole("button", { name: "See all sessions" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Your sessions" })).toBeFocused();
-  await expect(rows(page)).toHaveCount(200);
-  expect(await overflow()).toEqual({ page: 0, bad: [] });
-
   // 200% text
   await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
   expect(await overflow()).toEqual({ page: 0, bad: [] });
   const tap = await rows(page).first().getByRole("button").first().boundingBox();
   expect(tap!.height).toBeGreaterThanOrEqual(48);
-
-  await page.goBack();
-  await expect(page.getByRole("button", { name: "Start session" })).toBeVisible();
 });
