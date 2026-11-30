@@ -112,6 +112,12 @@ export const IconPlus = (p: P) => (
     <path d="M12 5v14M5 12h14" />
   </svg>
 );
+export const IconSearch = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="M16 16l4.5 4.5" />
+  </svg>
+);
 /** A row's or a category's menu: three dots. */
 export const IconMore = (p: P) => (
   <svg {...base(p)}>

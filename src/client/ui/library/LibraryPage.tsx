@@ -5,12 +5,13 @@ import { categoryOf, cleanName, groupSessions } from "../../../core/library";
 import { useLibrary, useMemory, useSessionController } from "../../session/context";
 import { announce } from "../announce";
 import { MenuButton, type MenuItem } from "../Menu";
-import { IconFolder, IconFolderPlus, IconMissed, IconMore, IconPen, IconPin, IconPlus, IconSolid, IconTrash, IconWrong } from "../icons";
+import { IconChevron, IconFolder, IconFolderPlus, IconMissed, IconMore, IconPen, IconPin, IconPlus, IconSolid, IconTrash, IconWrong } from "../icons";
 import { SessionRows, sessionTitle, uniqueSuffixes, type SessionTarget } from "../history/SessionList";
 import { useDeleteSession } from "../history/useDeleteSession";
 import { useSessionHistory } from "../history/useSessionHistory";
 import { MemoryCard } from "../memory/MemoryCards";
 import { DeleteCategorySheet, MoveSheet, NameSheet, messageOf } from "./LibrarySheets";
+import { LibraryTools, PickUp, WeekSummary, toFix, weekNumbers, type Filter } from "./LibraryOverview";
 
 type OpenSheet =
   | { kind: "new-category"; thenMove?: SessionTarget }
@@ -20,6 +21,25 @@ type OpenSheet =
   | { kind: "move"; target: SessionTarget };
 
 const countText = (n: number) => (n === 1 ? "1 session" : `${n} sessions`);
+
+/** Which groups this viewer folded away: a per-device convenience, so it lives in localStorage. */
+const COLLAPSED_KEY = "rewise:library-collapsed";
+function readCollapsed(): Set<string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as unknown;
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+function writeCollapsed(keys: Set<string>): void {
+  try {
+    if (keys.size) localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...keys]));
+    else localStorage.removeItem(COLLAPSED_KEY);
+  } catch {
+    /* storage unavailable: folding lasts for this visit */
+  }
+}
 
 /**
  * Where the app opens: the student's sessions, and the way to a new one. Pinned sessions first, then the student's
@@ -46,6 +66,9 @@ export function LibraryPage({
   const { library } = useLibrary();
   const memory = useMemory();
   const [sheet, setSheet] = useState<OpenSheet | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [collapsed, setCollapsed] = useState(readCollapsed);
   const del = useDeleteSession(history.refresh, () => headingRef.current?.focus({ preventScroll: true }));
   const sessions = history.sessions;
   const ids = useId();
@@ -143,6 +166,35 @@ export function LibraryPage({
   const categories = library.categories;
   const pinnedCount = grouped?.pinned.length ?? 0;
 
+  // A category deleted (here or on another device) while it was the filter: back to everything.
+  const shown: Filter = filter === "all" || filter === "none" || categories.some((c) => c.id === filter) ? filter : "all";
+
+  const toggle = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      writeCollapsed(next);
+      return next;
+    });
+
+  // Search and the category filter: one flat list of what matches, newest first.
+  const q = cleanName(query).toLocaleLowerCase();
+  const narrowed = q !== "" || shown !== "all";
+  const matches = (s: SessionRecord): boolean => {
+    if (shown === "none" && categoryOf(library, s.id)) return false;
+    if (shown !== "all" && shown !== "none" && library.placements[s.id] !== shown) return false;
+    if (!q) return true;
+    const topics = history.reports.get(s.id)?.topics.map((t) => t.title) ?? [];
+    return [sessionTitle(s, hasReport(s), library.names), s.title ?? "", ...topics].join(" \u0000 ").toLocaleLowerCase().includes(q);
+  };
+  const results = narrowed && sessions ? sessions.filter(matches) : [];
+  const resultsTitle = shown === "all" ? "Results" : shown === "none" ? "Uncategorised" : (categories.find((c) => c.id === shown)?.name ?? "Results");
+
+  // The latest finished session and what its report says to go over.
+  const latest = sessions?.find((s) => s.status === "analysed");
+  const pickItems = latest ? toFix(history.reports.get(latest.id)) : [];
+
   return (
     <div className="library">
       {notices}
@@ -156,16 +208,35 @@ export function LibraryPage({
         </button>
       </div>
 
-      {sessions && (organise || total > 0) && (
-        <div className="library__bar">
-          <p className="library__count">{total > 0 ? countText(total) : "No sessions yet"}</p>
-          {organise && (
-            <button type="button" className="btn btn--quiet library__add" onClick={() => setSheet({ kind: "new-category" })}>
-              <IconFolderPlus />
-              New category
-            </button>
-          )}
-        </div>
+      {sessions && total > 0 && <WeekSummary numbers={weekNumbers(sessions, history.reports, history.now)} />}
+
+      {latest && pickItems.length > 0 && !narrowed && (
+        <PickUp
+          session={latest}
+          title={sessionTitle(latest, true, library.names)}
+          items={pickItems}
+          now={history.now}
+          onOpen={() => void openSession(latest)}
+        />
+      )}
+
+      {sessions && (total > 0 || organise) && (
+        <LibraryTools
+          query={query}
+          onQuery={setQuery}
+          filter={shown}
+          onFilter={setFilter}
+          categories={total > 0 ? categories : []}
+          search={total > 0}
+          action={
+            organise && (
+              <button type="button" className="btn btn--outline library__add" onClick={() => setSheet({ kind: "new-category" })}>
+                <IconFolderPlus />
+                New category
+              </button>
+            )
+          }
+        />
       )}
 
       {sessions && total === 0 && (
@@ -179,19 +250,40 @@ export function LibraryPage({
         </section>
       )}
 
-      {grouped && pinnedCount > 0 && (
-        <Group id={`${ids}-pinned`} title="Pinned" count={pinnedCount}>
+      {narrowed && sessions && total > 0 && (
+        <Group id={`${ids}-results`} title={resultsTitle} count={results.length}>
+          {results.length > 0 ? (
+            rows(results, true)
+          ) : (
+            <div className="library-group__empty">
+              <p>{q ? `No sessions match “${cleanName(query)}”.` : "No sessions here yet."}</p>
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={() => {
+                  setQuery("");
+                  setFilter("all");
+                }}
+              >
+                Show all sessions
+              </button>
+            </div>
+          )}
+        </Group>
+      )}
+
+      {!narrowed && grouped && pinnedCount > 0 && (
+        <Group id={`${ids}-pinned`} title="Pinned" icon={<IconPin />} count={pinnedCount} collapsed={collapsed.has("pinned")} onToggle={() => toggle("pinned")}>
           {rows(grouped.pinned, true)}
         </Group>
       )}
 
-      {grouped?.groups.map((g, i) => {
+      {!narrowed && grouped?.groups.map((g, i) => {
         if (!g.category) {
           if (g.sessions.length === 0) return null;
-          // Without categories or pins the list needs no heading of its own.
-          if (categories.length === 0 && pinnedCount === 0) return <div key="all">{rows(g.sessions)}</div>;
+          const title = categories.length ? "Uncategorised" : pinnedCount ? "Other sessions" : "All sessions";
           return (
-            <Group key="rest" id={`${ids}-rest`} title={categories.length ? "Uncategorised" : "Other sessions"} count={g.sessions.length}>
+            <Group key="rest" id={`${ids}-rest`} title={title} count={g.sessions.length} collapsed={collapsed.has("rest")} onToggle={() => toggle("rest")}>
               {rows(g.sessions)}
             </Group>
           );
@@ -202,8 +294,11 @@ export function LibraryPage({
             key={g.category.id}
             id={`${ids}-c${i}`}
             title={g.category.name}
+            icon={<IconFolder />}
             count={g.sessions.length}
             menu={categoryMenu(g.category, inside)}
+            collapsed={collapsed.has(g.category.id)}
+            onToggle={() => toggle(g.category!.id)}
           >
             {g.sessions.length > 0 ? (
               rows(g.sessions)
@@ -307,17 +402,53 @@ export function LibraryPage({
   );
 }
 
-function Group({ id, title, count, menu, children }: { id: string; title: string; count: number; menu?: ReactNode; children: ReactNode }) {
+/**
+ * A group of sessions under a quiet heading. With `onToggle` the heading is also a disclosure button (the WAI-ARIA
+ * pattern: a button inside the heading, so the heading's name stays the group's name) that folds the group away.
+ */
+function Group({
+  id,
+  title,
+  icon,
+  count,
+  menu,
+  collapsed = false,
+  onToggle,
+  children,
+}: {
+  id: string;
+  title: string;
+  icon?: ReactNode;
+  count: number;
+  menu?: ReactNode;
+  collapsed?: boolean;
+  onToggle?: () => void;
+  children: ReactNode;
+}) {
+  const body = `${id}-body`;
   return (
-    <section className="library-group" aria-labelledby={id}>
+    <section className="library-group" aria-labelledby={id} data-collapsed={collapsed || undefined}>
       <div className="library-group__head">
         <h2 id={id} className="library-group__title">
-          {title}
+          {onToggle ? (
+            <button type="button" className="library-group__toggle" aria-expanded={!collapsed} aria-controls={body} onClick={onToggle}>
+              <IconChevron className="library-group__chevron" />
+              {icon && <span className="library-group__icon" aria-hidden="true">{icon}</span>}
+              {title}
+            </button>
+          ) : (
+            <span className="library-group__static">
+              {icon && <span className="library-group__icon" aria-hidden="true">{icon}</span>}
+              {title}
+            </span>
+          )}
         </h2>
         <span className="library-group__count">{countText(count)}</span>
         {menu}
       </div>
-      {children}
+      <div id={body} hidden={collapsed}>
+        {children}
+      </div>
     </section>
   );
 }
