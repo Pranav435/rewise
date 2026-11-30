@@ -274,6 +274,37 @@ describe("home with accounts", () => {
     expect(within(screen.getByRole("region", { name: "Memory" })).getByRole("button", { name: "See what Rewise knows" })).toHaveFocus();
   });
 
+  test("Settings: the theme is one three-way switch, Light, Dark or System default", async () => {
+    const user = userEvent.setup();
+    mountHome(storeFor(snapshot("guest")));
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const theme = screen.getByRole("group", { name: "Theme" });
+    expect(within(theme).getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual(["Light", "Dark", "System default"]);
+    try {
+      await user.click(within(theme).getByRole("radio", { name: "Dark" }));
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(within(theme).getByRole("radio", { name: "Dark" })).toBeChecked();
+      await user.keyboard("{ArrowRight}"); // radios: the arrow keys move the choice
+      expect(within(theme).getByRole("radio", { name: "System default" })).toBeChecked();
+      expect(document.documentElement.dataset.theme).toBeUndefined();
+    } finally {
+      await user.click(within(theme).getByRole("radio", { name: "System default" }));
+    }
+  });
+
+  test("the language list offers every language Rewise listens in, and the mix", async () => {
+    const user = userEvent.setup();
+    mountHome(storeFor(snapshot("guest")));
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const select = await screen.findByLabelText("Language you speak in sessions");
+    expect(within(select).getAllByRole("option").map((o) => (o as HTMLOptionElement).value)).toEqual([
+      "hinglish", "en", "hi", "bn", "mr", "gu", "ta", "te", "kn",
+    ]);
+    expect(within(select).getByRole("option", { name: "Tamil (தமிழ்)" })).toBeInTheDocument();
+    await user.selectOptions(select, "ta");
+    await waitFor(() => expect(c.calls.saved).toContainEqual(expect.objectContaining({ speakingLanguage: "ta" })));
+  });
+
   test("a guest's Settings says nothing is remembered and offers no way to memory", async () => {
     const user = userEvent.setup();
     mountHome(storeFor(snapshot("guest")));

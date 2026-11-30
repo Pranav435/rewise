@@ -8,6 +8,8 @@ import {
   SpeechTokenResponseSchema,
 } from "@shared/api";
 import { MAX_SESSION_MS } from "@shared/config";
+import { SPEAKING_LANGUAGES } from "@shared/account";
+import { SPOKEN_LANGS } from "@shared/language";
 import type { Report } from "@shared/report";
 import { createApp } from "./app";
 import type { Env } from "./env";
@@ -114,6 +116,20 @@ describe("POST /api/speech/token", () => {
     expect(mixed.searchParams.getAll("language_hint")).toHaveLength(8);
     // Anything else falls back to the mix.
     expect((await urlFor("fr")).searchParams.get("language")).toBe("multi");
+  });
+
+  it("every other Indian language listens with the code-switching model, expecting that language and English", async () => {
+    const app = createApp({ now: () => 1_000_000, log: () => undefined, fetch: async () => json({ access_token: "jwt", expires_in: 120 }) });
+    for (const lang of ["bn", "mr", "gu", "ta", "te", "kn"]) {
+      const res = await post(app, `/api/speech/token?lang=${lang}`, {}, { DEEPGRAM_API_KEY: "k" });
+      const url = new URL(SpeechTokenResponseSchema.parse(await res.json()).url);
+      expect(url.searchParams.get("language"), lang).toBe("multi");
+      expect(url.searchParams.getAll("language_hint"), lang).toEqual([lang, "en"]);
+    }
+  });
+
+  it("offers every language Rewise listens in, and the mix", () => {
+    expect(Object.keys(SPEAKING_LANGUAGES).sort()).toEqual(["hinglish", ...SPOKEN_LANGS].sort());
   });
 
   it("gives the grant a 5 s timeout signal and maps a timeout to 502", async () => {

@@ -46,10 +46,7 @@ export function MemorySummaryCard({ title }: { title: string }) {
   return (
     <section className="card settings-card" aria-labelledby={`${id}-h`}>
       <h2 id={`${id}-h`}>{title}</h2>
-      <p className="small muted">
-        Rewise remembers how you talk, the words you use, and how you explain and study, so its help sounds more like
-        you. You can see, correct or turn this off.
-      </p>
+      <p className="small muted">Rewise learns how you talk, the words you use, and how you explain and study, so its help sounds like you. You can see, correct or turn it off.</p>
       {memory.loaded ? (
         <dl className="summary-list">
           <div>
