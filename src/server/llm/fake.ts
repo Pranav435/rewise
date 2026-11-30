@@ -293,6 +293,9 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
         case "speech":
           output = echoSpeechScript(prompt);
           break;
+        case "recap-cut":
+          output = { expendable: [] }; // mock recaps are short: nothing to cut
+          break;
         case "memory":
           output = demoMemory(prompt, fixture1);
           break;

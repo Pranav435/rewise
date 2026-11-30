@@ -373,22 +373,27 @@ describe("exam-answer word limit", () => {
 describe("the recap's length", () => {
   const para = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag}${i}`).join(" ") + ".";
   const recapOf = (...sizes: number[]) => sizes.map((n, i) => para(n, `p${i}w`)).join("\n\n");
-  /** Answers each streamText call with the next text; records what each call asked. */
-  const sequence = (texts: Array<string | Error>) => {
+  /** Paragraphs of 10-word sentences: sentences[i] is how many in paragraph i. */
+  const sentenced = (...sentences: number[]) =>
+    sentences.map((count, p) => Array.from({ length: count }, (_, s) => para(10, `p${p}s${s}w`)).join(" ")).join("\n\n");
+  /** Answers each streamText call with the next text, and the cut call with `cut`; records what each call asked. */
+  const sequence = (texts: Array<string | Error>, cut: number[] | Error = []) => {
     const calls: Array<{ purpose: string; system: string; content: string }> = [];
     const llm: LlmClient = {
       kind: "fake",
-      async structured() {
-        throw new Error("unused");
+      async structured<T>(r: { purpose: string; system: string; content: Array<{ type: string; text?: string }> }) {
+        calls.push({ purpose: r.purpose, system: r.system, content: r.content.map((c) => c.text ?? "").join("") });
+        if (cut instanceof Error) throw cut;
+        return { expendable: cut } as T;
       },
       async *streamText(r) {
         calls.push({ purpose: r.purpose, system: r.system, content: r.content.map((c) => (c.type === "text" ? c.text : "")).join("") });
-        const next = texts[calls.length - 1];
+        const next = texts[calls.filter((c) => c.purpose.startsWith("resource:")).length - 1];
         if (next === undefined) throw new Error("no more texts");
         if (next instanceof Error) throw next;
         yield next;
       },
-    };
+    } as LlmClient;
     return { llm, calls };
   };
   const recap = {
@@ -400,7 +405,7 @@ describe("the recap's length", () => {
   } as never;
   const run = async (llm: LlmClient) => {
     let out = "";
-    for await (const c of streamResourceText(recap, { llm })) out += c;
+    for await (const c of streamResourceText(recap, { llm, retryDelayMs: 0 })) out += c;
     return out;
   };
   const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
@@ -413,41 +418,68 @@ describe("the recap's length", () => {
     expect(calls[0]!.system).toContain("Before you finish, check the length");
   });
 
-  it("edits a long draft to length, paragraph by paragraph, in the student's own language rule", async () => {
-    const { llm, calls } = sequence([recapOf(40, 200, 100, 60), recapOf(28, 140, 70, 42)]);
+  it("cuts a long draft by the sentences the model marks expendable, in its order, counted by code", async () => {
+    // 2 + 14 + 14 + 4 sentences of 10 words: 340 words, so four sentences go.
+    const long = sentenced(2, 14, 14, 4);
+    const { llm, calls } = sequence([long], [20, 7, 1, 33, 8, 9, 10]);
+    const out = await run(llm);
+    expect(words(long)).toBe(340);
+    expect(words(out)).toBe(300);
+    expect(out).not.toContain("p2s3w0"); // 20: paragraph 3, fourth sentence
+    expect(out).not.toContain("p1s4w0"); // 7
+    expect(out).toContain("p0s0w0"); // 1 is a paragraph's first sentence: kept
+    expect(out).toContain("p3s1w0"); // 33 is in the last paragraph: kept
+    expect(out).not.toContain("p1s5w0"); // 8
+    expect(out).not.toContain("p1s6w0"); // 9: now 300 words
+    expect(out).toContain("p1s7w0"); // 10: the recap was short enough before it
+    expect(out.split("\n\n")).toHaveLength(4);
+    expect(calls.map((c) => c.purpose)).toEqual(["resource:recap", "recap-cut"]);
+    expect(calls[1]!.system).toContain("Never list a sentence that gives a correction, names a point to revise, answers a doubt");
+    expect(calls[1]!.content).toContain("[20] (paragraph 3) p2s3w0");
+    expect(calls[1]!.content).toContain("(paragraph 4, last)");
+  });
+
+  it("never cuts below the minimum: a sentence that would take it under is skipped", async () => {
+    const long = sentenced(2, 12, 12, 4); // 300 words: in range, nothing to do
+    expect(words(await run(sequence([long], [5]).llm))).toBe(300);
+    const over = sentenced(2, 13, 12, 4); // 310
+    const out = await run(sequence([over], [5, 6, 7, 8, 9, 10, 11, 12, 13]).llm);
+    expect(words(out)).toBe(300);
+  });
+
+  it("a cut that finds nothing to drop falls back to an edit, in the student's own language rule", async () => {
+    const { llm, calls } = sequence([recapOf(40, 200, 100, 60), recapOf(28, 140, 70, 42)], []);
     expect(words(await run(llm))).toBe(280);
-    expect(calls.map((c) => c.purpose)).toEqual(["resource:recap", "resource:recap-resize"]);
-    const edit = calls[1]!.system;
-    expect(edit).toContain("It is 400 words now, so it needs about 120 words fewer.");
-    expect(edit).toContain("- Paragraph 2: 200 words now, about 140 after.");
+    expect(calls.map((c) => c.purpose)).toEqual(["resource:recap", "recap-cut", "resource:recap-resize"]);
+    const edit = calls[2]!.system;
+    expect(edit).toContain("It is 400 words now, so it needs about 130 words fewer.");
+    expect(edit).toContain("- Paragraph 2: 200 words now, about 135 after.");
     expect(edit).toContain("How the student speaks (measured from their transcript)");
     expect(edit).toContain("Hindi only in Roman script, never in Devanagari");
-    expect(calls[1]!.content.split("\n\n")).toHaveLength(4);
   });
 
   it("lengthens a short draft, and edits a second time when the first edit still misses", async () => {
     const { llm, calls } = sequence([recapOf(20, 100, 60, 30), recapOf(25, 120, 70, 35), recapOf(28, 135, 80, 37)]);
     expect(words(await run(llm))).toBe(280);
-    expect(calls[1]!.system).toContain("It is 210 words now, so it needs about 70 words more.");
+    expect(calls[1]!.system).toContain("It is 210 words now, so it needs about 75 words more.");
     expect(calls[2]!.system).toContain("It is 250 words now");
   });
 
-  it("keeps the closest version: an edit that does not get closer, or fails, never replaces it, and two edits at most", async () => {
-    const long = recapOf(40, 200, 100, 60);
-    const worse = sequence([long, recapOf(50, 220, 110, 70)]);
-    expect(await run(worse.llm)).toBe(long);
+  it("keeps the closest version: an edit that does not get closer, loses paragraphs or fails never replaces it", async () => {
+    const short = recapOf(20, 100, 60, 30);
+    const worse = sequence([short, recapOf(10, 90, 50, 30)]);
+    expect(await run(worse.llm)).toBe(short);
     expect(worse.calls).toHaveLength(2);
 
-    const failed = sequence([long, new Error("upstream down")]);
-    expect(await run(failed.llm)).toBe(long);
+    expect(await run(sequence([short, new Error("upstream down")]).llm)).toBe(short);
 
-    const stubborn = sequence([long, recapOf(40, 180, 100, 60), recapOf(40, 160, 100, 60), recapOf(28, 140, 70, 42)]);
-    expect(words(await run(stubborn.llm))).toBe(360);
-    expect(stubborn.calls).toHaveLength(3);
+    const lost = sequence([short, recapOf(70, 210)]);
+    expect(await run(lost.llm)).toBe(short);
+    const merged = sequence([short, recapOf(48, 180, 52)]);
+    expect(words(await run(merged.llm))).toBe(280);
 
-    // An edit that is the right length but merged or dropped a paragraph is not the same recap.
-    const merged = sequence([long, recapOf(28, 210, 42)]);
-    expect(await run(merged.llm)).toBe(long);
+    const long = recapOf(40, 200, 100, 60);
+    expect(await run(sequence([long], new Error("cut failed")).llm)).not.toBe("");
   });
 
   it("does not count or edit a recap written without spaces between words (Japanese, Chinese)", async () => {

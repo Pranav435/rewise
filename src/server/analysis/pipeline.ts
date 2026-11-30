@@ -53,7 +53,12 @@ import {
   materialPrompt,
   outlinePrompt,
   RECAP_RESIZE_PURPOSE,
+  RecapCutOutputSchema,
+  joinRecap,
+  recapCutPrompt,
   recapResizePrompt,
+  recapSentences,
+  type RecapSentence,
   resourceLanguageRule,
   resourcePrompt,
   speechScriptPrompt,
@@ -91,7 +96,7 @@ export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try askin
 const MORE_KEY_POINTS = "Return at least 3 key points.";
 const MAX_TOPICS = 6;
 
-const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, speech: 4_000, memory: 6_000 } as const;
+const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, speech: 4_000, memory: 6_000, cut: 3_000 } as const;
 
 const now = (): number => Date.now();
 const wordCount = (text: string): number => text.trim().split(/\s+/).filter(Boolean).length;
@@ -768,27 +773,78 @@ async function recapToLength(prompt: PromptParts, language: string, deps: Analys
   let text = draft.trim();
   let words = draftWords;
   let edits = 0;
-  // At most two edits: a big change comes out too timid the first time (348 words cut only to 324, measured).
+  const tried: Array<number | string> = [];
+  // Too long: sentences the model marks expendable are removed in its order, counted by code, until it fits.
+  if (words > RECAP_MAX_WORDS && text && !unspaced(text)) {
+    edits++;
+    try {
+      const sentences = recapSentences(text);
+      const cut = await structured(deps, "recap-cut", recapCutPrompt(sentences, words), RecapCutOutputSchema, "low", MAX_TOKENS.cut, signal);
+      const cutText = cutToLength(sentences, cut.expendable);
+      const cutWords = countWords(cutText);
+      tried.push(cutWords);
+      if (wordsOutside(cutWords) < wordsOutside(words)) {
+        text = cutText;
+        words = cutWords;
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      tried.push("cut failed");
+    }
+  }
+  // Too short (or a cut that could not get there): edited to length, at most twice in all; adding goes well
+  // (255 to 291, 233 to 283 words, measured).
   while (wordsOutside(words) > 0 && text && !unspaced(text) && edits < RECAP_MAX_EDITS) {
     edits++;
     try {
       let edited = "";
       for await (const chunk of streamPromptText(RECAP_RESIZE_PURPOSE, recapResizePrompt(text, words, language), deps, signal, null, false)) edited += chunk;
       const editedWords = countWords(edited);
-      if (!edited.trim() || wordsOutside(editedWords) >= wordsOutside(words) || paragraphCount(edited) !== paragraphCount(text)) break;
+      tried.push(editedWords);
+      // Kept when closer and whole: two paragraphs merged is fine, one gone is not.
+      if (!edited.trim() || wordsOutside(editedWords) >= wordsOutside(words)) break;
+      if (Math.abs(paragraphCount(edited) - paragraphCount(text)) > 1) {
+        tried.push("paragraphs");
+        break;
+      }
       text = edited.trim();
       words = editedWords;
     } catch (error) {
       if (signal?.aborted) throw error;
+      tried.push("failed");
       break; // the closest version so far stands: a recap a little long or short beats none
     }
   }
-  deps.log?.("resource.done", { kind: "recap", chars: text.length, draftWords, words, edits, ms: now() - t });
+  deps.log?.("resource.done", { kind: "recap", chars: text.length, draftWords, words, edits, tried: tried.join(" "), ms: now() - t });
   return text;
 }
 
 /** Edits a recap may get to reach its length. */
 const RECAP_MAX_EDITS = 2;
+
+/**
+ * Removes the sentences the model marked expendable, in its order, until the recap is within RECAP_MAX_WORDS, never
+ * taking it under RECAP_MIN_WORDS, never a paragraph's first sentence or one in the last paragraph, and never one the
+ * model did not mark.
+ */
+export function cutToLength(sentences: readonly RecapSentence[], expendable: readonly number[]): string {
+  const last = sentences.at(-1)?.paragraph ?? 0;
+  const first = new Set<number>();
+  const seen = new Set<number>();
+  for (const s of sentences) if (!seen.has(s.paragraph) && seen.add(s.paragraph)) first.add(s.id);
+  const kept = new Map(sentences.map((s) => [s.id, s]));
+  let words = sentences.reduce((n, s) => n + countWords(s.text), 0);
+  for (const id of expendable) {
+    if (words <= RECAP_MAX_WORDS) break;
+    const s = kept.get(id);
+    if (!s || first.has(id) || s.paragraph === last) continue;
+    const n = countWords(s.text);
+    if (words - n < RECAP_MIN_WORDS) continue;
+    kept.delete(id);
+    words -= n;
+  }
+  return joinRecap([...kept.values()]);
+}
 
 /**
  * Streams one resource prompt's text: plain text only, one retry on a retryable failure while nothing has been sent,

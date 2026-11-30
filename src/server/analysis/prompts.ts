@@ -855,6 +855,59 @@ export function recapPlan(report: Pick<Report, "topics" | "doubts">): string {
   ].join("\n");
 }
 
+/** One sentence of a recap, numbered for the cut call: its paragraph and its words. */
+export interface RecapSentence {
+  id: number;
+  paragraph: number;
+  text: string;
+}
+
+/** Sentence ends in the recap's languages: . ? ! and the Devanagari and Bengali danda. */
+const SENTENCE_SPLIT = /(?<=[.?!।॥])\s+/u;
+
+/** A recap's sentences, numbered from 1 in reading order, paragraph by paragraph. */
+export function recapSentences(text: string): RecapSentence[] {
+  const out: RecapSentence[] = [];
+  text
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .forEach((p, paragraph) => {
+      for (const s of p.split(SENTENCE_SPLIT)) if (s.trim()) out.push({ id: out.length + 1, paragraph, text: s.trim() });
+    });
+  return out;
+}
+
+/** The recap put back together from the sentences that are kept. */
+export function joinRecap(sentences: readonly RecapSentence[]): string {
+  const paragraphs = new Map<number, string[]>();
+  for (const s of sentences) paragraphs.set(s.paragraph, [...(paragraphs.get(s.paragraph) ?? []), s.text]);
+  return [...paragraphs.values()].map((p) => p.join(" ")).join("\n\n");
+}
+
+export const RecapCutOutputSchema = z.object({
+  expendable: z.array(z.number()).describe("Sentence numbers that could go, most expendable first"),
+});
+export type RecapCutOutput = z.infer<typeof RecapCutOutputSchema>;
+
+/**
+ * A recap over RECAP_MAX_WORDS: the model says which sentences could go, most expendable first, and code removes them
+ * until the recap is in range (the model judges what matters; code counts). Measured 2026-11-30: asked to rewrite to
+ * a length instead, gpt-oss-120b landed in range in 5 of 9 cuts, too timid or cutting a third (319 to 214 words).
+ */
+export function recapCutPrompt(sentences: readonly RecapSentence[], words: number): PromptParts {
+  const last = sentences.at(-1)?.paragraph ?? 0;
+  // Told only "list every sentence that could go", the model listed two (measured): it is told how many are needed.
+  const excess = words - (RECAP_MAX_WORDS - 10);
+  const average = Math.max(8, words / Math.max(1, sentences.length));
+  const atLeast = Math.ceil(excess / average) + 2;
+  const system = `A spoken two-minute recap of a student's report is ${words} words; it should be ${RECAP_MIN_WORDS} to ${RECAP_MAX_WORDS}, so about ${excess} words must go. Its sentences are numbered below. List the numbers of the sentences that could go without losing anything it must say, most expendable first: repeated praise, a second example or analogy, a point said twice, a reason given twice, filler. Never list a sentence that gives a correction, names a point to revise, answers a doubt, is the first sentence of a paragraph, or is in the last paragraph. List at least ${atLeast} sentences, more if you can: code removes them in your order only until the recap is short enough, so a spare at the end costs nothing.
+
+Return only the structured output.`;
+  const lines = sentences.map((s) => `[${s.id}] (paragraph ${s.paragraph + 1}${s.paragraph === last ? ", last" : ""}) ${s.text}`);
+  return { system, content: [{ type: "text", text: lines.join("\n") }] };
+}
+
 /** The purpose the recap's resize call goes out under (the fake LLM echoes it). */
 export const RECAP_RESIZE_PURPOSE = "resource:recap-resize";
 
@@ -864,8 +917,9 @@ export const RECAP_RESIZE_PURPOSE = "resource:recap-resize";
  * language mix and the scripts as they are.
  */
 export function recapResizePrompt(draft: string, words: number, language: string): PromptParts {
-  const aim = Math.round((RECAP_MIN_WORDS + RECAP_MAX_WORDS) / 2);
   const cut = words > RECAP_MAX_WORDS;
+  // Aimed past the middle of the range, the way it is approached: the model cuts and adds less than it is asked to.
+  const aim = cut ? RECAP_MIN_WORDS + 10 : RECAP_MAX_WORDS - 15;
   // Each paragraph scaled by the same factor, so the parts keep their balance and the total lands on the aim.
   const paragraphs = draft.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const count = (p: string) => (p.match(/\S+/g) ?? []).length;
