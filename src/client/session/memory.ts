@@ -253,7 +253,8 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
         }),
       ]);
       set({ enabled: deps.keepNothing ? false : prefs.enabled, items: deps.keepNothing ? [] : notes, loaded: true });
-      await refreshUsualMix();
+      // Only the memory page shows it: never hold the app's start for a read of every session.
+      void refreshUsualMix();
     },
 
     learningAtStop: () => (snap.enabled ? "pending" : "skipped"),

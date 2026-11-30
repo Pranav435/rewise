@@ -23,9 +23,25 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 img, picture, video, canvas, svg { display: block; max-width: 100%; }
+/* Controls behave like an app's: a long press on a button or tab never selects its label or opens the iOS callout. */
+button, [role="tab"], [role="switch"], .btn { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 input, button, textarea, select { font: inherit; color: inherit; }
 p, h1, h2, h3, h4, h5, h6, li { overflow-wrap: break-word; }
 #root { isolation: isolate; min-height: 100dvh; }
+
+/*
+ * Switching to a new version (src/client/pwa/auto-update.ts): the app's launch look (its background and mark) covers
+ * the old version until the new one has loaded. Purely visual; never shown for more than a moment in front of anyone.
+ */
+html.rewise-updating body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  /* The mark is inlined: the switch must not make the old service worker serve a request (measured: it held the
+     new version back). */
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%232a4bcf'/%3E%3Cpath d='M96 168a72 72 0 0 1 72-72h176a72 72 0 0 1 72 72v120a72 72 0 0 1-72 72H230l-92 70v-72a72 72 0 0 1-42-66z' fill='%23fff'/%3E%3Cg stroke='%232a4bcf' stroke-width='30' stroke-linecap='round' fill='none'%3E%3Cpath d='M180 204v56M232 172v120M284 188v88M336 214v36'/%3E%3C/g%3E%3C/svg%3E") center / 4.5rem no-repeat;
+}
 
 .visually-hidden {
   position: absolute;

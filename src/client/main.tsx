@@ -7,6 +7,7 @@ import { AccountContext, createAccountStore, ownerFor, readAccountBoot } from ".
 import { createSessionController } from "./session/engine";
 import { createBrowserDeps, preloadSessionChunks } from "./session/browser-deps";
 import { SessionControllerContext } from "./session/context";
+import { applyWaitingUpdateAtLaunch } from "./pwa/auto-update";
 import { registerRewiseServiceWorker, whenIdleAfterLoad } from "./pwa/register";
 import AuthScreen from "./ui/account/AuthScreen";
 // Global CSS is linked from index.html so it blocks first paint of the shell, not the app bundle.
@@ -75,7 +76,19 @@ async function boot(): Promise<void> {
   void accounts.verify();
 }
 
-void boot().catch(() => {
+// A new version downloaded last time and still waiting is switched to before anything is drawn (auto-update.ts):
+// the page reloads into it, and the static shell is all the student sees in between.
+void applyWaitingUpdateAtLaunch()
+  .catch(() => false)
+  .then((reloading) => {
+    if (!reloading) start();
+  });
+
+function start(): void {
+  void boot().catch(fallback);
+}
+
+function fallback(): void {
   // Accounts must never keep the app from starting: fall back to this phone alone.
   const controller = createSessionController(createBrowserDeps({ account: readAccountBoot().mode === "guest" ? { owner: "device", keepHistory: false } : undefined }));
   reactRoot.render(
@@ -85,7 +98,7 @@ void boot().catch(() => {
       </SessionControllerContext.Provider>
     </StrictMode>,
   );
-});
+}
 
 // Warm everything a session needs (screens, speech adapters) once the page has loaded and is idle, so the
 // Start tap never waits on a chunk. Capture itself is in the entry chunk because the tap must create the

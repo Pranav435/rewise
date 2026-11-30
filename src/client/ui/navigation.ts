@@ -37,6 +37,11 @@ let navIgnorePop = false;
 /** True while a plain-home sheet owns a pushed history entry (so back closes the sheet instead of leaving). */
 let homeSheetEntry = false;
 
+/** Whether any sheet is open (an update never restarts the app under one). */
+export function hasOpenSheet(): boolean {
+  return sheetStack.length > 0;
+}
+
 export function registerSheet(close: () => void): () => void {
   sheetStack.push(close);
   if (navWin && !navPushed && !subview && !homeSheetEntry) {

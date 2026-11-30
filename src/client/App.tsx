@@ -1,12 +1,17 @@
 import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
 import { SessionControllerContext, useSessionController, useSessionState } from "./session/context";
 import { markFreshSession } from "./pwa/fresh-report";
-import { setIdleOnHomeProbe } from "./pwa/idle-probe";
+import { hasUnsavedText, isSafeToRestart } from "./pwa/auto-update";
+import { setBusyProbe, setSafeToRestartProbe } from "./pwa/idle-probe";
 import { createHeldState, withHeldState } from "./ui/screen-transition";
 import HomeScreen from "./ui/HomeScreen";
 import PrimingScreen from "./ui/PrimingScreen";
 import SessionScreen from "./ui/SessionScreen";
-import { installNavigation, screenOf } from "./ui/navigation";
+import { currentHomePage, hasOpenSheet, installNavigation, screenOf } from "./ui/navigation";
+import type { SessionStatus } from "@shared/session";
+
+/** A session is recording: no update checks or downloads. */
+const LIVE_STATUSES: ReadonlySet<SessionStatus> = new Set(["priming", "listening", "interrupted", "stopping"]);
 
 const ReportScreen = lazy(() => import("./ui/ReportScreen"));
 
@@ -36,7 +41,16 @@ function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
   const state = useSessionState();
 
   useEffect(() => {
-    setIdleOnHomeProbe(() => controller.getState().status === "idle");
+    setBusyProbe(() => LIVE_STATUSES.has(controller.getState().status));
+    setSafeToRestartProbe(() =>
+      isSafeToRestart({
+        status: controller.getState().status,
+        material: controller.getMaterial().status,
+        pageOpen: currentHomePage() !== null,
+        sheetOpen: hasOpenSheet(),
+        unsavedText: hasUnsavedText(document),
+      }),
+    );
   }, [controller]);
 
   // Only a session that was just recorded is "fresh": not a re-analysis of a reopened report.
