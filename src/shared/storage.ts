@@ -54,8 +54,8 @@ export interface Settings {
   level: Level | null;
   /** The student's board (profile or, without an account, this phone): sessions use its official syllabus. */
   board: BoardId | null;
-  /** The language the student speaks in sessions; null = English and an Indian language mixed (the default model). */
-  speakingLanguage: SpeakingLanguage | null;
+  /** The languages the student speaks in sessions (src/shared/account.ts); none: Rewise listens for all of them. */
+  speakingLanguages: SpeakingLanguage[];
   /** First-launch privacy note seen (two-line note, §6). */
   privacyNoteSeen: boolean;
   /** Install offer already shown after the first report (§7: never on first launch). */
@@ -65,7 +65,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   level: null,
   board: null,
-  speakingLanguage: null,
+  speakingLanguages: [],
   privacyNoteSeen: false,
   installOfferShown: false,
 };

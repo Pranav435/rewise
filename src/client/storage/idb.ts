@@ -15,6 +15,7 @@
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import { DEFAULT_MEMORY_PREFS, type Memory, type MemoryPrefs } from "@shared/memory";
+import { languagesFromLegacy } from "@shared/account";
 import { EMPTY_LIBRARY, SessionLibrarySchema } from "@shared/library";
 import {
   DEFAULT_SETTINGS,
@@ -89,6 +90,16 @@ function open(factory: IDBFactory, name: string, onClose: () => void): Promise<I
     };
     req.onerror = () => reject(req.error ?? new Error("Could not open IndexedDB"));
   });
+}
+
+/**
+ * Settings saved before a student could pick several languages kept one, `speakingLanguage` (a language, or
+ * "hinglish" for the mix): it becomes the list. The old field is dropped once read.
+ */
+function withLanguages(stored: Settings & { speakingLanguage?: unknown }): Settings {
+  const { speakingLanguage, ...rest } = stored;
+  if (speakingLanguage === undefined) return rest;
+  return { ...rest, speakingLanguages: rest.speakingLanguages.length ? rest.speakingLanguages : languagesFromLegacy(speakingLanguage) };
 }
 
 export function createIdbRepository(factory: IDBFactory = indexedDB, name: string = DB_NAME): LocalRepository {
@@ -212,8 +223,10 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
 
     async getSettings() {
       const d = await db();
-      const stored = (await wrap(d.transaction("settings").objectStore("settings").get("settings"))) as Partial<Settings> | undefined;
-      return { ...DEFAULT_SETTINGS, ...stored };
+      const stored = (await wrap(d.transaction("settings").objectStore("settings").get("settings"))) as
+        | (Partial<Settings> & { speakingLanguage?: unknown })
+        | undefined;
+      return withLanguages({ ...DEFAULT_SETTINGS, ...stored });
     },
 
     async saveSettings(patch) {
@@ -221,8 +234,9 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
       // strict durability: the class choice must survive a reload (or a killed tab) right after Save.
       const tx = d.transaction("settings", "readwrite", { durability: "strict" });
       const store = tx.objectStore("settings");
-      const existing = (await wrap(store.get("settings"))) as Partial<Settings> | undefined;
-      store.put({ ...DEFAULT_SETTINGS, ...existing, ...patch }, "settings");
+      const existing = (await wrap(store.get("settings"))) as (Partial<Settings> & { speakingLanguage?: unknown }) | undefined;
+      // The stored copy is brought up to date first, so a patch's own list (even an empty one) always wins.
+      store.put({ ...withLanguages({ ...DEFAULT_SETTINGS, ...existing }), ...patch }, "settings");
       await done(tx);
     },
 

@@ -51,7 +51,7 @@ function DetailsCard({ session, store }: { session: AccountSession; store: Accou
     name.trim() !== session.user.name ||
     study.level !== saved.level ||
     study.board !== saved.board ||
-    (study.speakingLanguage ?? "hinglish") !== (saved.speakingLanguage ?? "hinglish") ||
+    study.speakingLanguages.join() !== saved.speakingLanguages.join() ||
     (study.school ?? "").trim() !== (saved.school ?? "");
 
   async function save(e: FormEvent) {
@@ -68,12 +68,12 @@ function DetailsCard({ session, store }: { session: AccountSession; store: Accou
         name: name.trim(),
         level: study.level,
         board: study.board,
-        speakingLanguage: study.speakingLanguage,
+        speakingLanguages: study.speakingLanguages,
         school: study.school?.trim() || null,
       });
       const p = next.profile;
       // Sessions read these from settings: keep this phone in step at once.
-      await controller.settings.save({ ...(p.level ? { level: p.level } : {}), board: p.board, speakingLanguage: p.speakingLanguage });
+      await controller.settings.save({ ...(p.level ? { level: p.level } : {}), board: p.board, speakingLanguages: p.speakingLanguages });
       // The saved profile re-keys this card (ProfilePage), so the form starts again from what was saved.
       announce("Profile saved.");
     } catch (err) {

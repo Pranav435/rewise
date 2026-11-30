@@ -57,7 +57,7 @@ export interface EngineDeps {
   library?: LibraryRepository;
   api: ApiClient;
   createCapture(options: CaptureOptions): Capture;
-  createSpeech(kind: "deepgram" | "fake", options?: { language: SpeakingLanguage | null }): SpeechProvider;
+  createSpeech(kind: "deepgram" | "fake", options?: { languages: readonly SpeakingLanguage[] }): SpeechProvider;
   clock: {
     now(): number;
     every(fn: () => void, ms: number): () => void;
@@ -658,7 +658,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
       onError: (e: { code: string; message: string }) => deps.log(`speech ${e.code}: ${e.message}`),
     };
-    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { language: settings.speakingLanguage });
+    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages: settings.speakingLanguages });
     try {
       await provider.start({ sessionId, events });
     } catch (e) {

@@ -1,27 +1,20 @@
 import { useEffect, useId, useState } from "react";
-import {
-  BOARD_LABELS,
-  NATIONAL_BOARDS,
-  SCHOOL_MAX,
-  SPEAKING_LANGUAGES,
-  STATE_BOARDS,
-  type BoardId,
-  type SpeakingLanguage,
-} from "@shared/account";
+import { BOARD_LABELS, NATIONAL_BOARDS, SCHOOL_MAX, STATE_BOARDS, type BoardId, type SpeakingLanguage } from "@shared/account";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { SyllabusResponse } from "@shared/syllabus";
 import { accountApi } from "../../account/api";
+import { LanguagePicker } from "./LanguagePicker";
 
 export interface StudyValues {
   level: Level | null;
   board: BoardId | null;
-  speakingLanguage: SpeakingLanguage | null;
+  speakingLanguages: SpeakingLanguage[];
   school?: string | null;
 }
 
 /**
- * Class, board, speaking language (and school, on a profile). Every one optional; blank means "not set". The language
- * list is every language Rewise listens in (src/shared/account.ts SPEAKING_LANGUAGES). Two columns on wide screens.
+ * Class, board, the languages spoken in sessions (and school, on a profile). Every one optional; blank means "not
+ * set", and no language means Rewise listens for all of them (LanguagePicker). Two columns on wide screens.
  */
 export function StudyFields({
   value,
@@ -84,23 +77,7 @@ export function StudyFields({
       </div>
 
       {/* The full row: its first choice is a long name that would be cut off in half a row. */}
-      <div className="field field--wide">
-        <label className="field__label" htmlFor={`${id}-lang`}>
-          Language you speak in sessions
-        </label>
-        <select
-          id={`${id}-lang`}
-          className="field__control"
-          value={value.speakingLanguage ?? "hinglish"}
-          onChange={(e) => onChange({ ...value, speakingLanguage: e.target.value as SpeakingLanguage })}
-        >
-          {(Object.keys(SPEAKING_LANGUAGES) as SpeakingLanguage[]).map((l) => (
-            <option key={l} value={l}>
-              {SPEAKING_LANGUAGES[l]}
-            </option>
-          ))}
-        </select>
-      </div>
+      <LanguagePicker value={value.speakingLanguages} onChange={(speakingLanguages) => onChange({ ...value, speakingLanguages })} />
 
       {withSchool && (
         <div className="field field--wide">

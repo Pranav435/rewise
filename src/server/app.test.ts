@@ -103,33 +103,30 @@ describe("POST /api/speech/token", () => {
     expect(seen!.body).toEqual({ ttl_seconds: 120 });
   });
 
-  it("uses the student's speaking language: one language drops the hints, a mix keeps them", async () => {
+  it("listens for the student's languages: English or Hindi alone has its own model; anything else, the code-switching one", async () => {
     const app = createApp({ now: () => 1_000_000, log: () => undefined, fetch: async () => json({ access_token: "jwt", expires_in: 120 }) });
-    const urlFor = async (lang: string) =>
-      new URL(SpeechTokenResponseSchema.parse(await (await post(app, `/api/speech/token?lang=${lang}`, {}, { DEEPGRAM_API_KEY: "k" })).json()).url);
-    const en = await urlFor("en");
-    expect(en.searchParams.get("language")).toBe("en");
-    expect(en.searchParams.getAll("language_hint")).toEqual([]);
-    expect((await urlFor("hi")).searchParams.get("language")).toBe("hi");
-    const mixed = await urlFor("hinglish");
-    expect(mixed.searchParams.get("language")).toBe("multi");
-    expect(mixed.searchParams.getAll("language_hint")).toHaveLength(8);
-    // Anything else falls back to the mix.
-    expect((await urlFor("fr")).searchParams.get("language")).toBe("multi");
+    const urlFor = async (query: string) =>
+      new URL(SpeechTokenResponseSchema.parse(await (await post(app, `/api/speech/token${query}`, {}, { DEEPGRAM_API_KEY: "k" })).json()).url);
+    const listen = async (query: string) => {
+      const url = await urlFor(query);
+      return [url.searchParams.get("language"), url.searchParams.getAll("language_hint")];
+    };
+    expect(await listen("?langs=en")).toEqual(["en", []]);
+    expect(await listen("?langs=hi")).toEqual(["hi", []]);
+    // One Indian language, or several: the code-switching model, expecting them and English, students mixing it in.
+    for (const lang of ["bn", "mr", "gu", "ta", "te", "kn"]) expect(await listen(`?langs=${lang}`), lang).toEqual(["multi", ["en", lang]]);
+    expect(await listen("?langs=ta,hi")).toEqual(["multi", ["en", "hi", "ta"]]);
+    expect(await listen("?langs=en,hi")).toEqual(["multi", ["en", "hi"]]);
+    // None chosen, or none Rewise knows: every language.
+    expect(await listen("")).toEqual(["multi", ["en", "hi", "bn", "mr", "gu", "ta", "te", "kn"]]);
+    expect(await listen("?langs=fr")).toEqual(["multi", ["en", "hi", "bn", "mr", "gu", "ta", "te", "kn"]]);
+    // A phone from before several languages sends one `lang`.
+    expect(await listen("?lang=ta")).toEqual(["multi", ["en", "ta"]]);
+    expect(await listen("?lang=hinglish")).toEqual(["multi", ["en", "hi", "bn", "mr", "gu", "ta", "te", "kn"]]);
   });
 
-  it("every other Indian language listens with the code-switching model, expecting that language and English", async () => {
-    const app = createApp({ now: () => 1_000_000, log: () => undefined, fetch: async () => json({ access_token: "jwt", expires_in: 120 }) });
-    for (const lang of ["bn", "mr", "gu", "ta", "te", "kn"]) {
-      const res = await post(app, `/api/speech/token?lang=${lang}`, {}, { DEEPGRAM_API_KEY: "k" });
-      const url = new URL(SpeechTokenResponseSchema.parse(await res.json()).url);
-      expect(url.searchParams.get("language"), lang).toBe("multi");
-      expect(url.searchParams.getAll("language_hint"), lang).toEqual([lang, "en"]);
-    }
-  });
-
-  it("offers every language Rewise listens in, and the mix", () => {
-    expect(Object.keys(SPEAKING_LANGUAGES).sort()).toEqual(["hinglish", ...SPOKEN_LANGS].sort());
+  it("offers every language Rewise listens in, and no mix of its own (picking several is the mix)", () => {
+    expect(Object.keys(SPEAKING_LANGUAGES)).toEqual([...SPOKEN_LANGS]);
   });
 
   it("gives the grant a 5 s timeout signal and maps a timeout to 502", async () => {
