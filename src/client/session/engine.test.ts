@@ -903,6 +903,10 @@ describe("memory: learning about the student", () => {
     expect(h.learnCalls[0]).toMatchObject({ level: "class-10", report: { sessionId: id }, memories: [] });
     expect(h.learnCalls[0]!.segments.map((s) => s.text)).toEqual([LONG]);
     expect(h.learnCalls[0]!.language?.mix.map((m) => m.lang).sort()).toEqual(["en", "hi"]);
+    expect(h.learnCalls[0]!.kinds).toContain("words");
+    // The memory page's "How you speak": the session's mix, measured, once it has been learned from.
+    await vi.waitFor(() => expect(h.controller.memory.get().usualMix?.sessions).toBe(1));
+    expect(h.controller.memory.get().usualMix?.language?.mix.map((m) => m.lang).sort()).toEqual(["en", "hi"]);
     const notes = h.controller.memory.get().items;
     expect(notes).toEqual([expect.objectContaining({ kind: "speaking", text: note.text, source: "learned", sessionIds: [id] })]);
     expect(await h.repo.listMemories("device")).toEqual(notes);
@@ -923,14 +927,17 @@ describe("memory: learning about the student", () => {
     h.setNow(1_000_000 + 2 * 86_400_000);
     const second = await sessionToReport(h);
     const analysed = h.analyseCalls[1] as { student?: { memories: unknown[] } };
-    expect(analysed.student?.memories).toEqual([{ kind: "speaking", text: note.text }]);
+    expect(analysed.student?.memories).toEqual([{ kind: "speaking", text: note.text, seen: 1 }]);
+    // The second learning call is told how established each note is.
+    await learned(h, second);
+    expect(h.learnCalls[1]!.memories).toEqual([expect.objectContaining({ kind: "speaking", text: note.text, source: "learned", seen: 1 })]);
 
     const report = h.controller.getState().report!;
     expect(await h.controller.memory.earlierResults(report)).toEqual({ t1: { sessionId: first, startedAt: 1_000_000, band: 1, missed: [], wrong: [] } });
     const stream = vi.spyOn(h.deps.api, "streamResource");
     for await (const c of h.controller.streamResource({ kind: "practice", topic: report.topics[0]!, level: "class-10", transcript: LONG, material: null })) void c;
     expect(stream.mock.calls[0]![0].student).toEqual({
-      memories: [{ kind: "speaking", text: note.text }],
+      memories: [{ kind: "speaking", text: note.text, seen: expect.any(Number) }],
       history: [{ topic: "Photosynthesis", daysAgo: 2, missed: [], wrong: [] }],
       usualLanguage: expect.objectContaining({ words: expect.any(Number) }),
     });

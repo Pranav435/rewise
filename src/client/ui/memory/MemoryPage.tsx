@@ -6,6 +6,7 @@ import { announce } from "../announce";
 import { IconBack } from "../icons";
 import { closeHomePage } from "../navigation";
 import { MemoryList, memoriesCount } from "./MemoryList";
+import { knowsHowTheyTalk, mixPercents, mixSentence, sessionsBehind } from "./how-you-speak";
 
 /** Where the notes are kept, in the words the page uses: the account follows the student, the phone does not. */
 function useKeptWith(): "account" | "phone" {
@@ -45,6 +46,50 @@ function LearningCard() {
         {memory.enabled
           ? "Rewise learns after each session and uses what it knows."
           : "Rewise isn't learning anything new or using what it remembers. It all stays until you forget it."}
+      </p>
+    </section>
+  );
+}
+
+/**
+ * How Rewise hears the student: their usual language mix, measured from their recent sessions (never a memory, so it
+ * has no Forget: deleting a session takes it out), and what Rewise does with it. Shown once there is a mix to show.
+ */
+function HowYouSpeakCard() {
+  const memory = useMemory();
+  const id = useId();
+  const profile = memory.usualMix?.language;
+  if (!memory.enabled || !profile || profile.mix.length === 0) return null;
+  const rows = mixPercents(profile);
+  const measured = memory.usualMix?.sessions ?? 0;
+  const behind = sessionsBehind(memory.items);
+  return (
+    <section className="card settings-card" aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`}>How you speak</h2>
+      <p>{mixSentence(profile)}</p>
+      {rows.length > 1 && (
+        // The sentence above says it all; the bar is the same mix at a glance.
+        <div className="mix-bar" aria-hidden="true">
+          <div className="mix-bar__bar">
+            {rows.map((r, i) => (
+              <span key={r.lang} className={`mix-bar__part mix-bar__part--${Math.min(i, 2)}`} style={{ flexGrow: r.percent }} />
+            ))}
+          </div>
+          <div className="mix-bar__legend">
+            {rows.map((r, i) => (
+              <span key={r.lang} className="mix-bar__key">
+                <span className={`mix-bar__swatch mix-bar__part--${Math.min(i, 2)}`} />
+                {r.name} {r.percent}%
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className="small muted">
+        Measured from your last {measured === 1 ? "session" : `${measured} sessions`}. Rewise writes your answers, gap
+        fixes and recaps in the same mix{knowsHowTheyTalk(memory.items) ? ", in your own words where it can" : ""}.{" "}
+        {behind > 0 ? `What it knows about you comes from ${behind === 1 ? "1 session" : `${behind} sessions`}; ` : ""}
+        {behind > 0 ? "the" : "The"} more you study out loud, the more its help sounds like you.
       </p>
     </section>
   );
@@ -247,13 +292,15 @@ export function MemoryPage({ headingRef }: { headingRef: RefObject<HTMLHeadingEl
         What Rewise knows about you
       </h1>
       <p className="small muted settings-page__lede">
-        Rewise remembers how you talk, explain and study, so its fixes, answers and recaps sound more like you.{" "}
+        Rewise remembers how you talk, the words you use, and how you explain and study, so its fixes, answers and recaps
+        sound more like you.{" "}
         {kept === "account"
           ? "It's saved to your account, so it follows you to any phone or computer you sign in on, and is sent only when Rewise writes something for you."
           : "What it remembers stays on this phone and is sent only when Rewise writes something for you."}
       </p>
 
       <LearningCard />
+      <HowYouSpeakCard />
       <LearnedCard />
       <ToldCard />
       {memory.items.length > 0 && <ForgetAllCard pageHeadingRef={headingRef} />}

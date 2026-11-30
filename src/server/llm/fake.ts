@@ -213,7 +213,7 @@ function demoMemory(prompt: string, fixture1: boolean): MemoryOutput {
   const known = at < 0 ? [] : [...prompt.slice(at).matchAll(/^- \[(n\d+)\] \([^)]*\) (.*)$/gm)].map((m) => ({ id: m[1]!, text: m[2]! }));
   const notes = fixture1
     ? FIXTURE1_MEMORY.notes
-    : [{ kind: "explaining" as const, text: "Demo mode: connect Workers AI and Rewise learns how you talk and explain.", sameAs: null, meant: null, heard: null }];
+    : [{ kind: "explaining" as const, text: "Demo mode: connect Workers AI and Rewise learns how you talk, the words you use and how you explain.", sameAs: null, meant: null, heard: null }];
   return {
     notes: notes.map((n) => ({ ...n, sameAs: known.find((k) => k.text === n.text)?.id ?? null })),
     outdated: [],

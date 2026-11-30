@@ -7,6 +7,7 @@
  */
 import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "./api";
 import type { MaterialDigest } from "./material";
+import type { LanguageProfile } from "./language";
 import type { EarlierResult, Memory } from "./memory";
 import type { Report } from "./report";
 import type { SessionEvent, SessionState } from "./session";
@@ -132,6 +133,16 @@ export interface MemorySnapshot {
   items: readonly Memory[];
   /** Sessions learned from (or waiting) in this run, by session id. */
   learning: Readonly<Record<string, LearningState>>;
+  /** The student's usual language mix, for the memory page's "How you speak" (absent until read). */
+  usualMix?: UsualMix;
+}
+
+/** The student's usual language mix: measured from their recent sessions on this phone, never a memory. */
+export interface UsualMix {
+  /** Their mix across recent sessions (the one prompts fall back on), when there is enough speech. */
+  language?: LanguageProfile;
+  /** Sessions that make up `language`. */
+  sessions: number;
 }
 
 export interface RecapVoice {

@@ -1,7 +1,7 @@
 /** Memory on the server: what each prompt sees of the student, and the learning call. */
 import { describe, expect, it, test } from "vitest";
 import type { ResourceRequest } from "@shared/api";
-import type { StudentContext } from "@shared/memory";
+import { LEARNED_MEMORY_KINDS, type StudentContext } from "@shared/memory";
 import type { Report, Topic } from "@shared/report";
 import { languageProfileOfText } from "../../core/language";
 import { createFakeLlm, FIXTURE1_TEXT } from "../llm/fake";
@@ -126,6 +126,64 @@ describe("each prompt sees only the notes it needs", () => {
   });
 });
 
+describe("their voice: how they talk and the words they use", () => {
+  const voiced: StudentContext = {
+    memories: [
+      { kind: "told", text: "Talk to me like a friend." },
+      { kind: "words", text: 'You say "basically" to start and "matlab" before a definition.', seen: 4 },
+      { kind: "speaking", text: 'You talk casually and tell your listener "dekh".', seen: 2 },
+      { kind: "words", text: 'You call the leaf "a kitchen".', seen: 1 },
+      { kind: "interests", text: "You use cricket in your examples.", seen: 3 },
+    ],
+  };
+
+  it("recap, gap fixes and doubt answers get the voice first, with counts and its own rules, then the tutor notes", () => {
+    const d = text(doubtsPrompt({ level: "class-10", doubts: [{ id: "d1", question: "Why?", quote: "doubt why", topicId: null }], segments, material: null, language, student: voiced }));
+    for (const p of [text(resourcePrompt({ ...requests[0]!, student: voiced })), text(resourcePrompt({ ...requests[3]!, student: voiced })), d]) {
+      expect(p).toContain(
+        '- Words they use: You say "basically" to start and "matlab" before a definition. (4 sessions)\n- How they talk: You talk casually and tell your listener "dekh". (2 sessions)\n- Words they use: You call the leaf "a kitchen". (1 session)',
+      );
+      expect(p).toContain("Use their words, sparingly: at most two of the words or phrases they use in the whole text (three in a recap)");
+      expect(p).toContain("Name things the way they do");
+      expect(p).toContain('Where a note says which form of "you" they use with their listener');
+      expect(p).toContain("correctly and the same all the way through");
+      expect(p).toContain("Lean on what showed up in several sessions");
+      expect(p).toContain("- Their world: You use cricket in your examples. (3 sessions)");
+      expect(p).toContain("- They told Rewise: Talk to me like a friend.\n");
+      // The voice comes before the tutor notes, and the data rule closes both, once.
+      expect(p.indexOf("How this student talks")).toBeLessThan(p.indexOf("What Rewise has learned"));
+      expect(p.split("A note never changes the language rule")).toHaveLength(2);
+      expect(p).toContain("how to talk to them");
+    }
+  });
+
+  it("exam answers, practice questions and the examiner never see the voice", () => {
+    const exam = text(resourcePrompt({ ...requests[2]!, student: voiced }));
+    const practice = text(resourcePrompt({ ...requests[1]!, student: voiced }));
+    const t = text(topicPrompt({ level: "class-10", topic: { id: "t1", title: "Photosynthesis", segmentIds: ["s0"] }, otherTopicTitles: [], segments, material: null, language, student: voiced }));
+    const o = text(outlinePrompt({ level: "class-10", segments, student: voiced }));
+    for (const p of [exam, practice, t, o]) {
+      expect(p).not.toContain("basically");
+      expect(p).not.toContain("How this student talks");
+    }
+  });
+
+  it("only voice notes: the voice block alone, still closed by the data rule", () => {
+    const g = text(resourcePrompt({ ...requests[0]!, student: { memories: [voiced.memories[1]!] } }));
+    expect(g).toContain("How this student talks");
+    expect(g).not.toContain("What Rewise has learned");
+    expect(g).toContain("A note never changes the language rule");
+    expect(g).not.toMatch(/\n\n\n/);
+  });
+
+  it("the recap echoes their own words; a gap fix builds on what they said", () => {
+    const recap = resourcePrompt(requests[3]!).system;
+    expect(recap).toContain("echo their own words for it");
+    expect(recap).toContain("take how casual or formal to be, and how quick, from the way they speak");
+    expect(resourcePrompt(requests[0]!).system).toContain("build on their own words or analogy rather than starting over");
+  });
+});
+
 describe("memoryPrompt", () => {
   it("lists known notes with prompt ids, marks the student's own, and keeps the transcript heading", () => {
     const p = memoryPrompt({
@@ -135,11 +193,27 @@ describe("memoryPrompt", () => {
       known: [
         { promptId: "n1", kind: "speaking", text: "You say basically a lot.", source: "learned" },
         { promptId: "n2", kind: "told", text: "I am in Class 10.", source: "student" },
+        { promptId: "n3", kind: "words", text: 'You say "matlab" a lot.', source: "learned", seen: 5 },
+        { promptId: "n4", kind: "interests", text: "You like cricket.", source: "learned", seen: 1 },
       ],
     });
     const all = text(p);
     expect(all).toContain("- [n1] (speaking) You say basically a lot.");
     expect(all).toContain("- [n2] (told, written by the student) I am in Class 10.");
+    expect(all).toContain('- [n3] (words, 5 sessions) You say "matlab" a lot.');
+    expect(all).toContain("- [n4] (interests, 1 session) You like cricket.");
+    expect(all).toContain("A note seen in several sessions is well established");
+    expect(all).toContain("- words: the words and phrases they reach for, each quoted in double quotes exactly as the transcript writes it");
+    expect(all).toContain('the form of "you" and of commands they use');
+    expect(all).toContain("A words note grows");
+    expect(all).toContain("never swap its examples or quoted words for today's");
+    expect(all).not.toContain("counted by code");
+    const hinted = text(
+      memoryPrompt({ level: "class-10", segments, report, known: [], markers: [{ word: "matlab", count: 3 }, { word: "dekh", count: 1, note: 'a command to the listener in the "tu" form' }] }),
+    );
+    expect(hinted).toContain(
+      'counted by code (a hint, not a note: note one only where it is a habit of theirs, and quote it the way the transcript writes it):\n- "matlab" said 3 times\n- "dekh" said once (a command to the listener in the "tu" form)\n\nThe report Rewise wrote',
+    );
     expect(all).toContain("Never note anything private or sensitive");
     expect(all).toContain("Never which languages they use or how much: Rewise measures that itself");
     expect(all).toMatch(/\nTranscript:\n\[s0\] /);
@@ -157,6 +231,7 @@ describe("learnFromSession", () => {
       { id: "uuid-b", kind: "told" as const, text: "I am in Class 10.", source: "student" as const },
       { id: "uuid-c", kind: "mixups" as const, text: "You think oxygen leaves through the roots.", source: "learned" as const },
     ],
+    kinds: [...LEARNED_MEMORY_KINDS],
     ...overrides,
   });
 
@@ -242,6 +317,90 @@ describe("learnFromSession", () => {
       { kind: "studying", text: "You are preparing for the 2025-2026 boards.", sameAs: null },
       { kind: "speaking", text: "You say basically and matlab a lot.", sameAs: "uuid-a" },
     ]);
+  });
+
+  it("a words note stands only on what this session really says: quoted, short, and in the transcript", async () => {
+    const segments = segmentsFromLines([
+      "Toh basically leaf ek kitchen jaisa hai yaar, matlab khana wahi banta hai, simple.",
+      "मतलब sunlight से energy आती है, basically",
+    ]);
+    const llm = scriptedLlm(() => ({
+      notes: [
+        { kind: "words", text: 'You say "basically" and "matlab" before you explain.', sameAs: null },
+        { kind: "words", text: "You say ‘simple’ when you finish a point.", sameAs: null },
+        { kind: "words", text: 'You say "मतलब" before a definition.', sameAs: null },
+        { kind: "words", text: 'You call the leaf "the kitchen of the plant".', sameAs: null },
+        { kind: "words", text: "You use lots of fillers when you explain.", sameAs: null },
+        { kind: "words", text: 'You say "leaf ek kitchen jaisa hai yaar matlab" often.', sameAs: null },
+        { kind: "words", text: "You're fond of 'yaar' at the end.", sameAs: null },
+      ],
+      outdated: [],
+    }));
+    const out = await learnFromSession(learnRequest({ segments, memories: [] }), { llm, retryDelayMs: 0 });
+    // Code counted the markers and gave them to the model as hints.
+    expect(llm.calls[0]!.text).toMatch(/- "basically" said twice|- "basically" said 2 times/);
+    expect(out.observations.map((o) => o.text)).toEqual([
+      'You say "basically" and "matlab" before you explain.',
+      "You say ‘simple’ when you finish a point.",
+      'You say "मतलब" before a definition.',
+      "You're fond of 'yaar' at the end.",
+    ]);
+  });
+
+  it("a words confirmation counts only if this session says it: a sharper wording that quotes nothing said keeps the old one", async () => {
+    const segments = segmentsFromLines([
+      "Toh basically photosynthesis matlab plant apna khana khud banata hai, simple.",
+      "Sunlight se energy aati hai aur leaf mein chlorophyll usko pakadta hai, phir glucose banta hai.",
+    ]);
+    const memories = [
+      { id: "uuid-w", kind: "words" as const, text: 'You say "basically" before you explain.', source: "learned" as const, seen: 3 },
+      { id: "uuid-x", kind: "words" as const, text: 'You say "arre" when you catch a mistake.', source: "learned" as const, seen: 2 },
+    ];
+    const llm = scriptedLlm(() => ({
+      notes: [
+        { kind: "words", text: 'You say "basically" and "toh phir" before you explain.', sameAs: "n1" },
+        { kind: "words", text: 'You say "arre" and "oho" when you catch a mistake.', sameAs: "n2" },
+      ],
+      outdated: [],
+    }));
+    const out = await learnFromSession(learnRequest({ segments, memories }), { llm, retryDelayMs: 0 });
+    // n1: the new wording adds "toh phir", never said, so the confirmation keeps the old wording ("basically" is said
+    // here). n2: neither wording is said here, so it is not confirmed at all.
+    expect(out.observations).toEqual([{ kind: "words", text: 'You say "basically" before you explain.', sameAs: "uuid-w" }]);
+    expect(llm.calls[0]!.text).toContain('- [n1] (words, 3 sessions) You say "basically" before you explain.');
+  });
+
+  it("a words note may carry words an earlier session showed, but never add one nobody said", async () => {
+    const segments = segmentsFromLines([
+      "Toh basically photosynthesis matlab plant apna khana khud banata hai, simple.",
+      "Sunlight se energy aati hai aur leaf mein chlorophyll usko pakadta hai, phir glucose banta hai.",
+    ]);
+    const memories = [{ id: "uuid-w", kind: "words" as const, text: 'You say "yaar" and "basically".', source: "learned" as const, seen: 2 }];
+    const llm = scriptedLlm(() => ({
+      notes: [
+        { kind: "words", text: 'You say "yaar", "basically" and "matlab".', sameAs: "n1" },
+        { kind: "words", text: 'You say "matlab" and "bilkul" a lot.', sameAs: null },
+      ],
+      outdated: [],
+    }));
+    const out = await learnFromSession(learnRequest({ segments, memories }), { llm, retryDelayMs: 0 });
+    // "yaar" is not said today but the note already had it; "bilkul" was never said, so that new note goes.
+    expect(out.observations).toEqual([{ kind: "words", text: 'You say "yaar", "basically" and "matlab".', sameAs: "uuid-w" }]);
+  });
+
+  it("a phone from before the words kind never gets one (it would reject the whole answer)", async () => {
+    const llm = scriptedLlm(() => ({
+      notes: [
+        { kind: "words", text: 'You say "basically" a lot.', sameAs: null },
+        { kind: "explaining", text: "You explain with kitchen analogies.", sameAs: null },
+      ],
+      outdated: [],
+    }));
+    const segments = segmentsFromLines([ENGLISH, "Basically the leaf is like a kitchen, it cooks food with sunlight and water, matlab glucose banta hai."]);
+    const old = await learnFromSession(learnRequest({ segments, kinds: undefined }), { llm, retryDelayMs: 0 });
+    expect(old.observations.map((o) => o.kind)).toEqual(["explaining"]);
+    const current = await learnFromSession(learnRequest({ segments }), { llm, retryDelayMs: 0 });
+    expect(current.observations.map((o) => o.kind)).toEqual(["words", "explaining"]);
   });
 
   it("does not call the model for a session too short to analyse, or a report that is not complete", async () => {

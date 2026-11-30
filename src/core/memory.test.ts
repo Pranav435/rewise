@@ -144,7 +144,9 @@ describe("promptMemories", () => {
       note("mine", { kind: "told", source: "student", sessionIds: [], text: "mine" }),
     ]);
     expect(out.map((m) => m.text)).toEqual(["mine", "thrice", "once"]);
+    // The student's own note carries no count; a learned note says how many sessions showed it.
     expect(Object.keys(out[0]!)).toEqual(["kind", "text"]);
+    expect(out.slice(1).map((m) => m.seen)).toEqual([3, 1]);
   });
 });
 

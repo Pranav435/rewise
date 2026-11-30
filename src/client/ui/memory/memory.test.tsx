@@ -16,6 +16,7 @@ import { createFakeController, type FakeController } from "../testing/fake-contr
 import { LearnedCard } from "./MemoryCards";
 import { closeHomePage, currentHomePage } from "../navigation";
 import { MemoryPage } from "./MemoryPage";
+import { mixPercents, mixSentence, sessionsBehind } from "./how-you-speak";
 
 const fixture: Report = { ...ReportSchema.parse(JSON.parse(raw)), sessionId: "s-now" };
 
@@ -47,6 +48,56 @@ function Page() {
   const ref = useRef<HTMLHeadingElement>(null);
   return <MemoryPage headingRef={ref} />;
 }
+
+describe("How you speak", () => {
+  test("puts the measured mix into words that add up to 100%", () => {
+    expect(mixSentence({ words: 300, mix: [{ lang: "hi", share: 0.58 }, { lang: "en", share: 0.42 }] })).toBe("You study in a mix: about 60% Hindi and 40% English.");
+    expect(mixSentence({ words: 300, mix: [{ lang: "mr", share: 0.52 }, { lang: "hi", share: 0.27 }, { lang: "en", share: 0.21 }] })).toBe(
+      "You study in a mix: about 55% Marathi, 25% Hindi and 20% English.",
+    );
+    expect(mixSentence({ words: 300, mix: [{ lang: "en", share: 1 }] })).toBe("You study in English.");
+    const odd = mixPercents({ words: 300, mix: [{ lang: "ta", share: 0.36 }, { lang: "en", share: 0.33 }, { lang: "hi", share: 0.31 }] });
+    expect(odd.reduce((n, r) => n + r.percent, 0)).toBe(100);
+  });
+
+  test("counts the sessions behind what was learned, not the student's own notes", () => {
+    expect(sessionsBehind([note("a", { sessionIds: ["1", "2"] }), note("b", { sessionIds: ["2", "3"] }), note("c", { source: "student", kind: "told", sessionIds: [] })])).toBe(3);
+  });
+
+  test("the page shows the mix, where it comes from, and that Rewise borrows their words once it knows some", () => {
+    c.setMemory({
+      items: [note("w", { kind: "words", text: 'You say "basically" before you explain.', sessionIds: ["1", "2", "3", "4"] })],
+      usualMix: { language: { words: 400, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] }, sessions: 5 },
+    });
+    mount(<Page />);
+    const card = screen.getByRole("region", { name: "How you speak" });
+    expect(within(card).getByText("You study in a mix: about 60% Hindi and 40% English.")).toBeInTheDocument();
+    expect(card).toHaveTextContent(
+      "Measured from your last 5 sessions. Rewise writes your answers, gap fixes and recaps in the same mix, in your own words where it can. What it knows about you comes from 4 sessions; the more you study out loud, the more its help sounds like you.",
+    );
+    const learned = screen.getByRole("region", { name: "What Rewise has learned" });
+    expect(within(learned).getByRole("heading", { level: 3, name: "Words you use" })).toBeInTheDocument();
+    expect(within(learned).getByText("From 4 sessions")).toBeInTheDocument();
+  });
+
+  test("hidden with nothing measured yet, and while memory is off", () => {
+    c.setMemory({ items: [], usualMix: { sessions: 0 } });
+    const { unmount } = mount(<Page />);
+    expect(screen.queryByRole("region", { name: "How you speak" })).not.toBeInTheDocument();
+    unmount();
+    c.setMemory({ enabled: false, usualMix: { language: { words: 400, mix: [{ lang: "en", share: 1 }] }, sessions: 2 } });
+    mount(<Page />);
+    expect(screen.queryByRole("region", { name: "How you speak" })).not.toBeInTheDocument();
+  });
+
+  test("one language, one session, nothing learned yet", () => {
+    c.setMemory({ items: [], usualMix: { language: { words: 80, mix: [{ lang: "en", share: 1 }] }, sessions: 1 } });
+    mount(<Page />);
+    const card = screen.getByRole("region", { name: "How you speak" });
+    expect(card).toHaveTextContent("You study in English.");
+    expect(card).toHaveTextContent("Measured from your last session. Rewise writes your answers, gap fixes and recaps in the same mix. The more you study out loud");
+  });
+});
 
 describe("MemoryPage", () => {
   test("groups what was learned by kind, apart from the student's own, each with a uniquely named Forget button", () => {

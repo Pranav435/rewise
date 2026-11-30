@@ -7,13 +7,15 @@
  * reload; nothing else here depends on who the owner is.
  */
 import type { LearnMemoryRequest } from "@shared/api";
-import type { LearningState, MemorySnapshot, SessionController } from "@shared/controller";
+import type { LearningState, MemorySnapshot, SessionController, UsualMix } from "@shared/controller";
 import { MIN_PROFILE_WORDS, type LanguageProfile } from "@shared/language";
 import {
   DEFAULT_MEMORY_PREFS,
   DEVICE_OWNER,
   LEARN_MAX_WORDS,
+  LEARNED_MEMORY_KINDS,
   MAX_MEMORIES,
+  MAX_SEEN,
   MAX_TOLD_MEMORIES,
   MEMORY_TEXT_MAX,
   type EarlierResult,
@@ -152,7 +154,12 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
         segments,
         report,
         ...(record.language ? { language: record.language } : {}),
-        memories: snap.items.slice(0, MAX_MEMORIES).map(({ id, kind, text, source }) => ({ id, kind, text, source })),
+        memories: snap.items
+          .slice(0, MAX_MEMORIES)
+          .map(({ id, kind, text, source, sessionIds }) =>
+            source === "learned" ? { id, kind, text, source, seen: Math.min(sessionIds.length, MAX_SEEN) } : { id, kind, text, source },
+          ),
+        kinds: [...LEARNED_MEMORY_KINDS],
       });
       const outcome = await withNotes(async (): Promise<"done" | "skipped" | "deleted"> => {
         if (deps.isDeleted(sessionId)) return "deleted";
@@ -182,20 +189,33 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
   }
 
   function learnFrom(sessionId: string): Promise<void> {
-    const run = learnChain.then(() => learn(sessionId)).catch((e: unknown) => deps.log("learning from a session failed", e));
+    const run = learnChain
+      .then(() => learn(sessionId))
+      .catch((e: unknown) => deps.log("learning from a session failed", e))
+      .then(() => refreshUsualMix());
     learnChain = run;
     return run;
   }
 
-  /** The student's usual mix: their last few sessions with enough speech, this one excluded. */
-  function usualLanguage(records: readonly SessionRecord[], exclude: string | null): LanguageProfile | undefined {
+  /** The student's usual mix (their last few sessions with enough speech, `exclude` left out) and how many made it. */
+  function usualMix(records: readonly SessionRecord[], exclude: string | null): { profile?: LanguageProfile; sessions: number } {
     const recent = records
       .filter((r) => mine(r) && r.id !== exclude && r.language && r.language.words >= MIN_PROFILE_WORDS)
       .slice(0, USUAL_LANGUAGE_SESSIONS)
       .map((r) => r.language!);
-    if (recent.length === 0) return undefined;
+    if (recent.length === 0) return { sessions: 0 };
     const merged = mergeProfiles(recent);
-    return merged.words >= MIN_PROFILE_WORDS ? merged : undefined;
+    return merged.words >= MIN_PROFILE_WORDS ? { profile: merged, sessions: recent.length } : { sessions: 0 };
+  }
+  const usualLanguage = (records: readonly SessionRecord[], exclude: string | null): LanguageProfile | undefined =>
+    usualMix(records, exclude).profile;
+
+  /** Re-reads the student's usual mix across their sessions, for the memory page. Never rejects. */
+  async function refreshUsualMix(): Promise<void> {
+    if (deps.keepNothing) return;
+    const { profile, sessions } = usualMix(await listSessions(), null);
+    const mix: UsualMix = { sessions, ...(profile ? { language: profile } : {}) };
+    set({ usualMix: mix });
   }
 
   async function findEarlier(
@@ -233,6 +253,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
         }),
       ]);
       set({ enabled: deps.keepNothing ? false : prefs.enabled, items: deps.keepNothing ? [] : notes, loaded: true });
+      await refreshUsualMix();
     },
 
     learningAtStop: () => (snap.enabled ? "pending" : "skipped"),
@@ -248,7 +269,9 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
     forgetSession: (sessionId) =>
       withNotes(async () => {
         await write(forgetSession(snap.items, sessionId, deps.now()));
-      }).catch((e: unknown) => deps.log("could not forget the session's notes", e)),
+      })
+        .catch((e: unknown) => deps.log("could not forget the session's notes", e))
+        .then(() => refreshUsualMix()),
 
     async studentContext(sessionId, topics) {
       if (!snap.enabled || isSample(sessionId)) return undefined;
@@ -277,6 +300,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
       if (deps.keepNothing) return;
       await deps.memories.saveMemoryPrefs(owner, { enabled });
       set({ enabled });
+      if (enabled) await refreshUsualMix();
     },
 
     add: (input) =>

@@ -11,7 +11,15 @@ import { MaterialDigestSchema } from "./material";
 import { LanguageProfileSchema } from "./language";
 import { RECAP_MAX_SENTENCE_CHARS } from "./config";
 import { CurriculumSchema } from "./syllabus";
-import { KnownMemorySchema, MAX_MEMORIES, MemoryObservationSchema, MAX_OBSERVATIONS, StudentContextSchema } from "./memory";
+import {
+  KnownMemorySchema,
+  LEARNED_MEMORY_KINDS,
+  LearnedMemoryKindSchema,
+  MAX_MEMORIES,
+  MemoryObservationSchema,
+  MAX_OBSERVATIONS,
+  StudentContextSchema,
+} from "./memory";
 
 // ---------------------------------------------------------------- errors
 
@@ -231,6 +239,8 @@ export const LearnMemoryRequestSchema = z.object({
   language: LanguageProfileSchema.optional(),
   /** The notes the phone has now, so the session can confirm, sharpen or retire them. */
   memories: z.array(KnownMemorySchema).max(MAX_MEMORIES),
+  /** The kinds of note this phone can keep. Absent from phones older than "words": FIRST_LEARNED_KINDS. */
+  kinds: z.array(LearnedMemoryKindSchema).max(LEARNED_MEMORY_KINDS.length).optional(),
 });
 export type LearnMemoryRequest = z.infer<typeof LearnMemoryRequestSchema>;
 

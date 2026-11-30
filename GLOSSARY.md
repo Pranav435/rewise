@@ -112,8 +112,16 @@ _Avoid_: Document, file, source, notes (on its own)
 ## Memory
 
 **Memory**:
-What Rewise knows about one student across sessions, kept on the phone (and, signed in, in their account; the student sees it on its own page, "What Rewise knows about you"), and the switch that turns learning on or off. Also one item of it ("a memory"): a short fact about how the student talks, explains or studies, learned from their sessions or written by the student. Each has a kind: how you talk, how you explain, what you're studying, your world, what you do well, what trips you up, words Rewise mishears, what you told Rewise. The prompts call them notes.
+What Rewise knows about one student across sessions, kept on the phone (and, signed in, in their account; the student sees it on its own page, "What Rewise knows about you"), and the switch that turns learning on or off. Also one item of it ("a memory"): a short fact about how the student talks, explains or studies, learned from their sessions or written by the student. Each has a kind: how you talk, words you use, how you explain, what you're studying, your world, what you do well, what trips you up, words Rewise mishears, what you told Rewise. The prompts call them notes.
 _Avoid_: Note (the Notes area is the student's study material), profile, personalisation, history (that is the list of sessions)
+
+**Talk marker**:
+A small word that shows how someone talks rather than what they know: a filler or connective ("basically", "matlab"), a friendly word ("yaar", "aiyo"), or a command to the listener whose form says which "you" they use ("dekh", "dekhiye"). Code counts them in a session and gives them to the learning call as hints.
+_Avoid_: Filler (only one sort of marker), slang
+
+**Usual mix**:
+A student's language mix across their recent sessions, measured, never a memory. Prompts fall back on it when a session has too little speech; the memory page shows it as "How you speak".
+_Avoid_: Usual language (the field name), default language
 
 **Owner**:
 Whose notes they are. Today always this device; once sign-in exists (planned, optional), an account.

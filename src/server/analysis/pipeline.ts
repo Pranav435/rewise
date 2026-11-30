@@ -10,6 +10,7 @@ import type { EvidenceOutcome } from "@shared/evidence";
 import { detectParkedDoubts } from "../../core/doubt";
 import { languageProfile, languageProfileOfText, pickLanguage } from "../../core/language";
 import { cleanNoteText, sameNote } from "../../core/memory";
+import { talkMarkers } from "../../core/talk";
 import { PlainTextFilter } from "../../core/plain-text";
 import { VOICE_SCRIPTS, isRecapVoiceLang, ownScriptVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
 import { checkReportIntegrity, finaliseTopic } from "../../core/report-integrity";
@@ -25,7 +26,7 @@ import type {
   ResourceRequest,
 } from "@shared/api";
 import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
-import { LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
+import { FIRST_LEARNED_KINDS, LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
 import type { Level } from "@shared/level";
 import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
 import type { MaterialDigest } from "@shared/material";
@@ -939,6 +940,29 @@ function hearingWord(raw: string | null | undefined): string {
   return word.length <= 40 && word.split(" ").length <= 4 ? word : "";
 }
 
+/** A word or phrase a "words" note quotes from the student: at most this many words. */
+const MAX_QUOTED_WORDS = 5;
+
+/** The spans a note quotes: in double quotes (straight or curly), or in single quotes that are not apostrophes. */
+export function quotedSpans(text: string): string[] {
+  const spans = text.matchAll(/["“”]([^"“”]+)["“”]|‘([^’]+)’|(?<![\p{L}\p{M}])'([^']+)'(?![\p{L}\p{M}])/gu);
+  return [...spans].map((m) => (m[1] ?? m[2] ?? m[3] ?? "").trim()).filter(Boolean);
+}
+
+/**
+ * A "words" note quotes the student, and what it quotes they really said (`transcript` normalised and padded with
+ * spaces): every quote is a word or a short phrase, at least one is in this session's transcript, and every other one
+ * is too or was already in the note being confirmed (`carried`), which an earlier session showed. So a note grows by
+ * the words each session adds, and never by a word nobody said.
+ */
+function quotesThisSession(text: string, transcript: string, carried: string = ""): boolean {
+  const quotes = quotedSpans(text).map(normaliseText);
+  if (quotes.length === 0 || quotes.some((q) => q.length === 0 || q.split(" ").length > MAX_QUOTED_WORDS)) return false;
+  const known = new Set(quotedSpans(carried).map(normaliseText));
+  const said = (q: string) => transcript.includes(` ${q} `);
+  return quotes.some(said) && quotes.every((q) => said(q) || known.has(q));
+}
+
 /**
  * What one finished session shows about the student (POST /api/memory/learn). Pure in (session, notes): the server
  * keeps nothing, and the phone merges the answer (src/core/memory.ts applyLearning). A session too short to analyse,
@@ -958,15 +982,12 @@ export async function learnFromSession(
   // Short prompt ids ("n1") in place of the phone's UUIDs: the model copies them back far more reliably.
   const known = request.memories.map((m, i) => ({ ...m, promptId: `n${i + 1}` }));
   const byPromptId = new Map(known.map((m) => [m.promptId, m]));
+  const segments = firstWords(request.segments, LEARN_MAX_WORDS);
+  const markers = talkMarkers(segments);
   const out = await structured(
     deps,
     "memory",
-    memoryPrompt({
-      level: request.level,
-      segments: firstWords(request.segments, LEARN_MAX_WORDS),
-      report: request.report,
-      known,
-    }),
+    memoryPrompt({ level: request.level, segments, report: request.report, known, markers }),
     MemoryOutputSchema,
     "low",
     MAX_TOKENS.memory,
@@ -977,6 +998,7 @@ export async function learnFromSession(
   let dropped = 0;
   const transcript = ` ${normaliseText(joinTranscript(request.segments))} `;
   const statements = request.report.topics.flatMap((t) => t.keyPoints.map((k) => k.statement)).join(" ");
+  const keepable = new Set<string>(request.kinds ?? FIRST_LEARNED_KINDS);
   for (const note of out.notes) {
     let text = cleanNoteText(note.text);
     const existing = note.sameAs ? byPromptId.get(note.sameAs.trim()) : undefined;
@@ -998,6 +1020,16 @@ export async function learnFromSession(
     const sameAs = existing && existing.source === "learned" && existing.kind !== "told" ? existing.id : null;
     // A confirmed note is the same fact: it keeps its kind even when the model filed it under another.
     const kind = sameAs && existing && existing.kind !== "told" ? existing.kind : note.kind;
+    if (text && kind === "words" && !quotesThisSession(text, transcript, existing?.kind === "words" ? existing.text : "")) {
+      // Their words must be words they said: a note (or a confirmation) stands only on a quote this session really
+      // has. A confirmation whose sharper wording quotes nothing said today keeps the old wording if that one holds.
+      text = existing && existing.kind === "words" && quotesThisSession(existing.text, transcript, existing.text) ? existing.text : "";
+    }
+    // A phone that cannot keep this kind of note would reject the whole answer (FIRST_LEARNED_KINDS).
+    if (!keepable.has(kind)) {
+      dropped++;
+      continue;
+    }
     const repeat = observations.some((o) => sameNote(o, { kind, text }) || (sameAs !== null && o.sameAs === sameAs));
     if (!text || CONTACT.test(text) || LANGUAGE_MIX_NOTE.test(text) || repeat || observations.length >= MAX_OBSERVATIONS) {
       dropped++;
@@ -1016,6 +1048,7 @@ export async function learnFromSession(
   ];
   deps.log?.("memory.learned", {
     known: known.length,
+    markers: markers.length,
     notes: observations.length,
     confirmed: observations.filter((o) => o.sameAs).length,
     outdated: outdated.length,

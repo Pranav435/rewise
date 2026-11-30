@@ -7,6 +7,7 @@ import type { LearnMemoryResponse } from "@shared/api";
 import type { Report, Topic } from "@shared/report";
 import {
   MAX_LEARNED_MEMORIES,
+  MAX_SEEN,
   MAX_TOPIC_HISTORY,
   MEMORY_TEXT_MAX,
   type EarlierResult,
@@ -172,11 +173,17 @@ export function withChange(current: readonly Memory[], change: MemoryChange): Me
   return [...notes.values()].sort(byRecent);
 }
 
-/** The notes a request carries: the student's own first, then the most-seen, most recent. */
+/**
+ * The notes a request carries: the student's own first, then the most-seen, most recent. A learned note carries how
+ * many sessions showed it, so the prompt can lean on what Rewise has heard again and again.
+ */
 export function promptMemories(memories: readonly Memory[]): PromptMemory[] {
   const told = memories.filter((m) => m.source === "student").sort(byRecent);
   const learned = memories.filter((m) => m.source === "learned").sort(byWeight);
-  return [...told, ...learned].map(({ kind, text }) => ({ kind, text }));
+  return [
+    ...told.map(({ kind, text }) => ({ kind, text })),
+    ...learned.map(({ kind, text, sessionIds }) => ({ kind, text, seen: Math.min(sessionIds.length, MAX_SEEN) })),
+  ];
 }
 
 /**

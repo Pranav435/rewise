@@ -16,7 +16,7 @@ export function MemoryCard({ visible }: { visible: boolean }) {
   const line = !memory.enabled
     ? "Memory is off. Rewise isn't learning from your sessions."
     : n === 0
-      ? "After a session, Rewise starts remembering how you talk and explain, so its help sounds more like you."
+      ? "After a session, Rewise starts learning how you talk and the words you use, so its help sounds more like you."
       : `Rewise remembers ${n === 1 ? "1 thing" : `${n} things`} about how you talk, explain and study.`;
 
   return (
@@ -47,8 +47,8 @@ export function MemorySummaryCard({ title }: { title: string }) {
     <section className="card settings-card" aria-labelledby={`${id}-h`}>
       <h2 id={`${id}-h`}>{title}</h2>
       <p className="small muted">
-        Rewise remembers how you talk, explain and study, so its help sounds more like you. You can see, correct or
-        turn this off.
+        Rewise remembers how you talk, the words you use, and how you explain and study, so its help sounds more like
+        you. You can see, correct or turn this off.
       </p>
       {memory.loaded ? (
         <dl className="summary-list">
