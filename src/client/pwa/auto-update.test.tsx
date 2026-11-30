@@ -227,12 +227,32 @@ describe("applyWaitingUpdateAtLaunch", () => {
     expect(lateSwitch).toHaveBeenCalledTimes(1);
   });
 
-  it("a reload or a back/forward visit is not a launch: nothing is switched there", async () => {
-    for (const type of ["reload", "back_forward"]) {
-      const w = sw();
-      expect(await applyWaitingUpdateAtLaunch({ serviceWorker: w.container, storage: memoryStorage(), reload: vi.fn(), navigationType: () => type })).toBe(false);
-      expect(w.postMessage).not.toHaveBeenCalled();
-    }
+  it("a reload switches to a waiting version too: reloading is where a student expects the new version", async () => {
+    const w = sw();
+    const reload = vi.fn();
+    const pending = applyWaitingUpdateAtLaunch({ serviceWorker: w.container, storage: memoryStorage(), reload, navigationType: () => "reload", setTimer: () => 0, clearTimer: () => undefined });
+    await vi.waitFor(() => expect(w.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" }));
+    w.fire("controllerchange");
+    expect(await pending).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("the reload into the new version does not switch again, and a back/forward visit is left alone", async () => {
+    const storage = memoryStorage();
+    let t = 1_000_000;
+    const first = sw();
+    const pending = applyWaitingUpdateAtLaunch({ serviceWorker: first.container, storage, reload: () => undefined, now: () => t, navigationType: () => "reload", setTimer: () => 0, clearTimer: () => undefined });
+    await vi.waitFor(() => expect(first.postMessage).toHaveBeenCalled());
+    first.fire("controllerchange");
+    expect(await pending).toBe(true);
+    t += 2_000;
+    const after = sw();
+    expect(await applyWaitingUpdateAtLaunch({ serviceWorker: after.container, storage, reload: vi.fn(), now: () => t, navigationType: () => "reload" })).toBe(false);
+    expect(after.postMessage).not.toHaveBeenCalled();
+
+    const back = sw();
+    expect(await applyWaitingUpdateAtLaunch({ serviceWorker: back.container, storage: memoryStorage(), reload: vi.fn(), navigationType: () => "back_forward" })).toBe(false);
+    expect(back.postMessage).not.toHaveBeenCalled();
   });
 
   it("a registration lookup that never answers cannot keep the app from starting", async () => {

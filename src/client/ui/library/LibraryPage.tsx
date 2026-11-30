@@ -9,7 +9,6 @@ import { IconFolder, IconFolderPlus, IconMissed, IconMore, IconPen, IconPin, Ico
 import { SessionRows, sessionTitle, uniqueSuffixes, type SessionTarget } from "../history/SessionList";
 import { useDeleteSession } from "../history/useDeleteSession";
 import { useSessionHistory } from "../history/useSessionHistory";
-import { UpdateReady } from "../install/UpdateReady";
 import { MemoryCard } from "../memory/MemoryCards";
 import { DeleteCategorySheet, MoveSheet, NameSheet, messageOf } from "./LibrarySheets";
 
@@ -220,7 +219,6 @@ export function LibraryPage({
       {sessions && total === 0 && <SamplePreview onOpen={() => controller.openSampleReport()} />}
       {/* After the first session (or once there are notes). Never for a guest: Rewise remembers nothing without an account. */}
       <MemoryCard visible={!guest && memory.loaded && (total > 0 || memory.items.length > 0)} />
-      <UpdateReady />
 
       {sheet?.kind === "new-category" && (
         <NameSheet

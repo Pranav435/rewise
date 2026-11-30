@@ -17,9 +17,9 @@ export function registerRewiseServiceWorker(): void {
   let registration: ServiceWorkerRegistration | undefined;
   startUpdateChecks({ getRegistration: () => registration, isBusy });
   // Once a new version has taken over this page (switched here, or from another window of the app), the page reloads
-  // into it: at once when the student asked or the update cover is still up (a phone froze the page on its way to the
-  // background, and the takeover lands as they come back), otherwise the next time it is in the background and safe
-  // to restart. Never in front of a live session in another window.
+  // into it: at once when the update cover is still up (a phone froze the page on its way to the background, and the
+  // takeover lands as they come back), otherwise the next time it is in the background and safe to restart. Never in
+  // front of the student, and never in front of a live session in another window.
   let reloadPending = false;
   const reloadWhenQuiet = () => {
     if (!reloadPending || !isSafeToRestartNow()) return;
@@ -41,7 +41,6 @@ export function registerRewiseServiceWorker(): void {
       return;
     }
     takenOver = true;
-    if (updateStore.askedNow()) return window.location.reload();
     reloadPending = true;
     reloadWhenQuiet();
   });

@@ -3,12 +3,12 @@
  * worker precaches it while the old one keeps the app running) and is switched to where the student cannot see it:
  *  - when Rewise goes to the background on a resting home screen: the switch and the reload happen out of sight, and
  *    the next time they open it, it is the new version (startAutoApply);
- *  - at launch, before anything is drawn, when a new version finished downloading last time
+ *  - at launch or on a reload, before anything is drawn, when a new version finished downloading and is waiting
  *    (applyWaitingUpdateAtLaunch).
  * Never during a session, while a report, a page or a sheet is open, with notes attached for the next session, or with
  * something typed and not saved (isSafeToRestart): those wait for the next time. A reload in front of the student
  * would also throw a screen reader back to the top of the page, so nothing here ever reloads a page they are looking
- * at; the home screen's "Update now" is there for whoever wants it at once.
+ * at. Nothing is shown or asked either: the student never sees an update, only the new version.
  */
 import type { SessionStatus } from "@shared/session";
 import { isSafeToRestartNow } from "./idle-probe";
@@ -147,10 +147,14 @@ export interface LaunchUpdateDeps {
 }
 
 /**
- * A reload or back/forward visit of the same window is not a launch: measured in Chromium, a version told to take over
- * there right after an earlier switch stayed waiting, and launch would only have waited for nothing. Those wait for
- * the next time the app goes to the background.
+ * Opening the app and reloading it both start from nothing drawn, so both switch to a waiting version: a reload is
+ * where a student expects the new version (on its own, a reload keeps the old one). A back/forward visit of the same
+ * window is left alone, and the reload into the new version does not switch again (the 30-second guard).
+ * Checking this in a browser: Playwright attaches DevTools to the service worker, which keeps the old one from ever
+ * stopping, so the switch looks stuck there; driven with only the page attached, a reload switched in about 1 s.
  */
+const LAUNCHES = new Set(["navigate", "reload"]);
+
 function navigationType(): string {
   try {
     return (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "navigate";
@@ -160,8 +164,9 @@ function navigationType(): string {
 }
 
 /**
- * At launch, before the app draws anything: if a new version finished downloading last time and is still waiting
- * (the app was never fully closed, or another window held the old one), switches to it and reloads. Resolves true
+ * At launch or on a reload, before the app draws anything: if a new version finished downloading and is still waiting
+ * (the app was never fully closed, another window held the old one, or the page was simply reloaded, which on its own
+ * keeps the old version), switches to it and reloads. Resolves true
  * when the page is about to reload (draw nothing), false to start as usual: no update, no service worker yet, a lookup
  * slower than LAUNCH_LOOKUP_MS, a switch slower than LAUNCH_SWITCH_MS (if it lands later, `lateSwitch`), or one
  * already tried moments ago.
@@ -175,7 +180,7 @@ export async function applyWaitingUpdateAtLaunch(deps: LaunchUpdateDeps = {}): P
   const clearTimer = deps.clearTimer ?? ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
   const lateSwitch = deps.lateSwitch ?? (() => (isSafeToRestartNow() ? reload() : undefined));
   if (!sw?.controller) return false; // first visit: nothing to switch from
-  if ((deps.navigationType ?? navigationType)() !== "navigate") return false;
+  if (!LAUNCHES.has((deps.navigationType ?? navigationType)())) return false;
   return new Promise<boolean>((resolve) => {
     let settled = false;
     let asked = false;
