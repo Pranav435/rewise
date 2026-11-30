@@ -213,7 +213,7 @@ describe("home with accounts", () => {
     expect(screen.queryByRole("button", { name: "Start session" })).not.toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
     await user.selectOptions(await screen.findByLabelText("Board"), "cbse");
-    await waitFor(() => expect(c.calls.saved).toContainEqual({ level: "class-10", board: "cbse", speakingLanguage: null }));
+    await waitFor(() => expect(c.calls.saved).toContainEqual({ level: "class-10", board: "cbse", speakingLanguages: [] }));
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
   });
@@ -229,11 +229,12 @@ describe("home with accounts", () => {
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
     await user.selectOptions(screen.getByLabelText("Board"), "state-mh");
-    await user.selectOptions(screen.getByLabelText("Language you speak in sessions"), "en");
+    await user.click(screen.getByRole("button", { name: "Add a language" }));
+    await user.click(screen.getByRole("menuitem", { name: "English" }));
     await user.click(save);
     await waitFor(() => expect(api.updates).toHaveLength(1));
-    expect(api.updates[0]).toMatchObject({ name: "Asha", level: "class-10", board: "state-mh", speakingLanguage: "en" });
-    await waitFor(() => expect(c.calls.saved).toContainEqual({ level: "class-10", board: "state-mh", speakingLanguage: "en" }));
+    expect(api.updates[0]).toMatchObject({ name: "Asha", level: "class-10", board: "state-mh", speakingLanguages: ["en"] });
+    await waitFor(() => expect(c.calls.saved).toContainEqual({ level: "class-10", board: "state-mh", speakingLanguages: ["en"] }));
     // The form starts again from what was saved: nothing left to save.
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
     expect(screen.getByLabelText("Board")).toHaveValue("state-mh");
@@ -292,17 +293,36 @@ describe("home with accounts", () => {
     }
   });
 
-  test("the language list offers every language Rewise listens in, and the mix", async () => {
+  test("languages are chips: add any number from the plus, remove each with its cross; none means all of them", async () => {
     const user = userEvent.setup();
     mountHome(storeFor(snapshot("guest")));
     await user.click(await screen.findByRole("button", { name: "Settings" }));
-    const select = await screen.findByLabelText("Language you speak in sessions");
-    expect(within(select).getAllByRole("option").map((o) => (o as HTMLOptionElement).value)).toEqual([
-      "hinglish", "en", "hi", "bn", "mr", "gu", "ta", "te", "kn",
+    const picker = await screen.findByRole("group", { name: "Languages you speak in sessions" });
+    expect(picker).toHaveAccessibleDescription(/None chosen, so Rewise listens for all eight/);
+    expect(within(picker).queryByRole("button", { name: /^Remove/ })).toBeNull();
+
+    // The plus lists every language Rewise listens in; there is no "mixed" choice: picking several is the mix.
+    await user.click(within(picker).getByRole("button", { name: "Add a language" }));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
+      "English", "Hindi (हिन्दी)", "Bengali (বাংলা)", "Marathi (मराठी)", "Gujarati (ગુજરાતી)", "Tamil (தமிழ்)", "Telugu (తెలుగు)", "Kannada (ಕನ್ನಡ)",
     ]);
-    expect(within(select).getByRole("option", { name: "Tamil (தமிழ்)" })).toBeInTheDocument();
-    await user.selectOptions(select, "ta");
-    await waitFor(() => expect(c.calls.saved).toContainEqual(expect.objectContaining({ speakingLanguage: "ta" })));
+    await user.click(screen.getByRole("menuitem", { name: "Tamil (தமிழ்)" }));
+    await waitFor(() => expect(c.calls.saved).toContainEqual(expect.objectContaining({ speakingLanguages: ["ta"] })));
+    await user.click(within(picker).getByRole("button", { name: "Add another language" }));
+    await user.click(screen.getByRole("menuitem", { name: "English" }));
+    await waitFor(() => expect(c.calls.saved).toContainEqual(expect.objectContaining({ speakingLanguages: ["en", "ta"] })));
+
+    // The chips stay after the list has closed, in the order Rewise lists them; a chosen one is not offered again.
+    expect(within(picker).getAllByRole("button", { name: /^Remove/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Remove English", "Remove Tamil"]);
+    expect(picker).toHaveTextContent("Tamil (தமிழ்)");
+    await user.click(within(picker).getByRole("button", { name: "Add another language" }));
+    expect(screen.queryByRole("menuitem", { name: "English" })).toBeNull();
+    await user.keyboard("{Escape}");
+
+    await user.click(within(picker).getByRole("button", { name: "Remove English" }));
+    await waitFor(() => expect(c.calls.saved).toContainEqual(expect.objectContaining({ speakingLanguages: ["ta"] })));
+    // Focus moves to the chip that took its place.
+    await waitFor(() => expect(within(picker).getByRole("button", { name: "Remove Tamil" })).toHaveFocus());
   });
 
   test("a guest's Settings says nothing is remembered and offers no way to memory", async () => {

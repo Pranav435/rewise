@@ -1171,6 +1171,40 @@ select.field__control {
 .settings-page .settings-card > h2, .settings-card__head h2 { font-size: var(--text-base); }
 .settings-page .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--space-3) var(--space-4); }
 .settings-page .fields .field--wide { grid-column: 1 / -1; }
+/* Languages: an oval chip per language the student speaks, each with its own remove button, and a plus to add more. */
+.lang-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.lang-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: var(--tap);
+  padding-left: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.lang-chip__name { min-width: 0; font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
+.lang-chip__remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.lang-chip__remove svg { width: 1rem; height: 1rem; }
+.lang-chip__remove:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+.lang-picker__add { border-radius: 50%; color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+@media (hover: hover) {
+  .lang-chip__remove:hover { color: var(--text); }
+  .lang-picker__add:hover { background: var(--accent-soft); }
+}
+@media (forced-colors: active) { .lang-chip { border: 1px solid CanvasText; } }
 .settings-page .stack-form { gap: var(--space-3); }
 .settings-card__head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .settings-card__action { gap: var(--space-1); margin-right: calc(-1 * var(--space-3)); font-size: var(--text-sm); }

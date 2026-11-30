@@ -31,7 +31,8 @@ import { prepareMaterialFile } from "./material-file";
 export interface ApiClient {
   getConfig(signal?: AbortSignal): Promise<ConfigResponse>;
   /** `language`: the student's speaking language (settings); absent = the mixed Hindi-English model. */
-  mintSpeechToken(language?: SpeakingLanguage | null): Promise<SpeechTokenResponse>;
+  /** `languages`: the student's (src/shared/account.ts); none, Rewise listens for all of them. */
+  mintSpeechToken(languages?: readonly SpeakingLanguage[]): Promise<SpeechTokenResponse>;
   analyse(request: AnalyseRequest, signal?: AbortSignal): AsyncIterable<ReportEvent>;
   uploadMaterial(file: File, sessionId: string, level: Level): Promise<MaterialDigest>;
   attachLinkMaterial(url: string, sessionId: string, level: Level): Promise<MaterialDigest>;
@@ -79,8 +80,12 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
 
   return {
     getConfig: (signal) => json(API_ROUTES.config, { signal }, ConfigResponseSchema),
-    mintSpeechToken: (language) =>
-      json(`${API_ROUTES.speechToken}${language ? `?lang=${encodeURIComponent(language)}` : ""}`, { method: "POST" }, SpeechTokenResponseSchema),
+    mintSpeechToken: (languages) =>
+      json(
+        `${API_ROUTES.speechToken}${languages?.length ? `?langs=${languages.map(encodeURIComponent).join(",")}` : ""}`,
+        { method: "POST" },
+        SpeechTokenResponseSchema,
+      ),
 
     async *analyse(request, signal) {
       const res = await call(API_ROUTES.analyse, post(request, signal));

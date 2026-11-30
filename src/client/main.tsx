@@ -58,9 +58,9 @@ async function boot(): Promise<void> {
 
   if (signedIn) {
     // The profile is the source of truth for class, board and speaking language; the engine reads them from settings.
-    const { level, board, speakingLanguage } = snapshot.session!.profile;
+    const { level, board, speakingLanguages } = snapshot.session!.profile;
     await deps.repo
-      .saveSettings({ ...(level ? { level } : {}), board, speakingLanguage })
+      .saveSettings({ ...(level ? { level } : {}), board, speakingLanguages })
       .catch(() => undefined);
     // Side by side, so the library adds no wait of its own. The phone's repository, not the syncing wrapper:
     // reconciling must not schedule a push of what it just took from the account.

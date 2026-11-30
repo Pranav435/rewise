@@ -30,7 +30,10 @@ test("accounts: Google waits for its keys; email sign-up, profile, sign out and 
   await expect(page.getByRole("heading", { level: 1, name: "Your profile" })).toBeVisible();
   await expect(page.getByText(email)).toBeVisible();
   await page.getByLabel("Board").selectOption("cbse");
-  await page.getByLabel("Language you speak in sessions").selectOption("en");
+  await page.getByRole("button", { name: "Add a language" }).click();
+  await page.getByRole("menuitem", { name: "English" }).click();
+  await page.getByRole("button", { name: "Add another language" }).click();
+  await page.getByRole("menuitem", { name: "Tamil (தமிழ்)" }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
   await expect(page.getByText("Using the official syllabus:")).toBeVisible({ timeout: 15_000 });
@@ -51,7 +54,10 @@ test("accounts: Google waits for its keys; email sign-up, profile, sign out and 
   await page.locator("form").getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await expect(page.getByLabel("Board")).toHaveValue("cbse");
-  await expect(page.getByLabel("Language you speak in sessions")).toHaveValue("en");
+  const languages = page.getByRole("group", { name: "Languages you speak in sessions" });
+  await expect(languages.getByRole("button", { name: /^Remove/ })).toHaveCount(2);
+  await expect(languages).toContainText("English");
+  await expect(languages).toContainText("Tamil (தமிழ்)");
 });
 
 test("accounts: what Rewise knows is a page of the profile, and follows the account to another device", async ({ page, browser }, testInfo) => {

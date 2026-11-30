@@ -13,7 +13,7 @@ import type { Env } from "../env";
 import { curriculumPrompt } from "../syllabus/context";
 import { mockSyllabus } from "../syllabus/fixtures";
 import { hashPassword, verifyPassword } from "./crypto";
-import { createMemoryStore, type AccountStore } from "./store";
+import { createMemoryStore, readLanguages, type AccountStore } from "./store";
 
 const ORIGIN = "http://localhost";
 const MOCK: Env = { FORCE_MOCK: "1" };
@@ -161,12 +161,33 @@ describe("profile, password, account", () => {
     const { app } = setup();
     const c = client(app);
     await c.send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
-    const res = await c.send("PUT", "/api/profile", { name: "Asha K", board: "state-mh", level: "class-9", speakingLanguage: "hinglish" });
+    const res = await c.send("PUT", "/api/profile", { name: "Asha K", board: "state-mh", level: "class-9", speakingLanguages: ["mr", "en", "mr"] });
     const session = AccountSessionSchema.parse(((await res.json()) as { session: unknown }).session);
     expect(session.user.name).toBe("Asha K");
-    expect(session.profile).toEqual({ board: "state-mh", level: "class-9", speakingLanguage: "hinglish", school: null });
+    // Each language once, in the order Rewise lists them.
+    expect(session.profile).toEqual({ board: "state-mh", level: "class-9", speakingLanguages: ["en", "mr"], school: null });
     expect((await c.send("PUT", "/api/profile", { board: "hogwarts" })).status).toBe(400);
+    expect((await c.send("PUT", "/api/profile", { speakingLanguages: ["fr"] })).status).toBe(400);
     expect((await client(app).send("PUT", "/api/profile", { board: "cbse" })).status).toBe(401);
+  });
+
+  it("a phone from before several languages still works: its one language is saved as the list, and it gets one back", async () => {
+    const { app } = setup();
+    const c = client(app);
+    await c.send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
+    const old = async (body: unknown) => ((await (await c.send("PUT", "/api/profile", body)).json()) as { session: { profile: Record<string, unknown> } }).session.profile;
+    expect(await old({ speakingLanguage: "ta" })).toMatchObject({ speakingLanguages: ["ta"], speakingLanguage: "ta" });
+    expect(await old({ speakingLanguage: "hinglish" })).toMatchObject({ speakingLanguages: [], speakingLanguage: null });
+    // Several languages read, on an older phone, as the mix.
+    expect(await old({ speakingLanguages: ["hi", "ta"] })).toMatchObject({ speakingLanguage: "hinglish" });
+  });
+
+  it("languages kept in the database: a list, or a value from before several languages", () => {
+    expect(readLanguages(null)).toEqual([]);
+    expect(readLanguages('["ta","en","xx"]')).toEqual(["en", "ta"]);
+    expect(readLanguages("hi")).toEqual(["hi"]);
+    expect(readLanguages("hinglish")).toEqual([]);
+    expect(readLanguages("[broken")).toEqual([]);
   });
 
   it("a password change needs the current one and signs out other devices", async () => {

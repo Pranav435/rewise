@@ -84,10 +84,43 @@ describe("idb repository", () => {
     expect(await repo.getSettings()).toEqual({
       level: "class-8",
       board: null,
-      speakingLanguage: null,
+      speakingLanguages: [],
       privacyNoteSeen: true,
       installOfferShown: false,
     });
+  });
+
+  it("settings from before several languages: one language becomes the list, the mix becomes none", async () => {
+    const factory = new IDBFactory();
+    const seed = async (name: string, speakingLanguage: string) =>
+      new Promise<void>((resolve, reject) => {
+        const req = factory.open(name, 3);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          for (const store of ["sessions", "reports", "memories"]) db.createObjectStore(store, { keyPath: store === "reports" ? "sessionId" : "id" });
+          db.createObjectStore("segments", { keyPath: ["sessionId", "id"] }).createIndex("sessionId", "sessionId");
+          db.createObjectStore("memory-prefs");
+          db.createObjectStore("library");
+          db.createObjectStore("settings").put({ level: "class-9", speakingLanguage }, "settings");
+        };
+        req.onsuccess = () => {
+          req.result.close();
+          resolve();
+        };
+        req.onerror = () => reject(req.error);
+      });
+    await seed("one", "ta");
+    const one = createIdbRepository(factory, "one");
+    expect(await one.getSettings()).toMatchObject({ level: "class-9", speakingLanguages: ["ta"] });
+    expect(await one.getSettings()).not.toHaveProperty("speakingLanguage");
+    // A change saved later keeps it, and an emptied list stays empty.
+    await one.saveSettings({ board: "cbse" });
+    expect((await one.getSettings()).speakingLanguages).toEqual(["ta"]);
+    await one.saveSettings({ speakingLanguages: [] });
+    expect((await one.getSettings()).speakingLanguages).toEqual([]);
+
+    await seed("mix", "hinglish");
+    expect((await createIdbRepository(factory, "mix").getSettings()).speakingLanguages).toEqual([]);
   });
 
   it("does not cache a rejected open forever", async () => {

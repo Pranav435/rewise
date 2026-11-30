@@ -11,6 +11,8 @@
 import {
   AUTH_PROVIDERS,
   EMPTY_STUDY_PROFILE,
+  cleanLanguages,
+  languagesFromLegacy,
   type AuthProvider,
   type StudyProfile,
   type SyncedLibrary,
@@ -179,6 +181,23 @@ const toUser = (r: UserDbRow): UserRow => ({
   updatedAt: r.updated_at,
 });
 
+/**
+ * The profile's languages, kept in the `speaking_language` column as a JSON list. A value written before several
+ * languages (one language, or "hinglish" for the mix) still reads, as its list.
+ */
+export function readLanguages(raw: string | null): StudyProfile["speakingLanguages"] {
+  if (!raw) return [];
+  if (raw.startsWith("[")) {
+    try {
+      const v = JSON.parse(raw) as unknown;
+      return Array.isArray(v) ? cleanLanguages(v) : [];
+    } catch {
+      return [];
+    }
+  }
+  return languagesFromLegacy(raw);
+}
+
 interface ReportDbRow {
   session_id: string;
   started_at: number;
@@ -305,7 +324,7 @@ export function createD1Store(db: D1Database): AccountStore {
       ).first<{ speaking_language: string | null; level: string | null; board: string | null; school: string | null }>();
       if (!row) return { ...EMPTY_STUDY_PROFILE };
       return {
-        speakingLanguage: row.speaking_language as StudyProfile["speakingLanguage"],
+        speakingLanguages: readLanguages(row.speaking_language),
         level: row.level as StudyProfile["level"],
         board: row.board as StudyProfile["board"],
         school: row.school,
@@ -318,7 +337,7 @@ export function createD1Store(db: D1Database): AccountStore {
            ON CONFLICT (user_id) DO UPDATE SET speaking_language = excluded.speaking_language, level = excluded.level,
              board = excluded.board, school = excluded.school, updated_at = excluded.updated_at`,
           userId,
-          p.speakingLanguage,
+          p.speakingLanguages.length ? JSON.stringify(p.speakingLanguages) : null,
           p.level,
           p.board,
           p.school,

@@ -28,7 +28,7 @@ function GuestStudy() {
   async function change(next: StudyValues) {
     setSettings((s) => (s ? { ...s, ...next, level: next.level ?? s.level } : s));
     try {
-      await controller.settings.save({ ...(next.level ? { level: next.level } : {}), board: next.board, speakingLanguage: next.speakingLanguage });
+      await controller.settings.save({ ...(next.level ? { level: next.level } : {}), board: next.board, speakingLanguages: next.speakingLanguages });
     } catch {
       announce("Rewise couldn't save that. Try again.");
     }
@@ -36,7 +36,7 @@ function GuestStudy() {
 
   return (
     <>
-      <StudyFields value={{ level: settings.level, board: settings.board, speakingLanguage: settings.speakingLanguage }} onChange={(v) => void change(v)} />
+      <StudyFields value={{ level: settings.level, board: settings.board, speakingLanguages: settings.speakingLanguages }} onChange={(v) => void change(v)} />
       <SyllabusStatus board={settings.board} level={settings.level} />
     </>
   );
@@ -114,8 +114,8 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
                 <dd>{profile.board ? BOARD_LABELS[profile.board] : "Not set"}</dd>
               </div>
               <div>
-                <dt>Language you speak</dt>
-                <dd>{SPEAKING_LANGUAGES[profile.speakingLanguage ?? "hinglish"]}</dd>
+                <dt>Languages you speak</dt>
+                <dd>{profile.speakingLanguages.length ? profile.speakingLanguages.map((l) => SPEAKING_LANGUAGES[l]).join(", ") : "Not set: all of them"}</dd>
               </div>
             </dl>
             <SyllabusStatus board={profile.board} level={profile.level} />

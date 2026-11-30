@@ -20,6 +20,7 @@ import {
   AuthProviderSchema,
   EMPTY_STUDY_PROFILE,
   LoginRequestSchema,
+  legacyLanguage,
   PasswordChangeSchema,
   ProfileUpdateSchema,
   SignupRequestSchema,
@@ -129,9 +130,14 @@ export function accountRoutes(deps: AccountDeps) {
     setSessionCookie(c, token);
   }
 
+  /**
+   * The signed-in session as the phone receives it. The profile also carries `speakingLanguage`, the one value a phone
+   * from before several languages reads, so it keeps signing in until it updates itself.
+   */
   async function sessionOf(store: AccountStore, user: UserRow): Promise<AccountSession> {
     const providers = await store.listOAuth(user.id);
-    return {
+    const profile = await store.getProfile(user.id);
+    const session: AccountSession = {
       user: {
         id: user.id,
         email: user.email,
@@ -140,8 +146,9 @@ export function accountRoutes(deps: AccountDeps) {
         methods: [...(user.passwordHash ? (["password"] as const) : []), ...providers],
         createdAt: user.createdAt,
       },
-      profile: await store.getProfile(user.id),
+      profile,
     };
+    return { ...session, profile: { ...profile, speakingLanguage: legacyLanguage(profile.speakingLanguages) } as AccountSession["profile"] };
   }
 
   /** Resolves the session cookie to a user; renews a session past half its life. */

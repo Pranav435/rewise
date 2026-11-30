@@ -57,16 +57,14 @@ export const BOARD_IDS = Object.keys(BOARD_LABELS) as [BoardId, ...BoardId[]];
 export const BoardSchema = z.enum(BOARD_IDS);
 export const isStateBoard = (board: BoardId): boolean => board.startsWith("state-");
 
-// ---------------------------------------------------------------- speaking language
+// ---------------------------------------------------------------- speaking languages
 
 /**
- * The language the student speaks in sessions: the mix most students speak, and each language Rewise listens in
- * (src/shared/language.ts SPOKEN_LANGS). It picks how the speech model listens (DEEPGRAM_LISTEN). Each Indian
- * language is named in its own script too, so a student finds theirs at a glance.
+ * The languages a student can say they speak in sessions: each language Rewise listens in (src/shared/language.ts
+ * SPOKEN_LANGS), named in English and, for the Indian ones, in their own script too, so a student finds theirs at a
+ * glance. A student picks any number of them; none means Rewise listens for all of them.
  */
 export const SPEAKING_LANGUAGES = {
-  // Deepgram's code-switching model: English mixed with Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada.
-  hinglish: "English and an Indian language, mixed",
   en: "English",
   hi: "Hindi (हिन्दी)",
   bn: "Bengali (বাংলা)",
@@ -77,29 +75,51 @@ export const SPEAKING_LANGUAGES = {
   kn: "Kannada (ಕನ್ನಡ)",
 } as const;
 export type SpeakingLanguage = keyof typeof SPEAKING_LANGUAGES;
-export const SpeakingLanguageSchema = z.enum(Object.keys(SPEAKING_LANGUAGES) as [SpeakingLanguage, ...SpeakingLanguage[]]);
+export const SPEAKING_LANGUAGE_IDS = Object.keys(SPEAKING_LANGUAGES) as [SpeakingLanguage, ...SpeakingLanguage[]];
+export const SpeakingLanguageSchema = z.enum(SPEAKING_LANGUAGE_IDS);
+export const isSpeakingLanguage = (v: unknown): v is SpeakingLanguage => (SPEAKING_LANGUAGE_IDS as readonly unknown[]).includes(v);
 
-/** One Indian language, as spoken in a classroom: the code-switching model, expecting that language and English. */
-const withEnglish = (lang: string) => ({ language: "multi", hints: [lang, "en"] }) as const;
+/** A student's languages as kept: known ones only, each once, in the order Rewise lists them. */
+export function cleanLanguages(input: readonly unknown[]): SpeakingLanguage[] {
+  return SPEAKING_LANGUAGE_IDS.filter((l) => input.includes(l));
+}
+export const SpeakingLanguagesSchema = z.array(SpeakingLanguageSchema).max(SPEAKING_LANGUAGE_IDS.length * 2).transform(cleanLanguages);
 
 /**
- * How Deepgram listens for each speaking language: its `language` parameter and, for the code-switching model
- * ("multi"), the languages it should expect. English and Hindi have nova-3 models of their own. The other Indian
- * languages use the code-switching model told to expect that language and English, since students mix English terms
- * in; each of those codes is in Deepgram's multilingual table (a code missing there rejects the stream). The mix
- * expects every language Rewise supports (src/shared/speech.ts DEEPGRAM_LANGUAGE_HINTS).
+ * Before a student could pick several languages, a profile or a phone kept one value, `speakingLanguage`: a language,
+ * or "hinglish" (English mixed with an Indian language: Rewise listening for all of them), or nothing.
  */
-export const DEEPGRAM_LISTEN: Readonly<Record<SpeakingLanguage, { language: string; hints?: readonly string[] }>> = {
-  hinglish: { language: "multi" },
-  en: { language: "en" },
-  hi: { language: "hi" },
-  bn: withEnglish("bn"),
-  mr: withEnglish("mr"),
-  gu: withEnglish("gu"),
-  ta: withEnglish("ta"),
-  te: withEnglish("te"),
-  kn: withEnglish("kn"),
-};
+export function languagesFromLegacy(value: unknown): SpeakingLanguage[] {
+  return isSpeakingLanguage(value) ? [value] : [];
+}
+
+/** The one value an older phone understands for a list of languages (it reads `speakingLanguage`). */
+export function legacyLanguage(languages: readonly SpeakingLanguage[]): SpeakingLanguage | "hinglish" | null {
+  if (languages.length === 0) return null;
+  return languages.length === 1 ? languages[0]! : "hinglish";
+}
+
+/** Reads an object written before several languages: its `speakingLanguage` becomes `speakingLanguages`. */
+function withLanguages(value: unknown): unknown {
+  if (!value || typeof value !== "object" || "speakingLanguages" in value || !("speakingLanguage" in value)) return value;
+  const { speakingLanguage, ...rest } = value as Record<string, unknown>;
+  return { ...rest, speakingLanguages: languagesFromLegacy(speakingLanguage) };
+}
+
+/**
+ * How Deepgram listens for a student's languages: its `language` parameter and, for the code-switching model
+ * ("multi"), the languages it should expect (src/shared/speech.ts deepgramLiveUrl).
+ *  - none chosen: the code-switching model, expecting every language Rewise supports;
+ *  - English alone, or Hindi alone: nova-3's model for that language;
+ *  - anything else: the code-switching model expecting those languages and English, since students mix English terms
+ *    in. Every one of these codes is in Deepgram's multilingual table (a code missing there rejects the stream).
+ */
+export function deepgramListen(languages: readonly SpeakingLanguage[]): { language: string; hints?: readonly string[] } {
+  const langs = cleanLanguages(languages);
+  if (langs.length === 0) return { language: "multi" };
+  if (langs.length === 1 && (langs[0] === "en" || langs[0] === "hi")) return { language: langs[0] };
+  return { language: "multi", hints: cleanLanguages([...langs, "en"]) };
+}
 
 // ---------------------------------------------------------------- users and profiles
 
@@ -126,14 +146,17 @@ export const AccountUserSchema = z.object({
 export type AccountUser = z.infer<typeof AccountUserSchema>;
 
 /** The study side of a profile. Every field is optional: Rewise works without them. */
-export const StudyProfileSchema = z.object({
-  speakingLanguage: SpeakingLanguageSchema.nullable(),
+const StudyProfileShape = z.object({
+  /** The languages the student speaks in sessions; none: Rewise listens for all of them. */
+  speakingLanguages: SpeakingLanguagesSchema,
   level: LevelSchema.nullable(),
   board: BoardSchema.nullable(),
   school: z.string().trim().max(SCHOOL_MAX).nullable(),
 });
-export type StudyProfile = z.infer<typeof StudyProfileSchema>;
-export const EMPTY_STUDY_PROFILE: StudyProfile = { speakingLanguage: null, level: null, board: null, school: null };
+/** Also reads a profile from before several languages (`speakingLanguage`), from an older phone or server. */
+export const StudyProfileSchema = z.preprocess(withLanguages, StudyProfileShape);
+export type StudyProfile = z.infer<typeof StudyProfileShape>;
+export const EMPTY_STUDY_PROFILE: StudyProfile = { speakingLanguages: [], level: null, board: null, school: null };
 
 export const AccountSessionSchema = z.object({ user: AccountUserSchema, profile: StudyProfileSchema });
 export type AccountSession = z.infer<typeof AccountSessionSchema>;
@@ -150,8 +173,11 @@ export type SignupRequest = z.infer<typeof SignupRequestSchema>;
 export const LoginRequestSchema = z.object({ email: Email, password: z.string().min(1).max(PASSWORD_MAX) });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
-/** Name and study profile together; any subset. */
-export const ProfileUpdateSchema = StudyProfileSchema.extend({ name: z.string().trim().min(1).max(NAME_MAX) }).partial();
+/** Name and study profile together; any subset. An older phone's `speakingLanguage` is read as its list. */
+export const ProfileUpdateSchema = z.preprocess(
+  withLanguages,
+  StudyProfileShape.extend({ name: z.string().trim().min(1).max(NAME_MAX) }).partial(),
+);
 export type ProfileUpdate = z.infer<typeof ProfileUpdateSchema>;
 
 /** `current` is required when the account already has a password. */

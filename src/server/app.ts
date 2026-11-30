@@ -25,7 +25,7 @@ import {
 } from "@shared/config";
 import { DEFAULT_LEVEL, LevelSchema } from "@shared/level";
 import { LlmError } from "@shared/llm";
-import { DEEPGRAM_LIVE_PARAMS, deepgramLiveUrl } from "@shared/speech";
+import { deepgramLiveUrl } from "@shared/speech";
 import { joinTranscript } from "@shared/segment";
 import {
   analyseSession,
@@ -40,7 +40,7 @@ import {
 } from "./analysis/pipeline";
 import type { Env } from "./env";
 import { pdfToMarkdown, resolveLlm } from "./llm/select";
-import { BoardSchema, DEEPGRAM_LISTEN, SpeakingLanguageSchema, type BoardId } from "@shared/account";
+import { BoardSchema, cleanLanguages, deepgramListen, languagesFromLegacy, type BoardId } from "@shared/account";
 import type { Level } from "@shared/level";
 import type { Syllabus } from "@shared/syllabus";
 import { accountRoutes } from "./accounts/routes";
@@ -222,8 +222,11 @@ export function createApp(options: AppOptions = {}) {
       return fail(c, 503, "speech_unavailable", "Live speech is not configured.");
     }
     // The student's speaking language (profile or settings): a mix uses Deepgram's code-switching model.
-    const spoken = SpeakingLanguageSchema.safeParse(c.req.query("lang"));
-    const listen = spoken.success ? DEEPGRAM_LISTEN[spoken.data] : { language: DEEPGRAM_LIVE_PARAMS.language };
+    // The student's languages (profile or settings), as `langs=hi,ta`; a phone from before several languages sends
+    // one `lang`. None, or none Rewise knows: the code-switching model, expecting every language.
+    const listed = c.req.query("langs");
+    const langs = listed !== undefined ? cleanLanguages(listed.split(",")) : languagesFromLegacy(c.req.query("lang"));
+    const listen = deepgramListen(langs);
     try {
       const response = await doFetch(DEEPGRAM_GRANT_URL, {
         method: "POST",
