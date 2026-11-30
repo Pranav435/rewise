@@ -80,6 +80,12 @@ function useRowVisibility(ids: string[], onVisible: ((ids: string[]) => void) | 
   return listRef;
 }
 
+/** How a session went, 0..1: its topics' meters averaged (src/core/meter.ts). Null without a complete report. */
+export function sessionLevel(report: Report | null | undefined): number | null {
+  if (!report || report.status !== "complete" || report.topics.length === 0) return null;
+  return report.topics.reduce((sum, t) => sum + t.meter, 0) / report.topics.length;
+}
+
 /** The title a session shows: the student's own name, else the topics Rewise heard. */
 export function sessionTitle(session: SessionRecord, hasReport: boolean, names?: Readonly<Record<string, string>>): string {
   return names?.[session.id] ?? (hasReport ? (session.title ?? "No topics heard") : "Report pending");
@@ -111,12 +117,13 @@ export function SessionRows({ sessions, reports, now, names, note, suffixes, onO
             {[when, formatDuration(s.durationMs), level, extra].filter(Boolean).join(" · ")}
           </span>
         );
+        const level01 = hasReport && !updating ? sessionLevel(report) : null;
         return (
           <li key={s.id} className="session-row" data-session-id={s.id} data-pending={!hasReport || undefined}>
             {!hasReport ? (
               <div className="session-row__main">
-                {meta}
                 <span className="session-row__title">{title}</span>
+                {meta}
                 <span className="session-row__note">Rewise will make this report when you're online.</span>
               </div>
             ) : (
@@ -134,20 +141,30 @@ export function SessionRows({ sessions, reports, now, names, note, suffixes, onO
                 onClick={() => onOpen(s)}
               >
                 <span className="session-row__text">
-                  {meta}
                   <span className="session-row__title" title={title}>
                     {title}
                   </span>
-                  {/* The line's height is always reserved, so rows do not jump when band names arrive. */}
+                  {meta}
+                  {/* The line's height is always reserved, so rows do not jump when the report's levels arrive. */}
                   <span className="session-row__bands" style={{ minHeight: "1.75rem" }}>
                     {updating ? (
                       <span className="session-row__note">Updating report…</span>
                     ) : (
-                      bands.map((b) => (
-                        <span key={b} className="band-chip">
-                          {b}
+                      <>
+                        {/* How it went at a glance: the topics' meters, averaged. Never a number; the names say it. */}
+                        {level01 !== null && (
+                          <span className="level-bar" aria-hidden="true">
+                            <span className="level-bar__fill" style={{ transform: `scaleX(${Math.max(0.04, level01)})` }} />
+                          </span>
+                        )}
+                        <span className="band-names">
+                          {bands.map((b) => (
+                            <span key={b} className="band-name">
+                              {b}
+                            </span>
+                          ))}
                         </span>
-                      ))
+                      </>
                     )}
                   </span>
                 </span>

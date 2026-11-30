@@ -130,15 +130,99 @@ describe("Your sessions: where the app opens", () => {
     setup(records, { a: fixture, b: fixture, c: fixture, d: fixture });
     const list = await findRows();
     expect(list).toHaveLength(4);
-    expect(list[0]).toHaveTextContent(/^Today, .*3 min · Class 10.*Photosynthesis/);
-    expect(list[1]).toHaveTextContent(/^Yesterday, .*Class 9.*Respiration/);
+    expect(list[0]).toHaveTextContent(/^Photosynthesis.*Today, .*3 min · Class 10/);
+    expect(list[1]).toHaveTextContent(/^Respiration.*Yesterday, .*Class 9/);
     expect(list[3]).toHaveTextContent("Oldest");
-    expect(screen.getByText("4 sessions")).toBeInTheDocument();
+    expect(group("All sessions")).toHaveTextContent("4 sessions");
     await waitFor(() => expect(list[0]).toHaveTextContent("Getting there"));
+    // How it went is a bar and band names: never a number.
+    expect(list[0]!.querySelector(".level-bar")).not.toBeNull();
     expect(list[0]!.textContent).not.toMatch(/%|0\.\d/);
     expect(screen.queryByRole("button", { name: "See a sample report" })).toBeNull();
-    // Without categories or pins the list needs no group headings.
     expect(screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent)).not.toContain("Uncategorised");
+  });
+
+  test("the last 7 days: sessions, time spent explaining and doubts parked; older sessions are not counted", async () => {
+    setup(
+      [
+        rec("a", at(0), { durationMs: 10 * 60_000, doubtCount: 2 }),
+        rec("b", at(3), { durationMs: 25 * 60_000, doubtCount: 0 }),
+        rec("c", at(9), { durationMs: 60 * 60_000, doubtCount: 5 }),
+      ],
+      { a: { ...fixture, doubts: [] } },
+    );
+    const week = (await screen.findByRole("heading", { name: "Last 7 days" })).closest("section")!;
+    // The report's doubts are the final word once read: "a" has none in its report.
+    await waitFor(() => expect(within(week).getByText("Doubts parked").nextElementSibling).toHaveTextContent("0"));
+    expect(within(week).getByText("Sessions").nextElementSibling).toHaveTextContent("2");
+    expect(within(week).getByText("Spent explaining").nextElementSibling).toHaveTextContent("35 min");
+  });
+
+  test("pick up where you left off: the latest session and what its report marked missed or wrong, then open it", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Photosynthesis" }), rec("b", at(1))], { a: fixture, b: fixture });
+    const card = (await screen.findByRole("heading", { name: "Pick up where you left off" })).closest("section")!;
+    expect(card).toHaveTextContent("Photosynthesis");
+    const items = within(card).getAllByRole("listitem");
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.length).toBeLessThanOrEqual(3);
+    expect(items[0]).toHaveTextContent(/^(Missed|Wrong): /);
+    await user.click(within(card).getByRole("button", { name: "Open the report" }));
+    await waitFor(() => expect(c.calls.dispatch[0]).toMatchObject({ type: "OPEN_REPORT", report: { sessionId: fixture.sessionId } }));
+  });
+
+  test("search finds sessions by name and by topic; nothing found offers the way back", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Ohm's law" }), rec("b", at(1), { title: "Photosynthesis" })], {
+      a: { ...fixture, sessionId: "a", topics: [{ ...fixture.topics[0]!, title: "Current and resistance" }] },
+      b: fixture,
+    });
+    await findRows();
+    const search = screen.getByRole("searchbox", { name: "Search your sessions" });
+    await user.type(search, "resist"); // a topic, not in the name
+    expect(group("Results")).toHaveTextContent("1 session");
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["a"]);
+    // The pick-up card steps aside while searching.
+    expect(screen.queryByRole("heading", { name: "Pick up where you left off" })).toBeNull();
+    await user.clear(search);
+    await user.type(search, "zzz");
+    expect(screen.getByText("No sessions match “zzz”.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all sessions" }));
+    expect(search).toHaveValue("");
+    expect(rows()).toHaveLength(2);
+  });
+
+  test("with categories, a filter shows one category at a time", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Ohm's law" }), rec("b", at(1), { title: "Photosynthesis" })], { a: fixture, b: fixture });
+    c.setLibrary({ categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { a: "c1" } });
+    await findRows();
+    const show = screen.getByRole("group", { name: "Show" });
+    expect(within(show).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Physics", "Uncategorised"]);
+    expect(within(show).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(show).getByRole("button", { name: "Physics" }));
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["a"]);
+    await user.click(within(show).getByRole("button", { name: "Uncategorised" }));
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["b"]);
+  });
+
+  test("a group's heading folds it away and back, and the fold is remembered on this device", async () => {
+    const user = userEvent.setup();
+    try {
+      setup([rec("a", at(0))], { a: fixture });
+      c.setLibrary({ categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { a: "c1" } });
+      // The fold button, not the filter button of the same name.
+      const toggle = (await screen.findAllByRole("button", { name: "Physics" })).find((b) => b.hasAttribute("aria-expanded"))!;
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(document.getElementById(toggle.getAttribute("aria-controls")!)).not.toBeVisible();
+      expect(localStorage.getItem("rewise:library-collapsed")).toBe('["c1"]');
+      await user.click(toggle);
+      expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toBeVisible();
+    } finally {
+      localStorage.removeItem("rewise:library-collapsed");
+    }
   });
 
   test("tapping a row with a report dispatches OPEN_REPORT with it", async () => {
