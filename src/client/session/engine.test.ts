@@ -54,6 +54,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     attachLinkMaterial: opts.link ?? (async (url) => ({ id: "m2", kind: "link", fileName: "example.com", url, title: "Linked notes", topics: [], facts: [], pages: null })),
     streamResource: async function* () { yield "from-api"; },
     recapSpeech: opts.recapSpeech ?? (async (req) => ({ lang: "hi", paragraphs: req.paragraphs })),
+    checkPractice: async () => ({ verdict: "correct", feedback: "Well done." }),
     learnMemory: async (req) => { learnCalls.push(req); return opts.learn ? opts.learn(req) : { observations: [], outdated: [] }; },
     analyse:
       opts.analyse ??

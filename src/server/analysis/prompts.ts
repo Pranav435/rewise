@@ -13,7 +13,7 @@ import type { CurriculumPrompt } from "../syllabus/context";
 import { LEVEL_LABELS } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
 import type { Segment } from "@shared/segment";
-import type { OutlineDoubt, OutlineTopic, ResourceRequest } from "@shared/api";
+import { PracticeCheckResponseSchema, type OutlineDoubt, type OutlineTopic, type PracticeCheckRequest, type PracticeType, type ResourceRequest } from "@shared/api";
 import type { Report, Topic } from "@shared/report";
 import { EXAM_ANSWER_MAX_WORDS, RECAP_MAX_WORDS, RECAP_MIN_WORDS } from "@shared/config";
 import { MIN_PROFILE_WORDS, isIndianLang, languageName, type IndianLang, type LanguageProfile } from "@shared/language";
@@ -677,6 +677,63 @@ export function resourceLanguageRule(request: ResourceRequest): string {
   return languageRule(pickLanguage(request.language ?? languageProfileOfText(request.transcript), request.student?.usualLanguage));
 }
 
+/** How each practice question type is asked for, and the tag it carries in the text (parsed on the phone). */
+const PRACTICE_TYPE_GUIDE: Record<PracticeType, { name: string; tag: string; rule: string }> = {
+  mcq: {
+    name: "multiple choice",
+    tag: "MCQ",
+    rule: 'Multiple choice: the question, then exactly four options on their own lines, "A) " to "D) ", one of them right and the others plausible mistakes a student makes. The answer is the letter alone.',
+  },
+  "true-false": {
+    name: "true or false",
+    tag: "TRUE-FALSE",
+    rule: "True or false: one statement, not a question, that is clearly true or clearly false at their level. The answer is True or False.",
+  },
+  "fill-blank": {
+    name: "fill in the blank",
+    tag: "FILL",
+    rule: 'Fill in the blank: one sentence with a single blank written as "____". The answer is only the missing word or short phrase (one to three words); if more than one wording is right, give them separated by " / ".',
+  },
+  short: {
+    name: "short answer",
+    tag: "SHORT",
+    rule: "Short answer: answered in a word or one sentence. The answer is a one sentence model answer.",
+  },
+  long: {
+    name: "long answer (explain why or how)",
+    tag: "LONG",
+    rule: "Long answer: an explain-why or explain-how question answered in two to four sentences. The answer is a two to four sentence model answer.",
+  },
+};
+
+export const PracticeCheckOutputSchema = PracticeCheckResponseSchema;
+
+/** Grades one written practice answer against its model answer (POST /api/practice/check). */
+export function practiceCheckPrompt(request: PracticeCheckRequest): PromptParts {
+  const system = `You check a student's answer to one practice question in Rewise, the way a fair, kind teacher marks it.
+- Judge the meaning, not the wording: spelling mistakes, speech-recognition slips, Hinglish or another Indian language, and short phrasing are all fine when the idea is right.
+- "correct": it has every idea the model answer needs at their level. "partly": some of the right idea, but something needed is missing or vague. "wrong": the key idea is missing or a fact is wrong. An answer that says only "I don't know" or is off topic is "wrong".
+- Feedback: one to three short sentences to the student ("you"), in plain English. Say what they got right first if anything; then exactly what was missing or wrong and the correct idea. Do not just repeat the model answer word for word. Never mention marks, scores or percentages.
+- ${STAY_AT_LEVEL}
+${PLAIN_TEXT_RULES}`;
+  return {
+    system,
+    content: [
+      {
+        type: "text",
+        text: `${levelLine(request.level)}
+Topic: ${request.topic}
+Question type: ${PRACTICE_TYPE_GUIDE[request.type].name}
+Question: ${request.question}
+Model answer: ${request.modelAnswer}
+
+The student's answer:
+${request.answer}`,
+      },
+    ],
+  };
+}
+
 export function resourcePrompt(request: ResourceRequest, curriculum?: CurriculumPrompt): PromptParts {
   const materialText = formatMaterial(request.material);
   const student = request.student;
@@ -743,11 +800,39 @@ ${request.transcript.slice(0, 4000) || "(not available)"}`,
     }
     case "practice": {
       const history = historyNotes(student, [request.topic.title]);
+      const types = request.types?.length ? request.types : (["short", "long"] as const);
       const system = `You write practice questions for a student in Rewise, on ONLY the key points they missed, left partial, or got wrong.
-- 3 to 5 questions, numbered "1." to "5.". Mix short-answer questions with one "explain why" question. Exam style for their level, in English.
-- After each question, on its own line, write "Answer: " and a one or two sentence model answer.
-- Do not ask about key points they already explained solidly.${history ? "\n- A point they also missed or got wrong in their previous session on this topic, and still have not got right, deserves a question first." : ""}
-${PLAIN_TEXT_RULES}`;
+- 4 to 6 questions, numbered "1." to "6.", exam style for their level, in English. Use ONLY these question types, spread as evenly as the gaps allow: ${types.map((t) => PRACTICE_TYPE_GUIDE[t].name).join(", ")}.
+- Start every question line with its number and its type tag, exactly: ${types.map((t) => `"1. [${PRACTICE_TYPE_GUIDE[t].tag}]"`).join(", ")}.
+${types.map((t) => `- [${PRACTICE_TYPE_GUIDE[t].tag}] ${PRACTICE_TYPE_GUIDE[t].rule}`).join("\n")}
+- After each question (and its options), on its own line, write "Answer: " and the answer in the form its type asks for; then, on its own line, "Why: " and one short sentence explaining it.
+- Do not ask about key points they already explained solidly. Never give the answer away inside the question.${history ? "\n- A point they also missed or got wrong in their previous session on this topic, and still have not got right, deserves a question first." : ""}
+${PLAIN_TEXT_RULES}
+
+Example of the format (one question of each type; use only the types listed above):
+1. [MCQ] Which gas do plants take in for photosynthesis?
+A) Oxygen
+B) Carbon dioxide
+C) Nitrogen
+D) Hydrogen
+Answer: B
+Why: Plants take in carbon dioxide through the stomata and use it to make glucose.
+
+2. [TRUE-FALSE] Photosynthesis happens only in the roots of a plant.
+Answer: False
+Why: It happens in the green parts, mainly the leaves, where chlorophyll is.
+
+3. [FILL] The green pigment that absorbs light is called ____.
+Answer: chlorophyll
+Why: Chlorophyll in the chloroplasts absorbs light energy.
+
+4. [SHORT] Name the two raw materials of photosynthesis.
+Answer: Carbon dioxide and water.
+Why: Both are combined, using light energy, to make glucose.
+
+5. [LONG] Explain why a plant kept in the dark for two days has no starch in its leaves.
+Answer: Without light there is no photosynthesis, so no glucose is made; the plant uses up its stored starch, so none is left in the leaves.
+Why: Starch is made from the glucose of photosynthesis, which needs light.`;
       return {
         system,
         content: [

@@ -5,7 +5,7 @@
  * recovery and material attachment. Everything impure is injected (`EngineDeps`) so the whole
  * thing runs in node with fakes.
  */
-import type { AnalyseRequest, ConfigResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
+import type { AnalyseRequest, ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
 import { DOUBT_VIBRATE_MS } from "@shared/config";
 import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
 import type { MaterialAttachState, RecapVoice, SessionController } from "@shared/controller";
@@ -32,6 +32,7 @@ import { EMPTY_LIBRARY, type SessionLibrary } from "@shared/library";
 import { MIN_PROFILE_WORDS } from "@shared/language";
 import { joinTranscript } from "@shared/segment";
 import { languageProfile } from "../../core/language";
+import { overlapCheck } from "../../core/practice";
 import type { SpeechProvider } from "@shared/speech";
 import type { ApiClient } from "../api";
 import { toApiError } from "../api/errors";
@@ -996,6 +997,16 @@ export function createSessionController(deps: EngineDeps): EngineController {
     }
   }
 
+  async function checkPractice(request: PracticeCheckRequest, signal?: AbortSignal): Promise<PracticeCheckResponse> {
+    if (isSample()) return overlapCheck(request.answer, request.modelAnswer);
+    try {
+      return await deps.api.checkPractice(request, signal);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      throw new Error(toApiError(e).message);
+    }
+  }
+
   /**
    * A resource request with what Rewise knows about the student (notes, earlier results on its topics) and, for a
    * reopened report (its segments are not on screen), the session's own words and language mix from the phone.
@@ -1202,6 +1213,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
 
     streamResource,
+    checkPractice,
     prepareRecapVoice,
 
     memory: {

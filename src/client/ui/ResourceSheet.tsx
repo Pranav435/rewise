@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ResourceRequest } from "@shared/api";
+import { PRACTICE_TYPES, PracticeTypeSchema, type PracticeType, type ResourceRequest } from "@shared/api";
 import { likelyRecapLang, type LanguageProfile } from "@shared/language";
 import type { Level } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
@@ -10,9 +10,31 @@ import { useSessionController } from "../session/context";
 import { Sheet } from "./Sheet";
 import { announce } from "./announce";
 import { VerdictIcon } from "./icons";
-import { PracticeFallback, PracticeList } from "./resources/PracticeList";
+import { PracticeFallback, PracticeList, PracticeTypePicker } from "./resources/PracticeList";
 import { RecapView } from "./resources/RecapView";
-import { parsePractice } from "./resources/practice";
+import { onlyTypes, parsePractice } from "./resources/practice";
+
+const TYPES_KEY = "rewise:practice-types";
+const DEFAULT_TYPES: PracticeType[] = ["mcq", "short"];
+
+/** The question types this device last asked for (a per-device convenience). */
+function savedTypes(): PracticeType[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(TYPES_KEY) ?? "null");
+    const types = Array.isArray(raw) ? raw.filter((t) => PracticeTypeSchema.safeParse(t).success) : [];
+    return types.length ? PRACTICE_TYPES.filter((t) => types.includes(t)) : DEFAULT_TYPES;
+  } catch {
+    return DEFAULT_TYPES;
+  }
+}
+
+function saveTypes(types: PracticeType[]): void {
+  try {
+    localStorage.setItem(TYPES_KEY, JSON.stringify(types));
+  } catch {
+    // Private mode or blocked storage: the picker starts from the default next time.
+  }
+}
 
 export type ResourceSpec =
   | { kind: "exam-answer"; topic: Topic }
@@ -79,6 +101,7 @@ function subtitleOf(spec: ResourceSpec): string | undefined {
 function toRequest(
   spec: ResourceSpec,
   base: { level: Level; transcript: string; material: MaterialDigest | null; language?: LanguageProfile },
+  types: PracticeType[] | null,
 ): ResourceRequest {
   switch (spec.kind) {
     case "exam-answer":
@@ -91,7 +114,7 @@ function toRequest(
         ...base,
       };
     case "practice":
-      return { kind: "practice", topic: spec.topic, ...base };
+      return { kind: "practice", topic: spec.topic, ...(types ? { types } : {}), ...base };
     case "recap":
       return { kind: "recap", report: spec.report, ...base };
   }
@@ -116,6 +139,9 @@ export default function ResourceSheet({
   const [attempt, setAttempt] = useState(0);
   const copy = COPY[spec.kind];
   const stopRecap = useRef<(() => void) | null>(null);
+  // Practice first asks which kinds of question; nothing is written until the student picks.
+  const [types, setTypes] = useState<PracticeType[] | null>(null);
+  const picking = spec.kind === "practice" && !types;
 
   // A recap is read aloud: start downloading its voice now, while the text is still being written.
   const isRecap = spec.kind === "recap";
@@ -125,6 +151,7 @@ export default function ResourceSheet({
   }, [isRecap, neural, language]);
 
   useEffect(() => {
+    if (picking) return;
     const ac = new AbortController();
     let live = true;
     announce(copy.busy);
@@ -132,7 +159,7 @@ export default function ResourceSheet({
       let got = "";
       try {
         for await (const chunk of controller.streamResource(
-          toRequest(spec, { level, transcript, material, ...(language ? { language } : {}) }),
+          toRequest(spec, { level, transcript, material, ...(language ? { language } : {}) }, types),
           ac.signal,
         )) {
           if (!live) return;
@@ -153,7 +180,7 @@ export default function ResourceSheet({
       live = false;
       ac.abort();
     };
-  }, [controller, spec, level, transcript, language, material, attempt, copy]);
+  }, [controller, spec, level, transcript, language, material, attempt, copy, picking, types]);
 
   function retry() {
     setText("");
@@ -162,8 +189,25 @@ export default function ResourceSheet({
     setAttempt((a) => a + 1);
   }
 
+  function newQuestions() {
+    setText("");
+    setError(null);
+    setDone(false);
+    setTypes(null);
+  }
+
   let body;
-  if (error) {
+  if (picking) {
+    body = (
+      <PracticeTypePicker
+        initial={savedTypes()}
+        onPick={(t) => {
+          saveTypes(t);
+          setTypes(t);
+        }}
+      />
+    );
+  } else if (error) {
     body = (
       <>
         <p role="alert">{error}</p>
@@ -182,11 +226,25 @@ export default function ResourceSheet({
       </div>
     );
   } else if (spec.kind === "practice") {
-    const items = done ? parsePractice(text) : null;
-    body = items ? (
-      <PracticeList items={items} />
-    ) : (
-      <PracticeFallback text={text} done={done} />
+    const parsed = done ? parsePractice(text) : null;
+    const items = parsed ? onlyTypes(parsed, types) : null;
+    body = (
+      <>
+        {items ? (
+          <PracticeList items={items} level={level} topic={spec.topic.title} />
+        ) : done ? (
+          <PracticeFallback text={text} done={done} />
+        ) : (
+          <p className="answer" aria-busy="true">
+            Writing your questions…
+          </p>
+        )}
+        {done && (
+          <button type="button" className="btn btn--outline btn--block" onClick={newQuestions}>
+            New questions
+          </button>
+        )}
+      </>
     );
   } else if (spec.kind === "recap" && done) {
     body = (
@@ -217,7 +275,7 @@ export default function ResourceSheet({
         </p>
       )}
       {body}
-      {!text && !error && <span className="visually-hidden">{copy.busy}</span>}
+      {!text && !error && !picking && <span className="visually-hidden">{copy.busy}</span>}
       <button
         type="button"
         className="btn btn--outline btn--block"

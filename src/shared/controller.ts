@@ -5,7 +5,7 @@
  * `useSessionState()` in src/client/session/context.tsx (owned by the engine package).
  * UI component tests use a fake controller built against this interface.
  */
-import type { ConfigResponse, RecapSpeechRequest, ResourceRequest } from "./api";
+import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest } from "./api";
 import type { MaterialDigest } from "./material";
 import type { LanguageProfile } from "./language";
 import type { EarlierResult, Memory } from "./memory";
@@ -127,6 +127,12 @@ export interface SessionController {
    * Throws an Error with a plain-language message on failure (offline, server error).
    */
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
+
+  /**
+   * Checks a written answer to a practice question against its model answer. The sample report is checked on the
+   * phone (it never reaches the network). Throws an Error with a plain-language message on failure.
+   */
+  checkPractice(request: PracticeCheckRequest, signal?: AbortSignal): Promise<PracticeCheckResponse>;
 
   /**
    * Gets a finished recap ready to be read aloud: its speech script (one sentence for each displayed sentence, written

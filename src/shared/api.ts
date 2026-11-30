@@ -162,12 +162,18 @@ export type ReportEvent = z.infer<typeof ReportEventSchema>;
  * - exam-answer: the student's own explanation of one topic rewritten as an exam-ready
  *   answer in English, gaps filled, wrong parts corrected, ≤ 200 words (AC7).
  * - gap-fix (P1): a short fix for one missed/partial/wrong key point, in the student's mix.
- * - practice (P1): 3 to 5 practice questions on only that topic's gaps.
+ * - practice (P1): 4 to 6 practice questions on only that topic's gaps, of the types the student picked
+ *   (PRACTICE_TYPES), in the tagged text format parsed by src/client/ui/resources/practice.ts.
  * - recap (P1): a ~2 minute spoken recap script of the whole report, read aloud by a voice (see /api/recap/*).
  */
 export const RESOURCE_KINDS = ["exam-answer", "gap-fix", "practice", "recap"] as const;
 export const ResourceKindSchema = z.enum(RESOURCE_KINDS);
 export type ResourceKind = z.infer<typeof ResourceKindSchema>;
+
+/** The kinds of practice question a student can ask for. Absent from older clients: short and long answers only. */
+export const PRACTICE_TYPES = ["mcq", "true-false", "fill-blank", "short", "long"] as const;
+export const PracticeTypeSchema = z.enum(PRACTICE_TYPES);
+export type PracticeType = z.infer<typeof PracticeTypeSchema>;
 
 const ResourceBase = {
   level: LevelSchema,
@@ -189,10 +195,39 @@ const ResourceBase = {
 export const ResourceRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("exam-answer"), topic: TopicSchema, ...ResourceBase }),
   z.object({ kind: z.literal("gap-fix"), topic: TopicSchema, keyPointId: z.string().min(1), ...ResourceBase }),
-  z.object({ kind: z.literal("practice"), topic: TopicSchema, ...ResourceBase }),
+  z.object({
+    kind: z.literal("practice"),
+    topic: TopicSchema,
+    types: z.array(PracticeTypeSchema).min(1).max(PRACTICE_TYPES.length).optional(),
+    ...ResourceBase,
+  }),
   z.object({ kind: z.literal("recap"), report: ReportSchema, ...ResourceBase }),
 ]);
 export type ResourceRequest = z.infer<typeof ResourceRequestSchema>;
+
+// ---------------------------------------------------------------- POST /api/practice/check
+
+/**
+ * Checks a student's written answer to one practice question (short, long, or a fill-in-the-blank the phone could
+ * not match itself) against its model answer. Multiple choice and true/false are checked on the phone. JSON in and out.
+ */
+export const PracticeCheckRequestSchema = z.object({
+  level: LevelSchema,
+  topic: z.string().min(1).max(300),
+  type: PracticeTypeSchema,
+  question: z.string().min(1).max(2000),
+  modelAnswer: z.string().min(1).max(2000),
+  answer: z.string().min(1).max(4000),
+});
+export type PracticeCheckRequest = z.infer<typeof PracticeCheckRequestSchema>;
+
+export const PRACTICE_VERDICTS = ["correct", "partly", "wrong"] as const;
+export const PracticeCheckResponseSchema = z.object({
+  verdict: z.enum(PRACTICE_VERDICTS),
+  /** One to three sentences to the student: what was right, and what was missing or wrong. */
+  feedback: z.string().min(1).max(1200),
+});
+export type PracticeCheckResponse = z.infer<typeof PracticeCheckResponseSchema>;
 
 // ---------------------------------------------------------------- POST /api/recap/speech
 
@@ -262,6 +297,7 @@ export const API_ROUTES = {
   analyse: "/api/analyse",
   resource: "/api/resource",
   recapSpeech: "/api/recap/speech",
+  practiceCheck: "/api/practice/check",
   memoryLearn: "/api/memory/learn",
   syllabus: "/api/syllabus",
 } as const;

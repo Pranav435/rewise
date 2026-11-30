@@ -20,6 +20,8 @@ import type {
   LearnMemoryResponse,
   OutlineDoubt,
   OutlineTopic,
+  PracticeCheckRequest,
+  PracticeCheckResponse,
   RecapSpeechRequest,
   RecapSpeechResponse,
   ReportEvent,
@@ -48,6 +50,8 @@ import {
   MemoryOutputSchema,
   memoryPrompt,
   OutlineOutputSchema,
+  PracticeCheckOutputSchema,
+  practiceCheckPrompt,
   TopicOutputSchema,
   doubtsPrompt,
   materialPrompt,
@@ -96,7 +100,7 @@ export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try askin
 const MORE_KEY_POINTS = "Return at least 3 key points.";
 const MAX_TOPICS = 6;
 
-const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, speech: 4_000, memory: 6_000, cut: 3_000 } as const;
+const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, check: 2_000, speech: 4_000, memory: 6_000, cut: 3_000 } as const;
 
 const now = (): number => Date.now();
 const wordCount = (text: string): number => text.trim().split(/\s+/).filter(Boolean).length;
@@ -1089,6 +1093,12 @@ function quotesThisSession(text: string, transcript: string, carried: string = "
  * keeps nothing, and the phone merges the answer (src/core/memory.ts applyLearning). A session too short to analyse,
  * or a report that is not complete, returns nothing without calling the model.
  */
+/** Grades one written practice answer (POST /api/practice/check). */
+export async function checkPracticeAnswer(request: PracticeCheckRequest, deps: AnalysisDeps, signal?: AbortSignal): Promise<PracticeCheckResponse> {
+  const out = await structured(deps, "practice-check", practiceCheckPrompt(request), PracticeCheckOutputSchema, "low", MAX_TOKENS.check, signal);
+  return { verdict: out.verdict, feedback: out.feedback.trim().slice(0, 1200) || "Compare your answer with the model answer." };
+}
+
 export async function learnFromSession(
   request: LearnMemoryRequest,
   deps: AnalysisDeps,

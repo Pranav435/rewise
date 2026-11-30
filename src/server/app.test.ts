@@ -382,3 +382,36 @@ describe("recap voice", () => {
     expect(await res.json()).toEqual({ lang: "hi", paragraphs });
   });
 });
+
+describe("practice", () => {
+  const check = { level: "class-10", topic: "Photosynthesis", type: "short", question: "Name the gas plants take in.", modelAnswer: "Carbon dioxide." };
+
+  it("checks a written answer in mock mode, and refuses a malformed one", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    expect((await post(app, "/api/practice/check", { ...check, answer: "" })).status).toBe(400);
+    expect((await post(app, "/api/practice/check", { ...check, type: "essay", answer: "x" })).status).toBe(400);
+    const right = await post(app, "/api/practice/check", { ...check, answer: "carbon dioxide" });
+    expect(right.status).toBe(200);
+    expect(await right.json()).toMatchObject({ verdict: "correct" });
+    const wrong = await (await post(app, "/api/practice/check", { ...check, answer: "oxygen" })).json();
+    expect(wrong).toMatchObject({ verdict: "wrong" });
+  });
+
+  it("writes only the asked-for kinds of question, tagged", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const report = await loadJson<Report>("fixtures/reports/g01-photosynthesis.report.json");
+    const res = await post(app, "/api/resource", {
+      kind: "practice",
+      topic: report.topics[0],
+      types: ["mcq", "fill-blank"],
+      level: "class-10",
+      transcript: "",
+      material: null,
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toMatch(/^1\. \[MCQ\]/);
+    expect(text).toMatch(/^2\. \[FILL\]/m);
+    expect(text).not.toMatch(/\[(SHORT|LONG|TRUE-FALSE)\]/);
+  });
+});

@@ -43,18 +43,33 @@ test("gap fix streams text for the chlorophyll point", async ({ page }) => {
   await expect(button).toBeFocused();
 });
 
-test("practice questions show answers behind disclosures", async ({ page }) => {
+test("practice asks which kinds of question, then checks each answer", async ({ page }) => {
   await openSample(page);
   await (await studyTool(page, "Practice questions")).click();
   const dialog = page.getByRole("dialog", { name: /Practice questions/ });
-  const toggles = dialog.getByRole("button", {
-    name: /^Show answer to question/,
-  });
-  await expect(toggles.first()).toBeVisible({ timeout: 30_000 });
-  expect(await toggles.count()).toBeGreaterThanOrEqual(3);
-  await expect(toggles.first()).toHaveAttribute("aria-expanded", "false");
-  await toggles.first().click();
-  await expect(toggles.first()).toHaveAttribute("aria-expanded", "true");
+  const kinds = dialog.getByRole("group", { name: "What kind of questions?" });
+  await expect(kinds).toBeVisible();
+  // Multiple choice and short answer are picked to start with; add fill in the blank.
+  await kinds.getByText("Fill in the blank").click();
+  await dialog.getByRole("button", { name: "Make questions" }).click();
+
+  const mcq = dialog.getByRole("group", { name: /Question 1, multiple choice/ });
+  await expect(mcq).toBeVisible({ timeout: 30_000 });
+  await mcq.getByRole("radio", { name: /Chlorophyll/ }).check();
+  await dialog.getByRole("button", { name: "Check answer to question 1" }).click();
+  await expect(dialog.getByText("Right.")).toBeVisible();
+
+  const blank = dialog.getByRole("textbox", { name: /fill in the blank/ });
+  await blank.fill("stomata");
+  await blank.press("Enter");
+  await expect(dialog.getByText("Right.")).toHaveCount(2);
+
+  // The sample is checked on the phone; a real session asks Rewise.
+  const written = dialog.getByRole("textbox", { name: /short answer/ });
+  await written.fill("carbon dioxide");
+  await dialog.getByRole("button", { name: "Check answer to question 4" }).click();
+  await expect(dialog.getByText("Right.")).toHaveCount(3);
+  await expect(dialog.getByText(/3 of 3 checked answers right/)).toBeVisible();
 });
 
 test("recap streams text and offers Play", async ({ page }) => {

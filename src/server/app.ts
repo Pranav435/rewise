@@ -7,6 +7,7 @@ import {
   AnalyseRequestSchema,
   LearnMemoryRequestSchema,
   MaterialLinkRequestSchema,
+  PracticeCheckRequestSchema,
   RecapSpeechRequestSchema,
   ResourceRequestSchema,
   type ApiError,
@@ -29,6 +30,7 @@ import { deepgramLiveUrl } from "@shared/speech";
 import { joinTranscript } from "@shared/segment";
 import {
   analyseSession,
+  checkPracticeAnswer,
   countPdfPages,
   digestLink,
   digestMaterial,
@@ -67,6 +69,7 @@ const MATERIAL_BODY_LIMIT = MAX_PDF_BYTES + 512 * 1024;
 const RESOURCE_BODY_LIMIT = 2 * 1024 * 1024;
 const RECAP_BODY_LIMIT = 64 * 1024;
 const MEMORY_BODY_LIMIT = 2 * 1024 * 1024;
+const PRACTICE_CHECK_BODY_LIMIT = 32 * 1024;
 const MAX_RESOURCE_WORDS = 6000;
 /** Deepgram temporary token lifetime: it only has to be valid while the socket opens (reconnects fetch a new one). */
 const SPEECH_TOKEN_TTL_SECONDS = 120;
@@ -479,6 +482,20 @@ export function createApp(options: AppOptions = {}) {
       const retryable = error instanceof LlmError ? error.retryable : true;
       log("recap.speech_failed", { mode, retryable });
       return fail(c, 502, "analysis_failed", "Could not prepare the recap for reading aloud.", retryable);
+    }
+  });
+
+  // ------------------------------------------------------------ practice: check one written answer
+  app.post(API_ROUTES.practiceCheck, llmLimit, requireJson, limit(PRACTICE_CHECK_BODY_LIMIT), async (c) => {
+    const parsed = PracticeCheckRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return fail(c, 400, "bad_request", "The request does not match the practice check contract.");
+    const { deps, mode } = analysisDeps(c.env);
+    try {
+      return c.json(await checkPracticeAnswer(parsed.data, deps, c.req.raw.signal));
+    } catch (error) {
+      const retryable = error instanceof LlmError ? error.retryable : true;
+      log("practice.check_failed", { mode, retryable });
+      return fail(c, 502, "analysis_failed", "Could not check that answer. Try again.", retryable);
     }
   });
 

@@ -1,11 +1,31 @@
-1. Which pigment absorbs light energy for photosynthesis, and where in the leaf cell is it found?
-Answer: Chlorophyll, found in the chloroplasts of leaf cells.
+1. [MCQ] Which pigment absorbs the light energy used in photosynthesis?
+A) Haemoglobin
+B) Chlorophyll
+C) Melanin
+D) Keratin
+Answer: B
+Why: Chlorophyll, found in the chloroplasts of leaf cells, absorbs light energy.
 
-2. Through which part of the plant does the oxygen produced in photosynthesis leave?
-Answer: Through the stomata, tiny pores on the surface of the leaves.
+2. [MCQ] Through which part of the leaf does the oxygen made in photosynthesis leave?
+A) The roots
+B) The xylem
+C) The stomata
+D) The cuticle
+Answer: C
+Why: Oxygen leaves through the stomata, tiny pores on the surface of the leaves.
 
-3. Explain why photosynthesis happens mainly in the green parts of a plant.
-Answer: Only the green parts contain chlorophyll, which is needed to absorb the light energy that drives photosynthesis.
+3. [TRUE-FALSE] Photosynthesis happens in every part of a plant, including the roots.
+Answer: False
+Why: It happens mainly in the green parts, because only they contain chlorophyll.
 
-4. Name the gas that enters the leaf through the stomata for photosynthesis.
+4. [FILL] Carbon dioxide enters the leaf through tiny pores called ____.
+Answer: stomata / stoma
+Why: The stomata let carbon dioxide in and oxygen out.
+
+5. [SHORT] Name the gas that enters the leaf for photosynthesis.
 Answer: Carbon dioxide.
+Why: Carbon dioxide from the air is one of the raw materials of photosynthesis.
+
+6. [LONG] Explain why photosynthesis happens mainly in the green parts of a plant.
+Answer: Only the green parts contain chlorophyll, which absorbs the light energy that drives photosynthesis. Parts without chlorophyll, such as roots, cannot capture light, so they cannot make food this way.
+Why: Chlorophyll is what makes these parts green and what traps light.

@@ -32,7 +32,24 @@ function mount(c: FakeController, report: Report = fixture) {
   );
 }
 
-afterEach(() => document.body.removeAttribute("inert"));
+afterEach(() => {
+  document.body.removeAttribute("inert");
+  localStorage.clear();
+});
+
+/** Opens Practice questions and makes questions of the picked types (the default when none are given). */
+async function openPractice(user: ReturnType<typeof userEvent.setup>, types?: string[]): Promise<HTMLElement> {
+  await user.click(tool("Practice questions"));
+  const dialog = await screen.findByRole("dialog", { name: /Practice questions/ });
+  if (types) {
+    for (const box of within(dialog).getAllByRole("checkbox")) {
+      const name = box.closest("label")?.textContent ?? "";
+      if ((box as HTMLInputElement).checked !== types.includes(name)) await user.click(box);
+    }
+  }
+  await user.click(within(dialog).getByRole("button", { name: "Make questions" }));
+  return dialog;
+}
 
 /** A Study tools button, by its name. */
 const tool = (name: string) => screen.getByRole("button", { name });
@@ -150,28 +167,108 @@ test("resource requests carry the language mix measured from the session's own w
 });
 
 describe("practice sheet", () => {
-  test("renders an ordered list with Show answer disclosures", async () => {
+  const SET = [
+    "1. [MCQ] Which pigment absorbs light?\nA) Haemoglobin\nB) Chlorophyll\nC) Melanin\nD) Keratin\nAnswer: B\nWhy: It is in the chloroplasts.\n\n",
+    "2. [SHORT] Where do gases leave the leaf?\nAnswer: Through the stomata.\n\n",
+    "3. [FILL] Plants take in ____ for photosynthesis.\nAnswer: carbon dioxide / CO2\n",
+  ];
+
+  test("asks which kinds of question first, and asks for those", async () => {
     const user = userEvent.setup();
     const c = createFakeController();
-    c.resourceChunks = [
-      "1. What is chlorophyll?\nAnswer: A green pigment.\n\n",
-      "2. Where do gases leave?\nAnswer: Stomata.\n",
-    ];
+    c.resourceChunks = SET;
     mount(c);
     await user.click(tool("Practice questions"));
-    const dialog = await screen.findByRole("dialog", {
-      name: /Practice questions/,
+    const dialog = await screen.findByRole("dialog", { name: /Practice questions/ });
+    const group = within(dialog).getByRole("group", { name: "What kind of questions?" });
+    expect(within(group).getAllByRole("checkbox")).toHaveLength(5);
+    expect(within(group).getByRole("checkbox", { name: "Multiple choice" })).toBeChecked();
+    expect(within(group).getByRole("checkbox", { name: "Short answer" })).toBeChecked();
+    expect(c.calls.resourceRequests).toHaveLength(0);
+    // None picked: a hint, and nothing is written.
+    await user.click(within(group).getByRole("checkbox", { name: "Multiple choice" }));
+    await user.click(within(group).getByRole("checkbox", { name: "Short answer" }));
+    await user.click(within(dialog).getByRole("button", { name: "Make questions" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Pick at least one kind of question.");
+    expect(c.calls.resourceRequests).toHaveLength(0);
+    await user.click(within(group).getByRole("checkbox", { name: "True or false" }));
+    await user.click(within(group).getByRole("checkbox", { name: "Fill in the blank" }));
+    await user.click(within(dialog).getByRole("button", { name: "Make questions" }));
+    await waitFor(() => expect(c.calls.resourceRequests).toHaveLength(1));
+    expect(c.calls.resourceRequests[0]).toMatchObject({ kind: "practice", types: ["true-false", "fill-blank"] });
+    // Only the asked-for kinds are shown (the fill-in-the-blank question here).
+    await within(dialog).findByRole("textbox", { name: /Plants take in/ });
+    expect(within(dialog).queryByRole("radio")).toBeNull();
+  });
+
+  test("a multiple choice answer is checked on the phone, right or wrong", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = SET;
+    mount(c);
+    const dialog = await openPractice(user);
+    const mcq = await within(dialog).findByRole("group", { name: /Question 1, multiple choice: Which pigment/ });
+    await user.click(within(dialog).getByRole("button", { name: "Check answer to question 1" }));
+    expect(within(dialog).getByText("Pick an answer first.")).toBeInTheDocument();
+    await user.click(within(mcq).getByRole("radio", { name: /Melanin/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Check answer to question 1" }));
+    const result = await within(dialog).findByText(/Not quite\. The answer is B\) Chlorophyll\./);
+    expect(result.closest(".practice__result")).toHaveFocus();
+    expect(within(dialog).getByText("It is in the chloroplasts.")).toBeVisible();
+    expect(within(mcq).getByRole("radio", { name: /Chlorophyll/ })).toBeDisabled();
+    expect(c.calls.checkRequests).toHaveLength(0);
+    expect(within(dialog).getByText(/0 of 1 checked answer right, 1 to go\./)).toBeInTheDocument();
+  });
+
+  test("a written answer is checked by Rewise and shows its feedback and the model answer", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = SET;
+    c.checkResult = { verdict: "partly", feedback: "Stomata is right; say they are pores on the leaf." };
+    mount(c);
+    const dialog = await openPractice(user);
+    const box = await within(dialog).findByRole("textbox", { name: /Question 2, short answer: Where do gases leave/ });
+    await user.type(box, "stomata");
+    await user.click(within(dialog).getByRole("button", { name: "Check answer to question 2" }));
+    await within(dialog).findByText("Partly right.");
+    expect(c.calls.checkRequests[0]).toMatchObject({
+      type: "short",
+      topic: "Photosynthesis",
+      question: "Where do gases leave the leaf?",
+      modelAnswer: "Through the stomata.",
+      answer: "stomata",
     });
-    const toggles = await within(dialog).findAllByRole("button", {
-      name: /^Show answer to question \d+$/,
-    });
-    expect(toggles).toHaveLength(2);
-    expect(within(dialog).getByRole("list").tagName).toBe("OL");
-    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
-    expect(within(dialog).getByText("A green pigment.")).not.toBeVisible();
-    await user.click(toggles[0]!);
-    expect(toggles[0]).toHaveAttribute("aria-expanded", "true");
-    expect(within(dialog).getByText("A green pigment.")).toBeVisible();
+    expect(within(dialog).getByText("Stomata is right; say they are pores on the leaf.")).toBeVisible();
+    expect(within(dialog).getByText(/Through the stomata\./)).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Try question 2 again" }));
+    expect(box).toHaveFocus();
+  });
+
+  test("a fill-in-the-blank that matches is right without asking Rewise; a failed check offers to check again", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = SET;
+    c.checkResult = new Error("You seem to be offline.");
+    mount(c);
+    const dialog = await openPractice(user, ["Multiple choice", "Short answer", "Fill in the blank"]);
+    const blank = await within(dialog).findByRole("textbox", { name: /Plants take in/ });
+    await user.type(blank, "CO2{Enter}");
+    await within(dialog).findByText("Right.");
+    expect(c.calls.checkRequests).toHaveLength(0);
+    await user.type(within(dialog).getByRole("textbox", { name: /Where do gases leave/ }), "leaves");
+    await user.click(within(dialog).getByRole("button", { name: "Check answer to question 2" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("You seem to be offline.");
+    expect(within(dialog).getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  });
+
+  test("New questions goes back to the choice of kinds", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.resourceChunks = SET;
+    mount(c);
+    const dialog = await openPractice(user);
+    await user.click(await within(dialog).findByRole("button", { name: "New questions" }));
+    expect(within(dialog).getByRole("group", { name: "What kind of questions?" })).toBeInTheDocument();
   });
 
   test("falls back to plain text when the text cannot be parsed", async () => {
@@ -179,14 +276,9 @@ describe("practice sheet", () => {
     const c = createFakeController();
     c.resourceChunks = ["Think about stomata and chlorophyll."];
     mount(c);
-    await user.click(tool("Practice questions"));
-    const dialog = await screen.findByRole("dialog", {
-      name: /Practice questions/,
-    });
+    const dialog = await openPractice(user);
     await within(dialog).findByText("Think about stomata and chlorophyll.");
-    expect(
-      within(dialog).queryByRole("button", { name: /^Show answer/ }),
-    ).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Check answer/ })).toBeNull();
   });
 });
 
@@ -196,7 +288,7 @@ describe("sheet failure states", () => {
     const c = createFakeController();
     c.resourceChunks = [];
     mount(c);
-    await user.click(tool("Practice questions"));
+    await openPractice(user);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Rewise couldn't make these questions.");
     expect(
@@ -209,7 +301,7 @@ describe("sheet failure states", () => {
     const c = createFakeController();
     c.resourceError = new Error("HTTP 503 upstream exploded");
     mount(c);
-    await user.click(tool("Practice questions"));
+    await openPractice(user);
     const alert = await screen.findByRole("alert");
     expect(alert).not.toHaveTextContent("503");
   });
@@ -221,10 +313,7 @@ describe("sheet failure states", () => {
       "First, why green?\nAnswer: chlorophyll.\nSecond, which gas?\nAnswer: carbon dioxide.",
     ];
     mount(c);
-    await user.click(tool("Practice questions"));
-    const dialog = await screen.findByRole("dialog", {
-      name: /Practice questions/,
-    });
+    const dialog = await openPractice(user);
     const toggle = await within(dialog).findByRole("button", {
       name: "Show answers",
     });

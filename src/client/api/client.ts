@@ -10,6 +10,7 @@ import {
   ConfigResponseSchema,
   LearnMemoryResponseSchema,
   MaterialResponseSchema,
+  PracticeCheckResponseSchema,
   RecapSpeechResponseSchema,
   ReportEventSchema,
   SpeechTokenResponseSchema,
@@ -17,6 +18,8 @@ import {
   type ConfigResponse,
   type LearnMemoryRequest,
   type LearnMemoryResponse,
+  type PracticeCheckRequest,
+  type PracticeCheckResponse,
   type RecapSpeechRequest,
   type RecapSpeechResponse,
   type ReportEvent,
@@ -39,6 +42,8 @@ export interface ApiClient {
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
   /** The recap as a speech script (in the voice's script: Hindi in Devanagari, Tamil in Tamil script, ...) and the voice's language. */
   recapSpeech(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapSpeechResponse>;
+  /** Grades one written practice answer against its model answer. */
+  checkPractice(request: PracticeCheckRequest, signal?: AbortSignal): Promise<PracticeCheckResponse>;
   /** What a finished session shows about the student (memory); the phone merges the answer into its notes. */
   learnMemory(request: LearnMemoryRequest, signal?: AbortSignal): Promise<LearnMemoryResponse>;
 }
@@ -120,6 +125,7 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
     },
 
     recapSpeech: (request, signal) => json(API_ROUTES.recapSpeech, post(request, signal), RecapSpeechResponseSchema),
+    checkPractice: (request, signal) => json(API_ROUTES.practiceCheck, post(request, signal), PracticeCheckResponseSchema),
     learnMemory: (request, signal) => json(API_ROUTES.memoryLearn, post(request, signal), LearnMemoryResponseSchema),
 
     async *streamResource(request, signal) {

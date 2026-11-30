@@ -299,6 +299,9 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
         case "memory":
           output = demoMemory(prompt, fixture1);
           break;
+        case "practice-check":
+          output = demoPracticeCheck(prompt);
+          break;
         default:
           throw new LlmError(`fake LLM has no output for purpose "${request.purpose}"`, false);
       }
@@ -317,7 +320,9 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
           ? prompt
           : request.purpose === "resource:exam-answer" && /^Topic: Photosynthesis$/m.test(prompt)
             ? FIXTURE1_EXAM_ANSWER
-            : "Demo mode: connect Workers AI to generate this. In live mode this text is written from your own explanation.";
+            : request.purpose === "resource:practice"
+              ? demoPractice(request.system)
+              : "Demo mode: connect Workers AI to generate this. In live mode this text is written from your own explanation.";
       const chunkDelay = options.delayMs === 0 ? 0 : 25;
       for (let i = 0; i < text.length; i += 40) {
         await sleep(chunkDelay, signal);
@@ -325,4 +330,29 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
       }
     },
   };
+}
+
+/** One demo question per type the practice prompt asks for (its "- [TAG] ..." rule lines), in the tagged format. */
+const DEMO_PRACTICE: Record<string, string> = {
+  MCQ: "[MCQ] Demo mode: which of these is the demo answer?\nA) This one\nB) Not this\nC) Nor this\nD) Nor this one\nAnswer: A\nWhy: In demo mode the first option is right.",
+  "TRUE-FALSE": "[TRUE-FALSE] Demo mode: this statement is true.\nAnswer: True\nWhy: Demo statements are true.",
+  FILL: "[FILL] Demo mode: the missing word is ____.\nAnswer: demo\nWhy: The demo word fills the blank.",
+  SHORT: "[SHORT] Demo mode: name the demo answer.\nAnswer: The demo answer.\nWhy: Connect Workers AI for real questions.",
+  LONG: "[LONG] Demo mode: explain why the demo works.\nAnswer: It works because the fake model writes it.\nWhy: Connect Workers AI for real questions.",
+};
+
+function demoPractice(system: string): string {
+  const tags = [...system.matchAll(/^- \[([A-Z-]+)\]/gm)].map((m) => m[1]!).filter((t) => t in DEMO_PRACTICE);
+  return (tags.length ? tags : ["SHORT"]).map((t, i) => `${i + 1}. ${DEMO_PRACTICE[t]}`).join("\n\n");
+}
+
+/** Demo grading: an answer that shares a word of four letters or more with the model answer is correct. */
+function demoPracticeCheck(prompt: string): { verdict: "correct" | "wrong"; feedback: string } {
+  const model = /^Model answer: (.*)$/m.exec(prompt)?.[1] ?? "";
+  const answer = prompt.split("The student's answer:\n")[1] ?? "";
+  const words = (t: string) => new Set(t.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+  const shared = [...words(answer)].some((w) => words(model).has(w));
+  return shared
+    ? { verdict: "correct", feedback: "Demo check: your answer matches the model answer." }
+    : { verdict: "wrong", feedback: "Demo check: compare your answer with the model answer." };
 }
