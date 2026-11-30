@@ -19,7 +19,10 @@ export interface StudyValues {
   school?: string | null;
 }
 
-/** Class, board, speaking language (and school, on a profile). Every one optional; blank means "not set". */
+/**
+ * Class, board, speaking language (and school, on a profile). Every one optional; blank means "not set". The language
+ * list is every language Rewise listens in (src/shared/account.ts SPEAKING_LANGUAGES). Two columns on wide screens.
+ */
 export function StudyFields({
   value,
   onChange,
@@ -59,7 +62,6 @@ export function StudyFields({
           id={`${id}-board`}
           className="field__control"
           value={value.board ?? ""}
-          aria-describedby={`${id}-board-hint`}
           onChange={(e) => onChange({ ...value, board: (e.target.value || null) as BoardId | null })}
         >
           <option value="">Not set</option>
@@ -79,12 +81,10 @@ export function StudyFields({
           </optgroup>
           <option value="other">{BOARD_LABELS.other}</option>
         </select>
-        <p id={`${id}-board-hint`} className="field__hint">
-          With your board and class set, sessions follow your board's official syllabus.
-        </p>
       </div>
 
-      <div className="field">
+      {/* The full row: its first choice is a long name that would be cut off in half a row. */}
+      <div className="field field--wide">
         <label className="field__label" htmlFor={`${id}-lang`}>
           Language you speak in sessions
         </label>
@@ -103,7 +103,7 @@ export function StudyFields({
       </div>
 
       {withSchool && (
-        <div className="field">
+        <div className="field field--wide">
           <label className="field__label" htmlFor={`${id}-school`}>
             School <span className="field__optional">(optional)</span>
           </label>

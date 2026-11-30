@@ -457,8 +457,38 @@ button.tool:active { background: var(--raised); }
 .radio input:checked + .radio__dot { box-shadow: inset 0 0 0 6px var(--ink); }
 .radio:has(input:checked) { box-shadow: inset 0 0 0 2px var(--ink); background: var(--accent-soft); }
 .radio:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-.theme-options { border: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.theme-option__icon { color: var(--text-muted); }
+/* Light | Dark | System: one segmented switch over real radio buttons (arrow keys move between them). */
+.theme-toggle {
+  border: 0;
+  margin: 0;
+  padding: var(--space-1);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  min-width: min(100%, 19rem);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+}
+.theme-toggle__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.theme-toggle__item input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.theme-toggle__item:has(input:checked) { background: var(--segment-on); color: var(--text); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line); }
+.theme-toggle__item:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-toggle__icon { width: 1.125rem; height: 1.125rem; flex: none; }
+@media (hover: hover) { .theme-toggle__item:hover { color: var(--text); } }
 
 /* ---------- priming ---------- */
 .tips { list-style: none; padding: 0; display: flex; flex-direction: column; }
@@ -994,12 +1024,30 @@ select.field__control {
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.segmented__item[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line); }
+.segmented__item[aria-pressed="true"] { background: var(--segment-on); color: var(--text); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line); }
 .segmented__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- profile and settings ---------- */
-.settings-page { display: flex; flex-direction: column; gap: var(--space-4); }
+.settings-page { display: flex; flex-direction: column; gap: var(--space-3); }
 .settings-page__title { margin-bottom: var(--space-1); }
+/* Profile and Settings stay compact: small card headings, one line per idea, fields two to a row on wide screens. */
+.settings-page .settings-card { padding: var(--space-4) var(--space-5); gap: var(--space-3); }
+.settings-page .settings-card > h2, .settings-card__head h2 { font-size: var(--text-base); }
+.settings-page .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--space-3) var(--space-4); }
+.settings-page .fields .field--wide { grid-column: 1 / -1; }
+.settings-page .stack-form { gap: var(--space-3); }
+.settings-card__head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.settings-card__action { gap: var(--space-1); margin-right: calc(-1 * var(--space-3)); font-size: var(--text-sm); }
+.settings-card__action svg { width: 1rem; height: 1rem; }
+/* A card that is one line: its heading, then its control (Appearance). Wraps under on a narrow phone. */
+.settings-card--line { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+/* The switch fills the row it wraps onto on a phone, and keeps to a sensible width beside the heading on wide screens. */
+.settings-card--line .theme-toggle { flex: 1 1 18rem; max-width: 26rem; }
+.settings-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-3); min-width: 0; }
+.settings-line__text { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; flex: 1 1 12rem; }
+.settings-sub + .settings-sub { padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.settings-sub__title { font-size: var(--text-base); font-weight: 600; }
+.btn--compact { padding: 0 var(--space-4); }
 /* A page's one-paragraph introduction, kept close to its title. */
 .settings-page__lede { margin-top: calc(-1 * var(--space-3)); line-height: var(--leading-body); }
 .settings-card { gap: var(--space-4); }
@@ -1046,4 +1094,5 @@ select.field__control {
 @media (forced-colors: active) {
   .segmented__item[aria-pressed="true"] { outline: 2px solid CanvasText; }
   .avatar { border: 1px solid CanvasText; }
+  .theme-toggle__item:has(input:checked) { outline: 2px solid CanvasText; }
 }

@@ -58,19 +58,46 @@ export const isStateBoard = (board: BoardId): boolean => board.startsWith("state
 // ---------------------------------------------------------------- speaking language
 
 /**
- * The language the student speaks in sessions. It picks the speech model's language: a mix is transcribed with
- * Deepgram's code-switching model, a single language with that language's model.
+ * The language the student speaks in sessions: the mix most students speak, and each language Rewise listens in
+ * (src/shared/language.ts SPOKEN_LANGS). It picks how the speech model listens (DEEPGRAM_LISTEN). Each Indian
+ * language is named in its own script too, so a student finds theirs at a glance.
  */
 export const SPEAKING_LANGUAGES = {
   // Deepgram's code-switching model: English mixed with Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada.
   hinglish: "English and an Indian language, mixed",
   en: "English",
-  hi: "Hindi",
+  hi: "Hindi (हिन्दी)",
+  bn: "Bengali (বাংলা)",
+  mr: "Marathi (मराठी)",
+  gu: "Gujarati (ગુજરાતી)",
+  ta: "Tamil (தமிழ்)",
+  te: "Telugu (తెలుగు)",
+  kn: "Kannada (ಕನ್ನಡ)",
 } as const;
 export type SpeakingLanguage = keyof typeof SPEAKING_LANGUAGES;
 export const SpeakingLanguageSchema = z.enum(Object.keys(SPEAKING_LANGUAGES) as [SpeakingLanguage, ...SpeakingLanguage[]]);
-/** Deepgram `language` parameter per speaking language. */
-export const DEEPGRAM_LANGUAGE: Readonly<Record<SpeakingLanguage, string>> = { hinglish: "multi", en: "en", hi: "hi" };
+
+/** One Indian language, as spoken in a classroom: the code-switching model, expecting that language and English. */
+const withEnglish = (lang: string) => ({ language: "multi", hints: [lang, "en"] }) as const;
+
+/**
+ * How Deepgram listens for each speaking language: its `language` parameter and, for the code-switching model
+ * ("multi"), the languages it should expect. English and Hindi have nova-3 models of their own. The other Indian
+ * languages use the code-switching model told to expect that language and English, since students mix English terms
+ * in; each of those codes is in Deepgram's multilingual table (a code missing there rejects the stream). The mix
+ * expects every language Rewise supports (src/shared/speech.ts DEEPGRAM_LANGUAGE_HINTS).
+ */
+export const DEEPGRAM_LISTEN: Readonly<Record<SpeakingLanguage, { language: string; hints?: readonly string[] }>> = {
+  hinglish: { language: "multi" },
+  en: { language: "en" },
+  hi: { language: "hi" },
+  bn: withEnglish("bn"),
+  mr: withEnglish("mr"),
+  gu: withEnglish("gu"),
+  ta: withEnglish("ta"),
+  te: withEnglish("te"),
+  kn: withEnglish("kn"),
+};
 
 // ---------------------------------------------------------------- users and profiles
 

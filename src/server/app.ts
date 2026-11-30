@@ -40,7 +40,7 @@ import {
 } from "./analysis/pipeline";
 import type { Env } from "./env";
 import { pdfToMarkdown, resolveLlm } from "./llm/select";
-import { BoardSchema, DEEPGRAM_LANGUAGE, SpeakingLanguageSchema, type BoardId } from "@shared/account";
+import { BoardSchema, DEEPGRAM_LISTEN, SpeakingLanguageSchema, type BoardId } from "@shared/account";
 import type { Level } from "@shared/level";
 import type { Syllabus } from "@shared/syllabus";
 import { accountRoutes } from "./accounts/routes";
@@ -223,7 +223,7 @@ export function createApp(options: AppOptions = {}) {
     }
     // The student's speaking language (profile or settings): a mix uses Deepgram's code-switching model.
     const spoken = SpeakingLanguageSchema.safeParse(c.req.query("lang"));
-    const language = spoken.success ? DEEPGRAM_LANGUAGE[spoken.data] : DEEPGRAM_LIVE_PARAMS.language;
+    const listen = spoken.success ? DEEPGRAM_LISTEN[spoken.data] : { language: DEEPGRAM_LIVE_PARAMS.language };
     try {
       const response = await doFetch(DEEPGRAM_GRANT_URL, {
         method: "POST",
@@ -241,7 +241,7 @@ export function createApp(options: AppOptions = {}) {
         provider: "deepgram",
         token: grant.access_token,
         expiresAt: Math.floor(now() + ttlMs),
-        url: deepgramLiveUrl(language),
+        url: deepgramLiveUrl(listen.language, listen.hints),
       };
       return c.json(body);
     } catch {

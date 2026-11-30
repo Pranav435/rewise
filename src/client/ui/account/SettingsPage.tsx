@@ -5,7 +5,7 @@ import type { Settings } from "@shared/storage";
 import { useAccount, useAccountStore } from "../../account/store";
 import { useSessionController } from "../../session/context";
 import { announce } from "../announce";
-import { IconBack } from "../icons";
+import { IconBack, IconChevron } from "../icons";
 import { MemorySummaryCard } from "../memory/MemoryCards";
 import { closeHomePage, openHomePage } from "../navigation";
 import { ThemeOptions } from "../ThemeButton";
@@ -42,12 +42,13 @@ function GuestStudy() {
   );
 }
 
-/** Settings: account, study details, appearance, memory and privacy. */
+/** Settings: account, study details, appearance, memory and privacy. One short card each. */
 export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeadingElement | null> }) {
   const account = useAccount();
   const store = useAccountStore();
   const session = account?.mode === "signed-in" ? account.session : null;
   const profile = session?.profile;
+  const toProfile = () => openHomePage("profile", { returnHere: true });
 
   return (
     <div className="ws-main settings-page">
@@ -62,37 +63,28 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
       </h1>
 
       <section className="card settings-card" aria-labelledby="set-account-h">
-        <h2 id="set-account-h">Account</h2>
+        <div className="settings-card__head">
+          <h2 id="set-account-h">Account</h2>
+          {session && (
+            <button type="button" className="btn btn--quiet settings-card__action" data-opens="profile" onClick={toProfile}>
+              Your profile
+              <IconChevron />
+            </button>
+          )}
+        </div>
         {session ? (
-          <>
-            <div className="profile-head profile-head--compact">
-              <Avatar user={session.user} size="sm" />
-              <div className="profile-head__text">
-                <p className="profile-head__name">{session.user.name || "Student"}</p>
-                {session.user.email && <p className="small muted profile-head__email">{session.user.email}</p>}
-              </div>
+          <div className="profile-head profile-head--compact">
+            <Avatar user={session.user} size="sm" />
+            <div className="profile-head__text">
+              <p className="profile-head__name">{session.user.name || "Student"}</p>
+              {session.user.email && <p className="small muted profile-head__email">{session.user.email}</p>}
             </div>
-            <p className="small muted">Your reports and what Rewise learns about you are saved to your account.</p>
-            <div className="row">
-              <button
-                type="button"
-                className="btn btn--outline"
-                data-opens="profile"
-                onClick={() => openHomePage("profile", { returnHere: true })}
-              >
-                Your profile
-              </button>
-            </div>
-          </>
+          </div>
         ) : (
           <>
-            <p className="small">You're using Rewise without an account.</p>
-            <p className="small muted">
-              Nothing is saved: reports last until you close Rewise, and it doesn't learn how you explain. Sign in to
-              keep them.
-            </p>
+            <p className="small muted">You're using Rewise without an account, so nothing is kept after you close it.</p>
             <div className="row">
-              <button type="button" className="btn" onClick={() => store?.leaveGuest()}>
+              <button type="button" className="btn btn--compact" onClick={() => store?.leaveGuest()}>
                 Sign in or create an account
               </button>
             </div>
@@ -101,7 +93,15 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
       </section>
 
       <section className="card settings-card" aria-labelledby="set-study-h">
-        <h2 id="set-study-h">Your studies</h2>
+        <div className="settings-card__head">
+          <h2 id="set-study-h">Your studies</h2>
+          {session && profile && (
+            <button type="button" className="btn btn--quiet settings-card__action" data-opens="profile" onClick={toProfile}>
+              Change in your profile
+              <IconChevron />
+            </button>
+          )}
+        </div>
         {session && profile ? (
           <>
             <dl className="summary-list">
@@ -119,23 +119,13 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
               </div>
             </dl>
             <SyllabusStatus board={profile.board} level={profile.level} />
-            <div className="row">
-              <button
-                type="button"
-                className="btn btn--outline"
-                data-opens="profile"
-                onClick={() => openHomePage("profile", { returnHere: true })}
-              >
-                Change in your profile
-              </button>
-            </div>
           </>
         ) : (
           <GuestStudy />
         )}
       </section>
 
-      <section className="card settings-card" aria-labelledby="set-look-h">
+      <section className="card settings-card settings-card--line" aria-labelledby="set-look-h">
         <h2 id="set-look-h">Appearance</h2>
         <ThemeOptions />
       </section>
@@ -151,14 +141,12 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
 
       <section className="card settings-card" aria-labelledby="set-privacy-h">
         <h2 id="set-privacy-h">Privacy</h2>
-        <p className="small">
-          Rewise listens only while a session is running. Your voice goes to a speech service to become text and is
-          not kept. Transcripts stay on this phone.
-        </p>
         <p className="small muted">
+          Rewise listens only while a session is running. Your voice goes to a speech service to become text and is not
+          kept; transcripts stay on this phone.{" "}
           {session
-            ? "Reports, your profile and what Rewise knows about you are stored with your account so they follow you to other devices. Deleting your account deletes them."
-            : "Without an account nothing leaves this phone except to be marked, and nothing is kept after you close Rewise."}
+            ? "Reports, your profile and what Rewise knows about you are kept with your account; deleting it deletes them."
+            : "Without an account nothing is kept after you close Rewise."}
         </p>
       </section>
     </div>

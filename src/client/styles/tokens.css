@@ -17,6 +17,8 @@
   --surface: #ffffff;
   --raised: #eceff4;
   --raised-2: #e1e5ec;
+  /* The chosen segment of a switch: lifted off its track (white on grey here, lighter grey in dark) */
+  --segment-on: #ffffff;
   --text: #111827;
   --text-2: #4b5565;
   --text-muted: #646d80;
@@ -127,6 +129,7 @@
     --surface: #11141c;
     --raised: #1a1e28;
     --raised-2: #252a36;
+    --segment-on: #2c3240;
     --text: #eef0f5;
     --text-2: #a3a9b8;
     --text-muted: #8a92a5;
@@ -163,6 +166,7 @@
   --surface: #11141c;
   --raised: #1a1e28;
   --raised-2: #252a36;
+  --segment-on: #2c3240;
   --text: #eef0f5;
   --text-2: #a3a9b8;
   --text-muted: #8a92a5;

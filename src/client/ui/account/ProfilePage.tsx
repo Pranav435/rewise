@@ -38,7 +38,7 @@ export function Avatar({ user, size = "md" }: { user: AccountUser; size?: "sm" |
   );
 }
 
-/** Name, class, board, speaking language and school: one form, one Save. */
+/** Name, class, board, speaking language and school: one form, one Save; then the syllabus the saved ones bring. */
 function DetailsCard({ session, store }: { session: AccountSession; store: AccountStore }) {
   const controller = useSessionController();
   const id = useId();
@@ -86,10 +86,7 @@ function DetailsCard({ session, store }: { session: AccountSession; store: Accou
   return (
     <section className="card settings-card" aria-labelledby={`${id}-h`}>
       <h2 id={`${id}-h`}>About you</h2>
-      <p className="small muted">
-        All optional. Rewise uses your class and board to check your explanations against your syllabus, and your
-        language to hear you better.
-      </p>
+      <p className="small muted">All optional. Your class and board pick the syllabus you're checked against; your language helps Rewise hear you.</p>
       <form className="stack-form" onSubmit={(e) => void save(e)}>
         <div className="field">
           <label className="field__label" htmlFor={`${id}-name`}>
@@ -118,12 +115,13 @@ function DetailsCard({ session, store }: { session: AccountSession; store: Accou
           </button>
         </div>
       </form>
+      <SyllabusStatus board={saved.board} level={saved.level} />
     </section>
   );
 }
 
-/** Change the password, or add one to an account made with Google. */
-function PasswordCard({ session, store }: { session: AccountSession; store: AccountStore }) {
+/** Change the password, or add one to an account made with Google: one line in the Account card until opened. */
+function PasswordSection({ session, store }: { session: AccountSession; store: AccountStore }) {
   const id = useId();
   const hasPassword = session.user.methods.includes("password");
   const [open, setOpen] = useState(false);
@@ -159,15 +157,36 @@ function PasswordCard({ session, store }: { session: AccountSession; store: Acco
   }
 
   return (
-    <section className="card settings-card" aria-labelledby={`${id}-h`}>
-      <h2 id={`${id}-h`}>Password</h2>
-      <p className="small muted">
-        {hasPassword
-          ? "Changing it signs you out everywhere else."
-          : `Add a password to also sign in with ${session.user.email}.`}
-      </p>
-      {done && !open && <p className="small">{hasPassword ? "Your password was changed." : "You can now sign in with your email too."}</p>}
-      {open ? (
+    <div className="settings-sub" role="group" aria-labelledby={`${id}-h`}>
+      <div className="settings-line">
+        <div className="settings-line__text">
+          <h3 id={`${id}-h`} className="settings-sub__title">
+            Password
+          </h3>
+          <p className="small muted">
+            {done && !open
+              ? hasPassword
+                ? "Your password was changed."
+                : "You can now sign in with your email too."
+              : hasPassword
+                ? "Changing it signs you out everywhere else."
+                : `Add one to also sign in with ${session.user.email}.`}
+          </p>
+        </div>
+        {!open && (
+          <button
+            type="button"
+            className="btn btn--outline btn--compact"
+            onClick={() => {
+              setOpen(true);
+              setDone(false);
+            }}
+          >
+            {hasPassword ? "Change password" : "Add a password"}
+          </button>
+        )}
+      </div>
+      {open && (
         <form className="stack-form" onSubmit={(e) => void submit(e)}>
           {/* Lets password managers file the new password under the right account. */}
           <input type="email" autoComplete="username" value={session.user.email} readOnly hidden />
@@ -231,26 +250,13 @@ function PasswordCard({ session, store }: { session: AccountSession; store: Acco
             </button>
           </div>
         </form>
-      ) : (
-        <div className="row">
-          <button
-            type="button"
-            className="btn btn--outline"
-            onClick={() => {
-              setOpen(true);
-              setDone(false);
-            }}
-          >
-            {hasPassword ? "Change password" : "Add a password"}
-          </button>
-        </div>
       )}
-    </section>
+    </div>
   );
 }
 
-/** Sign out, and delete the account (with a confirmation that lands on the safe choice). */
-function AccountCard({ store }: { store: AccountStore }) {
+/** The password, sign out, and deleting the account (with a confirmation that lands on the safe choice). */
+function AccountCard({ session, store }: { session: AccountSession; store: AccountStore }) {
   const controller = useSessionController();
   const id = useId();
   const [confirming, setConfirming] = useState(false);
@@ -284,12 +290,18 @@ function AccountCard({ store }: { store: AccountStore }) {
   return (
     <section className="card settings-card" aria-labelledby={`${id}-h`}>
       <h2 id={`${id}-h`}>Account</h2>
-      <div className="row">
-        <button type="button" className="btn btn--outline" disabled={busy} onClick={() => void signOut()}>
+      <PasswordSection session={session} store={store} />
+      <div className="row settings-sub">
+        <button type="button" className="btn btn--outline btn--compact" disabled={busy} onClick={() => void signOut()}>
           Sign out
         </button>
+        {!confirming && (
+          <button type="button" className="btn btn--quiet btn--quiet-danger" onClick={() => setConfirming(true)}>
+            Delete account
+          </button>
+        )}
       </div>
-      {confirming ? (
+      {confirming && (
         <div className="memory__confirm" role="group" aria-labelledby={`${id}-confirm`}>
           <p id={`${id}-confirm`} className="small">
             <strong>Delete your account?</strong> Your profile, saved reports and what Rewise knows about you are
@@ -308,12 +320,6 @@ function AccountCard({ store }: { store: AccountStore }) {
               Delete account
             </button>
           </div>
-        </div>
-      ) : (
-        <div className="row">
-          <button type="button" className="btn btn--quiet btn--quiet-danger" onClick={() => setConfirming(true)}>
-            Delete account
-          </button>
         </div>
       )}
     </section>
@@ -349,15 +355,9 @@ export function ProfilePage({ session, headingRef }: { session: AccountSession; 
       {/* Keyed by the saved profile so the form restarts from it after a save elsewhere. */}
       <DetailsCard key={`${session.user.name}|${JSON.stringify(profile)}`} session={session} store={store} />
 
-      <section className="card settings-card" aria-labelledby="syllabus-h">
-        <h2 id="syllabus-h">Your syllabus</h2>
-        <SyllabusStatus board={profile.board} level={profile.level} />
-      </section>
-
       <MemorySummaryCard title="What Rewise knows about you" />
 
-      <PasswordCard session={session} store={store} />
-      <AccountCard store={store} />
+      <AccountCard session={session} store={store} />
     </div>
   );
 }
