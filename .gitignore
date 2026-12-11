@@ -21,3 +21,6 @@ pitch-deck/
 *.ppt
 *.potx
 ~$*
+
+# Demo video: local only, never pushed
+FINAL DEMO VIDEO.mp4
