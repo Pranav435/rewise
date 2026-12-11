@@ -511,6 +511,9 @@ button.tool:active { background: var(--raised); }
 .tips li { padding: var(--space-4) 0; border-top: 1px solid var(--line); font-size: var(--text-base); color: var(--text); }
 .tips li:last-child { border-bottom: 1px solid var(--line); }
 .tips strong { font-weight: 600; }
+.tips .examples { list-style: none; padding: 0; margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.tips .examples li { padding: var(--space-1) 0 var(--space-1) var(--space-3); border: 0; border-left: 2px solid var(--line); font-size: var(--text-sm); color: var(--text-muted); }
+.tips .examples q { quotes: "“" "”"; }
 .steps { padding-left: var(--space-6); display: flex; flex-direction: column; gap: var(--space-1); }
 .steps li::marker { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .platform { display: flex; flex-direction: column; gap: var(--space-2); }

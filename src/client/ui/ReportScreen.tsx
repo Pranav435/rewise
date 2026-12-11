@@ -495,6 +495,12 @@ export default function ReportScreen() {
           </section>
         )}
 
+        {complete && report && !isSampleReport(report) && doubts.length === 0 && (
+          <p className="meta doubts-none">
+            No doubts this time. Next time, say what you're unsure about out loud and the answer will be here.
+          </p>
+        )}
+
         {complete && report && <LearnedCard sessionId={report.sessionId} />}
         {complete && report && !isSampleReport(report) && <GuestReportNote />}
       </div>

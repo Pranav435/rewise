@@ -115,7 +115,7 @@ export default function SessionScreen() {
         <div className="session__bottom">
           {state.doubtCount === 0 && !interrupted && !stopping && (
             <p className="session__hint">
-              Say <q>doubt</q> to park a question
+              Unsure about something? Say what it is, or say <q>doubt</q>
             </p>
           )}
           <button

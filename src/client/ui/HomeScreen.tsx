@@ -118,7 +118,7 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
 
 const STEPS = [
   { Icon: IconMic, title: "Explain out loud", desc: "Phone on the desk, talk the topic through" },
-  { Icon: IconPractice, title: "Say “doubt”", desc: "Park a question and keep going" },
+  { Icon: IconPractice, title: "Park your questions", desc: "Say what you don't get, or say “doubt”, and keep going" },
   { Icon: IconMarked, title: "Get marked", desc: "See what was solid and what to fix" },
 ];
 

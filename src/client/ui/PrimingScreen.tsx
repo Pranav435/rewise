@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useSessionController, useSessionState } from "../session/context";
+import { DOUBT_EXAMPLES } from "./doubt-examples";
 import { IconMic } from "./icons";
 
 type Platform = "ios-safari" | "ios-app" | "android-chrome" | "android-app";
@@ -93,7 +94,15 @@ export default function PrimingScreen() {
               <li>Explain in English, your own language, or a mix of both.</li>
               <li>Rewise stays silent until you stop.</li>
               <li>
-                Say <strong>“doubt”</strong> to park a question.
+                <strong>Unsure about something? Say what it is.</strong> Rewise keeps the question and answers it in
+                your report. Saying “doubt” works too.
+                <ul className="examples" aria-label="Examples">
+                  {DOUBT_EXAMPLES.map((e) => (
+                    <li key={e}>
+                      <q>{e}</q>
+                    </li>
+                  ))}
+                </ul>
               </li>
             </ul>
           </>
