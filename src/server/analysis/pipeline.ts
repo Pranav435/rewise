@@ -625,7 +625,8 @@ export function countPdfPages(bytes: Uint8Array): number | null {
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
-export async function digestMaterial(file: MaterialFile, level: Level, deps: AnalysisDeps): Promise<MaterialDigest> {
+/** `signal`: the request's own, so a closed tab stops the work. No deadline of its own: the LLM client's per-backend timeouts decide when to move on. */
+export async function digestMaterial(file: MaterialFile, level: Level, deps: AnalysisDeps, signal?: AbortSignal): Promise<MaterialDigest> {
   const isPdf = file.mediaType === "application/pdf";
   const kind = isPdf ? "pdf" : "image";
   const block: LlmContent = isPdf
@@ -647,6 +648,7 @@ export async function digestMaterial(file: MaterialFile, level: Level, deps: Ana
     MaterialOutputSchema,
     "low",
     MAX_TOKENS.material,
+    signal,
   );
   const counted = isPdf ? countPdfPages(file.bytes) : null;
   if (isPdf && counted === null) deps.log?.("page_count_unknown", { bytes: file.bytes.length });
@@ -675,7 +677,11 @@ export interface LinkSource {
 }
 
 /** Digests the text of a web page or video transcript like a file: same call shape, kind "link". */
-export async function digestLink(link: LinkSource, level: Level, deps: AnalysisDeps): Promise<MaterialDigest> {
+/**
+ * `signal`: the request's own. No 60 s deadline here any more: it fired before the local model's 120 s timeout, and an
+ * abort by the caller stops the fallback, so a slow Studio failed the link instead of handing it to Workers AI.
+ */
+export async function digestLink(link: LinkSource, level: Level, deps: AnalysisDeps, signal?: AbortSignal): Promise<MaterialDigest> {
   const fileName = link.title?.trim() || link.host;
   const prompt = materialPrompt({ level, fileName, kind: "link", url: link.url });
   const t = now();
@@ -689,7 +695,7 @@ export async function digestLink(link: LinkSource, level: Level, deps: AnalysisD
     MaterialOutputSchema,
     "low",
     MAX_TOKENS.material,
-    AbortSignal.timeout(60_000),
+    signal,
   );
   const facts = out.facts
     .filter((f) => f.text.trim())
@@ -945,6 +951,9 @@ async function* streamPromptText(
         if (attempt === 0 && chars === 0 && error instanceof LlmError && error.retryable && !signal?.aborted) {
           plain.reset();
           limiter?.reset();
+          // As structured calls do: an overloaded model needs a moment, and an instant retry meets the same overload.
+          await pause((deps.retryDelayMs ?? RETRY_DELAY_MS) * (0.75 + Math.random() * 0.5), internal.signal);
+          if (signal?.aborted) throw error;
           continue;
         }
         throw error;

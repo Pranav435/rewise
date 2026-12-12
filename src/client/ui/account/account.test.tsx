@@ -121,6 +121,23 @@ describe("account store", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  test("a session that ended elsewhere never cuts off a recording: the restart waits for it to end", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    localStorage.setItem("rewise:account", JSON.stringify(SESSION));
+    let recording = true;
+    const store = createAccountStore(
+      { api: fakeApi({ session: vi.fn(async () => null) }), reload, navigate, isRecording: () => recording },
+      snapshot("signed-in"),
+    );
+    await store.verify();
+    vi.advanceTimersByTime(5000);
+    expect(reload).not.toHaveBeenCalled();
+    recording = false;
+    vi.advanceTimersByTime(1000);
+    expect(reload).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
   test("Google leaves for the server's start route; deleting runs the local clean-up first", async () => {
     const api = fakeApi();
     const store = storeFor(snapshot("signed-in"), api);

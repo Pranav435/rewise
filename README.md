@@ -110,10 +110,15 @@ The recap is read by an open neural voice ([Piper](https://github.com/rhasspy/pi
 ## Test
 
 ```sh
-npm run typecheck
-npm run lint
-npm test               # unit and component tests (Vitest)
+npm run check          # typecheck, lint and unit tests: the gate before a commit (about 10 s)
+npm run verify         # check, then every end-to-end test on both phones (about 75 s on 10 cores)
+
+npm test               # unit and component tests (Vitest, about 5 s)
+npm run test:watch     # Vitest watch mode: reruns the tests a change touches
+npm run test:changed   # only the tests related to uncommitted changes
 npm run test:e2e       # Playwright: Pixel (Chromium, fake microphone fed from a WAV) and iPhone (WebKit)
+npm run test:e2e:quick # Pixel only, for iterating; verify runs both phones
+npx playwright test e2e/talk.spec.ts   # one spec (the build first takes about 2 s)
 npm run eval           # golden-transcript evals on real Workers AI (wrangler login); prints Neurons used
 npm run eval -- --only g01,g03     # a subset
 npm run eval -- --llm fake         # free plumbing check
@@ -123,7 +128,7 @@ npm run check:secrets  # after a build: no key value or key variable name in dis
 npm run fixtures:audio # regenerate fixtures/audio/*.wav with macOS `say` (voice Rishi, en-IN)
 ```
 
-End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time). On Chromium, if the browser's own fake microphone hangs, a page-level fake microphone (`e2e/helpers/fake-mic.ts`) feeds `fixtures/audio/fixture1.wav` into the app instead. `AC1` and `capture-path` first check that the browser's audio clock advances. If it is frozen they skip and give the reason: no AudioWorklet can run, so nothing about the app can be measured. That happened on the build Mac when Core Audio stopped responding (even `afplay` hung); a restart fixed it, and both tests then passed. The WebKit project retries once because Playwright's WebKit occasionally stalls the Start tap itself; retried passes are reported as flaky.
+End-to-end tests run every provider in mock mode (`FORCE_MOCK=1` at build time), on half the machine's cores (`E2E_WORKERS` sets the number). A test whose outcome does not depend on the browser engine (an HTTP check, app logic, plumbing) carries the `@one-browser` tag (`ONE_BROWSER` in `e2e/helpers/test.ts`) and runs on Pixel only; anything with a WebKit risk (layout, the back gesture, IndexedDB and reloads, focus, sheets, audio, cookies) runs on both phones. What jsdom can prove belongs in a unit test, not an end-to-end one. On Chromium, if the browser's own fake microphone hangs, a page-level fake microphone (`e2e/helpers/fake-mic.ts`) feeds `fixtures/audio/fixture1.wav` into the app instead. `AC1` and `capture-path` first check that the browser's audio clock advances. If it is frozen they skip and give the reason: no AudioWorklet can run, so nothing about the app can be measured. That happened on the build Mac when Core Audio stopped responding (even `afplay` hung); a restart fixed it, and both tests then passed. The WebKit project retries once because Playwright's WebKit occasionally stalls the Start tap itself; retried passes are reported as flaky.
 
 ## Deploy (Cloudflare Workers)
 

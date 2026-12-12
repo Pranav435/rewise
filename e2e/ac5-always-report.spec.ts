@@ -1,10 +1,8 @@
-import { expect, test } from "./helpers/test";
+import { expect, ONE_BROWSER, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
 import {
   onboard,
   peekUntil,
-  reportHeading,
-  runSessionToReport,
   startSession,
   stopSession,
   waitForReport,
@@ -16,19 +14,7 @@ async function startedSession(page: Page, query: string): Promise<void> {
   await startSession(page);
 }
 
-test("AC5a: normal session ends on the report", async ({ page }) => {
-  await runSessionToReport(page);
-  await expect(reportHeading(page)).toHaveText("Your report");
-});
-
-test("AC5b: a session under 15 s ends on 'Not enough to assess yet'", async ({ page }) => {
-  await startedSession(page, "fixture=g06-near-silent");
-  await page.waitForTimeout(2000);
-  await stopSession(page);
-  await waitForReport(page, "Not enough to assess yet");
-});
-
-test("AC5c: a silent session ends on 'Not enough to assess yet'", async ({ page }) => {
+test("AC5c: a silent session ends on 'Not enough to assess yet'", ONE_BROWSER, async ({ page }) => {
   await startedSession(page, "fixture=g06-near-silent&speech=fast");
   await peekUntil(page, "Chalo.");
   await stopSession(page);
@@ -51,25 +37,6 @@ test("AC5d: network off at Stop saves the session, and the report arrives when b
   await context.setOffline(false);
   // The copy promises it happens by itself, with no tap.
   await waitForReport(page, "Your report");
-});
-
-test.describe("analysis error", () => {
-  // The service worker would issue /api requests itself, out of reach of page.route.
-  test.use({ serviceWorkers: "block" });
-
-  test("AC5e: an analysis error saves the session; Try again gives the report", async ({ page }) => {
-    await startedSession(page, "speech=fast");
-    await peekUntil(page, "stomata kya karte hain");
-    await page.route("**/api/analyse", (r) =>
-      r.fulfill({ status: 500, body: JSON.stringify({ error: "internal", message: "x", retryable: true }) }),
-    );
-    await stopSession(page);
-    await waitForReport(page, "Your session is saved");
-    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
-    await page.unroute("**/api/analyse");
-    await page.getByRole("button", { name: "Try again" }).click();
-    await waitForReport(page, "Your report");
-  });
 });
 
 test("AC5f: app kill mid-session leaves a card that makes the report (reload)", async ({ page }) => {

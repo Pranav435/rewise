@@ -47,7 +47,7 @@ export interface AccountStore {
   createUser(user: UserRow): Promise<void>;
   findUserByEmail(email: string): Promise<UserRow | null>;
   findUserById(id: string): Promise<UserRow | null>;
-  updateUser(id: string, patch: Partial<Pick<UserRow, "name" | "avatarUrl" | "passwordHash">>, now: number): Promise<void>;
+  updateUser(id: string, patch: Partial<Pick<UserRow, "name" | "avatarUrl" | "passwordHash" | "emailVerified">>, now: number): Promise<void>;
   /** Removes the user and everything kept for them. */
   deleteUser(id: string): Promise<void>;
 
@@ -249,6 +249,7 @@ export function createD1Store(db: D1Database): AccountStore {
       if (patch.name !== undefined) columns.push(["name", patch.name]);
       if (patch.avatarUrl !== undefined) columns.push(["avatar_url", patch.avatarUrl]);
       if (patch.passwordHash !== undefined) columns.push(["password_hash", patch.passwordHash]);
+      if (patch.emailVerified !== undefined) columns.push(["email_verified", patch.emailVerified ? 1 : 0]);
       if (columns.length === 0) return;
       const sets = columns.map(([column]) => `${column} = ?`);
       const args = columns.map(([, value]) => value);

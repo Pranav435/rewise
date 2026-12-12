@@ -9,5 +9,8 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}", "evals/**/*.test.ts", "scripts/**/*.test.ts"],
     setupFiles: ["./vitest.setup.ts"],
+    // Node 25 gives every process a localStorage that warns when read; Node 22 has none. Tests in the node
+    // environment must see the same globals on both, so it is off (jsdom files get jsdom's own).
+    execArgv: ["--no-experimental-webstorage"],
   },
 });

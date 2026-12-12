@@ -49,7 +49,7 @@ import type { Level } from "@shared/level";
 import type { Syllabus } from "@shared/syllabus";
 import { accountRoutes } from "./accounts/routes";
 import { createD1Store, type AccountStore } from "./accounts/store";
-import { getSyllabus, type SyllabusDeps } from "./syllabus/service";
+import { createSyllabusReads, getSyllabus, type SyllabusDeps } from "./syllabus/service";
 import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText } from "./link";
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
 import { streamTutorTurn } from "./analysis/tutor";
@@ -62,6 +62,8 @@ export interface AppOptions {
   now?: () => number;
   /** Test hook: overrides LINK_FETCH_TIMEOUT_MS. */
   linkTimeoutMs?: number;
+  /** Test hook: mock mode's simulated model latency per call (0 in unit tests; the default paces the demo). */
+  fakeLlmDelayMs?: number;
   /** Account store. Default: D1 when the DB binding exists, else none (sign-in off). Tests inject an in-memory one. */
   accountStore?: AccountStore | null;
 }
@@ -106,6 +108,8 @@ function errorBody(error: ApiError["error"], message: string, retryable: boolean
 
 export function createApp(options: AppOptions = {}) {
   const app = new Hono<{ Bindings: Env }>();
+  // One per app, so one per Worker isolate (worker.ts creates the app once).
+  const syllabusReads = createSyllabusReads();
   const log = options.log ?? defaultLog;
   const now = options.now ?? Date.now;
   // Resolve the global at call time so tests can stub it.
@@ -156,8 +160,9 @@ export function createApp(options: AppOptions = {}) {
   const tooLarge = (c: Context) => fail(c, 413, "too_large", "That request is too large.");
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
 
+  const llmOptions = { log, ...(options.fakeLlmDelayMs === undefined ? {} : { fakeDelayMs: options.fakeLlmDelayMs }) };
   const analysisDeps = (env: Env): { deps: AnalysisDeps; mode: string } => {
-    const { llm, mode } = resolveLlm(env, { log });
+    const { llm, mode } = resolveLlm(env, llmOptions);
     return { deps: { llm, log }, mode };
   };
 
@@ -166,10 +171,11 @@ export function createApp(options: AppOptions = {}) {
     options.accountStore !== undefined ? options.accountStore : env.DB ? createD1Store(env.DB) : null;
 
   const syllabusDeps = (env: Env): SyllabusDeps => {
-    const { llm, mode } = resolveLlm(env, { log });
+    const { llm, mode } = resolveLlm(env, llmOptions);
     const ai = env.AI;
     return {
       store: accountStore(env),
+      reads: syllabusReads,
       llm,
       mode,
       fetch: doFetch,
@@ -190,7 +196,7 @@ export function createApp(options: AppOptions = {}) {
       if (cached.status === "ready") return cached.syllabus;
       if (cached.status === "unavailable" && deps.mode === "live") {
         try {
-          c.executionCtx.waitUntil(getSyllabus(board, level, deps, "fetch").catch(() => undefined));
+          c.executionCtx.waitUntil(getSyllabus(board, level, deps, "warm").catch(() => undefined));
         } catch {
           // No execution context (tests): nothing to warm.
         }
@@ -357,6 +363,7 @@ export function createApp(options: AppOptions = {}) {
         { bytes, mediaType, fileName: file.name || (isPdf ? "material.pdf" : "material") },
         level.data,
         deps,
+        c.req.raw.signal,
       );
       log("material.done", { mode, bytes: bytes.length, facts: digest.facts.length });
       const body: MaterialResponse = { digest };
@@ -393,7 +400,7 @@ export function createApp(options: AppOptions = {}) {
               fetch: doFetch,
               signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(options.linkTimeoutMs ?? LINK_FETCH_TIMEOUT_MS)]),
             });
-      const digest = await digestLink({ url: url.href, host: link.host, title: link.title, text: link.text }, parsed.data.level, deps);
+      const digest = await digestLink({ url: url.href, host: link.host, title: link.title, text: link.text }, parsed.data.level, deps, c.req.raw.signal);
       log("material.link", { mode, host: link.host, bytes: link.bytes, ms: now() - started, facts: digest.facts.length });
       const body: MaterialResponse = { digest };
       return c.json(body);

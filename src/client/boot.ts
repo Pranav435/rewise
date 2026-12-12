@@ -7,8 +7,27 @@ let started = false;
 const start = (): void => {
   if (started) return;
   started = true;
-  void import("./main");
+  import("./main").catch(showLoadFailure);
 };
+
+/**
+ * The app could not be downloaded (a first visit on a weak connection, before the service worker holds it). Retrying
+ * the import cannot help: a browser keeps a failed module for the life of the page. So the shell says so and offers a
+ * reload, which happens by itself when the connection comes back.
+ */
+function showLoadFailure(): void {
+  const root = document.getElementById("root");
+  if (!root || document.getElementById("load-failed")) return;
+  const box = document.createElement("div");
+  box.id = "load-failed";
+  box.className = "page-main";
+  box.innerHTML =
+    '<section class="card stack" role="alert"><p>Rewise couldn\'t finish loading. Check your connection, then reload.</p>' +
+    '<button type="button" class="btn btn--primary">Reload</button></section>';
+  box.querySelector("button")?.addEventListener("click", () => location.reload());
+  root.prepend(box);
+  window.addEventListener("online", () => location.reload(), { once: true });
+}
 
 try {
   new PerformanceObserver((list, observer) => {

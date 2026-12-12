@@ -33,7 +33,29 @@ const MAX_DOCUMENT_CHARS = 48_000;
 // Up to 12 documents per class (CBSE Classes 11-12); Workers allow six open connections per request.
 const SUBJECT_CONCURRENCY = 4;
 
+/** A background read that found nothing is not tried again for this long (a board's site down, a moved document). */
+export const FAILED_READ_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * Reads under way and recent failures, kept per Worker isolate: sessions and every Talk it through turn ask to warm
+ * the cache, and without this each one started its own read of up to 12 documents and as many model calls.
+ */
+export interface SyllabusReads {
+  inFlight: Map<string, { since: number; reading: Promise<SyllabusResponse> }>;
+  failedAt: Map<string, number>;
+}
+
+/**
+ * A background read is joined only while younger than this. On Workers a read belongs to the request that started
+ * it: if that request is cut off (its waitUntil allowance ends), the read never settles, and joining it would wait
+ * forever.
+ */
+const IN_FLIGHT_MAX_MS = 2 * 60 * 1000;
+export const createSyllabusReads = (): SyllabusReads => ({ inFlight: new Map(), failedAt: new Map() });
+
 export interface SyllabusDeps {
+  /** Shared reads (the isolate's); without it every call reads on its own. */
+  reads?: SyllabusReads;
   store: AccountStore | null;
   llm: LlmClient;
   mode: "live" | "mock";
@@ -50,12 +72,14 @@ export const syllabusKey = (board: BoardId, level: Level): string => `${board}:$
  * - "cache-only": answer from the cache (or mock fixtures); never downloads. Used inside a session, which must not
  *   wait on a board's website.
  * - "fetch": read the board's documents when the cache is missing or stale. Used when the student sets their board.
+ * - "warm": as "fetch", in the background after a session missed the cache. A warm read already under way for the
+ *   same board and class is joined, not repeated, and a board that failed recently is skipped.
  */
 export async function getSyllabus(
   board: BoardId,
   level: Level,
   deps: SyllabusDeps,
-  read: "cache-only" | "fetch",
+  read: "cache-only" | "fetch" | "warm",
 ): Promise<SyllabusResponse> {
   const sources = sourcesFor(board, level);
   if (deps.mode === "mock") {
@@ -78,14 +102,39 @@ export async function getSyllabus(
   } catch {
     deps.log("syllabus.cache_failed", { board });
   }
-  if (read === "cache-only") return stale ? { status: "ready", syllabus: stale } : { status: "unavailable" };
+  const fallback: SyllabusResponse = stale ? { status: "ready", syllabus: stale } : { status: "unavailable" };
+  if (read === "cache-only") return fallback;
 
+  const reads = read === "warm" ? deps.reads : undefined;
+  if (!reads) return readAndCache(board, level, key, sources, fallback, deps);
+  const failed = reads.failedAt.get(key);
+  if (failed !== undefined && deps.now() - failed < FAILED_READ_RETRY_MS) return fallback;
+  const running = reads.inFlight.get(key);
+  if (running && deps.now() - running.since < IN_FLIGHT_MAX_MS) return running.reading;
+  const entry = { since: deps.now(), reading: readAndCache(board, level, key, sources, fallback, deps) };
+  reads.inFlight.set(key, entry);
+  void entry.reading.finally(() => {
+    if (reads.inFlight.get(key) === entry) reads.inFlight.delete(key);
+  });
+  return entry.reading;
+}
+
+async function readAndCache(
+  board: BoardId,
+  level: Level,
+  key: string,
+  sources: readonly SyllabusSourceEntry[],
+  fallback: SyllabusResponse,
+  deps: SyllabusDeps,
+): Promise<SyllabusResponse> {
   const started = deps.now();
   const subjects = await readSubjects(sources, board, level, deps);
   if (subjects.length === 0) {
     deps.log("syllabus.read_failed", { board, level, sources: sources.length, ms: deps.now() - started });
-    return stale ? { status: "ready", syllabus: stale } : { status: "unavailable" };
+    deps.reads?.failedAt.set(key, deps.now());
+    return fallback;
   }
+  deps.reads?.failedAt.delete(key);
   const syllabus: Syllabus = { board, level, subjects, fetchedAt: deps.now() };
   try {
     await deps.store?.putSyllabus(key, JSON.stringify(syllabus), syllabus.fetchedAt);

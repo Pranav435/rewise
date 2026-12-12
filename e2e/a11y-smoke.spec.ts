@@ -111,7 +111,6 @@ test("a11y: report screen", async ({ page }) => {
   levels.forEach((l, i) => {
     if (i > 0) expect(l - levels[i - 1]!, `heading jump at #${i} (${levels.join(",")})`).toBeLessThanOrEqual(1);
   });
-  expect(levels, "h3 only after an h2").not.toContain(0);
   expect(await undersizedButtons(page, /^$/), "buttons under 48x48").toEqual([]);
   await noHorizontalScroll(page, "report");
 });

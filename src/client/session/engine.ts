@@ -151,6 +151,11 @@ const ANALYSIS_IDLE_MS = 120_000;
 const FRAME_MS = 100;
 /** No audio frame this long after Start/Resume means capture never came up: treat it as an interruption. */
 const CAPTURE_START_TIMEOUT_MS = 3000;
+/**
+ * Stop never waits longer than this on the speech provider. Deepgram's own stop window is 5 s to reconnect plus 5 s
+ * to drain; past that the report goes ahead with what was heard, rather than "Stopping…" with no way out.
+ */
+export const SPEECH_STOP_LIMIT_MS = 15_000;
 
 const mergeGaps = (gaps: readonly Gap[]): Gap[] => {
   const sorted = [...gaps].sort((a, b) => a.fromMs - b.fromMs || a.toMs - b.toMs);
@@ -269,7 +274,9 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let configFresh = false;
   let cancelWatchdog: () => void = () => undefined;
   let lastResumedNow = 0;
-  let settings: Settings = DEFAULT_SETTINGS;
+  // The class from this phone's synchronous mirror, so a Start before init finishes (the Start shortcut on a slow
+  // network) is never marked against the default class.
+  let settings: Settings = withMirror(DEFAULT_SETTINGS);
   let permission: MicPermission = "unknown";
   let orphan: SessionRecord | null = null;
   let orphanQueue: SessionRecord[] = [];
@@ -279,6 +286,8 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let capture: Capture | null = null;
   let speech: SpeechProvider | null = null;
   let speechStart: Promise<void> = Promise.resolve();
+  /** Bumped at every Stop: a provider whose start lands after its session stopped is closed at once. */
+  let speechGeneration = 0;
   let pendingFrames: Array<{ frame: Int16Array; atMs: number }> = [];
   let pendingDropped: Gap | null = null;
   let prepared: PreparedAudio | null = null;
@@ -722,6 +731,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   async function startSpeech(): Promise<void> {
     const sessionId = state.sessionId as string;
+    const generation = speechGeneration;
     speech = null;
     // Fake speech ONLY when the server explicitly said "mock" (now, or last known). With no
     // config at all we use Deepgram: it buffers, reports a gap and keeps retrying, so a session
@@ -770,6 +780,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
       }
       return;
     }
+    if (generation !== speechGeneration) {
+      // Stop gave up waiting for this start: nothing will ever stop it, and an open stream costs credit.
+      void provider.stop().catch(() => undefined);
+      return;
+    }
     speech = provider;
     if (pendingDropped) {
       events.onGap(pendingDropped);
@@ -780,12 +795,24 @@ export function createSessionController(deps: EngineDeps): EngineController {
   }
 
   async function stopSpeech(): Promise<void> {
+    let cancel = (): void => undefined;
     try {
-      await speechStart.catch(() => undefined);
-      await speech?.stop();
+      const flush = async () => {
+        await speechStart.catch(() => undefined);
+        await speech?.stop();
+      };
+      const limit = new Promise<void>((resolve) => {
+        cancel = deps.clock.after(() => {
+          deps.log("speech stop timed out");
+          resolve();
+        }, SPEECH_STOP_LIMIT_MS);
+      });
+      await Promise.race([flush(), limit]);
     } catch (e) {
       deps.log("speech stop failed", e);
     } finally {
+      cancel();
+      speechGeneration++;
       speech = null;
       dispatch({ type: "SPEECH_FLUSHED" });
     }
@@ -936,14 +963,24 @@ export function createSessionController(deps: EngineDeps): EngineController {
   // ------------------------------------------------------------------ startup
 
   async function init(): Promise<void> {
-    const [s, p, c] = await Promise.all([
-      deps.repo.getSettings().catch(() => DEFAULT_SETTINGS),
-      deps.queryMicPermission().catch((): MicPermission => "unknown"),
+    const [, , c] = await Promise.all([
+      // Each applied as soon as it is known, not after the config request (up to 3 s on a slow network): a Start in
+      // that window uses the student's class, board and languages, and skips the microphone screen when allowed.
+      deps.repo
+        .getSettings()
+        .catch(() => DEFAULT_SETTINGS)
+        .then((s) => {
+          settings = withMirror(s);
+        }),
+      deps
+        .queryMicPermission()
+        .catch((): MicPermission => "unknown")
+        .then((p) => {
+          if (permission === "unknown") permission = p;
+        }),
       fetchConfig(),
       memory.load(),
     ]);
-    settings = withMirror(s);
-    if (permission === "unknown") permission = p;
     config ??= c ?? deps.configCache.load();
     if (!keepHistory) await forgetEarlierVisits();
     await rescanOrphans();

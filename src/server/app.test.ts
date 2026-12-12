@@ -12,9 +12,12 @@ import { MAX_SESSION_MS } from "@shared/config";
 import { SPEAKING_LANGUAGES } from "@shared/account";
 import { SPOKEN_LANGS } from "@shared/language";
 import type { Report } from "@shared/report";
-import { createApp } from "./app";
+import { createApp as createRealApp, type AppOptions } from "./app";
 import type { Env } from "./env";
 import { loadJson, loadText, type SegmentFixture } from "./analysis/test-helpers";
+
+/** Mock mode without its simulated model latency: these tests check what is sent, not how it is paced. */
+const createApp = (options: AppOptions = {}) => createRealApp({ fakeLlmDelayMs: 0, ...options });
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

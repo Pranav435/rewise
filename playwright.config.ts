@@ -15,7 +15,9 @@ const chromiumArgs = [
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
-  workers: 2,
+  // Half the machine's cores (Playwright's default): 10 cores run the suite in about half the time 2 workers took,
+  // with no new flakes. E2E_WORKERS overrides it where audio timing suffers under load.
+  workers: process.env.E2E_WORKERS ?? "50%",
   retries: 0,
   timeout: 60_000,
   reporter: process.env.CI ? "github" : "list",
@@ -33,7 +35,8 @@ export default defineConfig({
     // One retry for WebKit only: on this machine Playwright's WebKit intermittently never completes the
     // Start-tap click dispatch (~6-15% of runs; never reproduced on a bare page). Retried passes are
     // reported as "flaky", not hidden. See docs/RUNLOG.md T+1:31. Real-iPhone check pending.
-    { name: "iphone-webkit", retries: 1, use: { ...devices["iPhone 14"] } },
+    // Tests tagged @one-browser (e2e/helpers/test.ts ONE_BROWSER) do not depend on the engine and run on Pixel only.
+    { name: "iphone-webkit", retries: 1, grepInvert: /@one-browser/, use: { ...devices["iPhone 14"] } },
   ],
   webServer: {
     // FORCE_MOCK must be set at BUILD time: vite preview reads the .dev.vars copied into dist/ by the build.

@@ -3,7 +3,7 @@ import { BoardSchema } from "@shared/account";
 import { LevelSchema } from "@shared/level";
 import type { LlmClient, LlmStructuredRequest } from "@shared/llm";
 import { createMemoryStore } from "../accounts/store";
-import { getSyllabus, type SyllabusDeps } from "./service";
+import { createSyllabusReads, FAILED_READ_RETRY_MS, getSyllabus, type SyllabusDeps } from "./service";
 import { SYLLABUS_SOURCES, sourcesFor } from "./sources";
 
 describe("syllabus sources", () => {
@@ -102,6 +102,52 @@ describe("reading a syllabus", () => {
     const { d, fetches } = deps();
     expect(await getSyllabus("ib", "class-11", d, "fetch")).toEqual({ status: "unsupported" });
     expect(fetches()).toBe(0);
+  });
+
+  it("sessions warming the cache together share one read; a board that just failed is left alone for a while", async () => {
+    const reads = createSyllabusReads();
+    let clock = 1_000;
+    const { d, calls, fetches } = deps({ reads, now: () => clock });
+    const together = await Promise.all([1, 2, 3].map(() => getSyllabus("cbse", "class-10", d, "warm")));
+    expect(together.every((r) => r.status === "ready")).toBe(true);
+    expect(calls).toHaveLength(sourcesFor("cbse", "class-10").length); // one read, not three
+
+    let downloads = 0;
+    const siteDown = (async () => (downloads++, new Response("nope", { status: 503 }))) as typeof fetch;
+    const down = deps({ reads, now: () => clock, fetch: siteDown }).d;
+    expect(await getSyllabus("cisce", "class-10", down, "warm")).toEqual({ status: "unavailable" });
+    const tried = downloads;
+    expect(tried).toBeGreaterThan(0);
+    expect(await getSyllabus("cisce", "class-10", down, "warm")).toEqual({ status: "unavailable" });
+    expect(downloads).toBe(tried); // every session and Talk turn would have read the whole board again
+    // A student choosing the board still gets a real try, and so does a session once the wait is over.
+    await getSyllabus("cisce", "class-10", down, "fetch");
+    expect(downloads).toBe(2 * tried);
+    clock += FAILED_READ_RETRY_MS;
+    await getSyllabus("cisce", "class-10", down, "warm");
+    expect(downloads).toBe(3 * tried);
+    expect(fetches()).toBeGreaterThan(0);
+  });
+
+  it("a background read that never settles (its request was cut off) is not joined for ever", async () => {
+    const reads = createSyllabusReads();
+    let clock = 1_000;
+    let started = 0;
+    const hung = deps({ reads, now: () => clock, fetch: (() => (started++, new Promise<Response>(() => undefined))) as typeof fetch }).d;
+    void getSyllabus("cbse", "class-10", hung, "warm");
+    void getSyllabus("cbse", "class-10", hung, "warm");
+    await Promise.resolve();
+    const once = started;
+    expect(once).toBeGreaterThan(0);
+    expect(started).toBe(once); // joined while young
+    clock += 3 * 60 * 1000;
+    void getSyllabus("cbse", "class-10", hung, "warm");
+    await Promise.resolve();
+    expect(started).toBe(2 * once); // too old to be alive: read again
+    // A student choosing the board never joins a background read.
+    void getSyllabus("cbse", "class-10", hung, "fetch");
+    await Promise.resolve();
+    expect(started).toBe(3 * once);
   });
 
   it("documents that fail to download leave the syllabus unavailable rather than half-invented", async () => {

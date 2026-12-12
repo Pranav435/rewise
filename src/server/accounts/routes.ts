@@ -135,8 +135,7 @@ export function accountRoutes(deps: AccountDeps) {
    * from before several languages reads, so it keeps signing in until it updates itself.
    */
   async function sessionOf(store: AccountStore, user: UserRow): Promise<AccountSession> {
-    const providers = await store.listOAuth(user.id);
-    const profile = await store.getProfile(user.id);
+    const [providers, profile] = await Promise.all([store.listOAuth(user.id), store.getProfile(user.id)]);
     const session: AccountSession = {
       user: {
         id: user.id,
@@ -326,6 +325,13 @@ export function accountRoutes(deps: AccountDeps) {
           // Only a provider-verified email may sign in to an account that already uses it.
           if (!identity.emailVerified) return back(c, "email-in-use");
           userId = existing.id;
+          if (!existing.emailVerified) {
+            // Email sign-up never proves the address, so whoever set this account's password may not own it. The
+            // provider has just proved who does: that password and every session it opened stop working (the owner
+            // can add a password again from their profile).
+            await store.updateUser(userId, { passwordHash: null, emailVerified: true }, now);
+            await store.deleteUserSessions(userId);
+          }
           await store.linkOAuth(provider.data, identity.subject, userId, now);
         }
       }

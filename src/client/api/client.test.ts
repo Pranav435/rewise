@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReportEvent } from "@shared/api";
-import { createApiClient } from "./client";
+import { createApiClient, REQUEST_IDLE_MS } from "./client";
 import { ApiRequestError } from "./errors";
 
 const doneEvent = {
@@ -88,5 +88,70 @@ describe("attachLinkMaterial", () => {
       async () => new Response(JSON.stringify({ error: "bad_request", message: "That link can't be opened.", retryable: false }), { status: 400 }),
     );
     await expect(api.attachLinkMaterial("http://localhost/", "s1", "class-10")).rejects.toMatchObject({ message: "That link can't be opened." });
+  });
+});
+
+describe("a connection that stalls instead of failing", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** Answers nothing until aborted, as weak mobile data or captive Wi-Fi does. */
+  const stalled: typeof fetch = (_input, init) =>
+    new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+
+  /** A stream the test feeds by hand; aborting the request errors it, as a real fetch does. */
+  function feed(): { fetch: typeof fetch; send(text: string): void } {
+    let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (ctrl = c) });
+    return {
+      fetch: async (_input, init) => {
+        init?.signal?.addEventListener("abort", () => ctrl.error(new DOMException("aborted", "AbortError")));
+        return new Response(body, { status: 200 });
+      },
+      send: (text) => ctrl.enqueue(new TextEncoder().encode(text)),
+    };
+  }
+
+  it("a speech token that never comes fails after 8 s, so Stop and reconnects are never stuck on it", async () => {
+    vi.useFakeTimers();
+    const outcome = createApiClient(stalled).mintSpeechToken().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(REQUEST_IDLE_MS.token);
+    expect(await outcome).toMatchObject({ error: "upstream_unavailable", retryable: true, message: expect.stringMatching(/too slow/) });
+  });
+
+  it("a stream is cut after a silence, never for being long: a slow answer that keeps arriving is read whole", async () => {
+    vi.useFakeTimers();
+    const slow = feed();
+    const chunks: string[] = [];
+    const reading = (async () => {
+      for await (const c of createApiClient(slow.fetch).streamResource({ kind: "recap" } as never)) chunks.push(c);
+    })().catch((e: unknown) => e);
+    for (const word of ["One ", "two ", "three"]) {
+      await vi.advanceTimersByTimeAsync(REQUEST_IDLE_MS.model - 1000);
+      slow.send(word);
+    }
+    await vi.advanceTimersByTimeAsync(REQUEST_IDLE_MS.model);
+    expect(await reading).toMatchObject({ message: expect.stringMatching(/too slow/) });
+    expect(chunks.join("")).toBe("One two three");
+  });
+
+  it("Talk it through: a reply that stops mid-way fails as too slow, not as thinking forever", async () => {
+    vi.useFakeTimers();
+    const half = feed();
+    const events: string[] = [];
+    const turn = (async () => {
+      for await (const e of createApiClient(half.fetch).tutor({} as never)) events.push(e.type);
+    })().catch((e: unknown) => e);
+    half.send(JSON.stringify({ type: "voice", lang: "en" }) + "\n");
+    await vi.advanceTimersByTimeAsync(REQUEST_IDLE_MS.model);
+    expect(await turn).toMatchObject({ retryable: true, message: expect.stringMatching(/too slow/) });
+    expect(events).toEqual(["voice"]);
+  });
+
+  it("offline notes say so plainly; only a report promises the session is saved", async () => {
+    const offline = createApiClient((async () => Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch);
+    const link = await offline.attachLinkMaterial("https://example.com/a", "s1", "class-10").catch((e: Error) => e.message);
+    expect(link).toBe("You seem to be offline. Try again when you're connected.");
+    const report = await offline.analyse(req)[Symbol.asyncIterator]().next().catch((e: Error) => e.message);
+    expect(report).toMatch(/Your session is saved/);
   });
 });

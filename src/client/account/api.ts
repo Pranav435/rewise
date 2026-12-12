@@ -39,14 +39,36 @@ export class AccountError extends Error {
 
 const SessionEnvelope = zod.object({ session: AccountSessionSchema.nullable() });
 
-async function request<T>(path: string, init: RequestInit, schema: z.ZodType<T>): Promise<T> {
+/**
+ * How long an account request may take before it fails as offline. A connection that stalls instead of failing
+ * (weak mobile data, captive Wi-Fi) must never hold the app: launch waits on the account's library and memory.
+ * Writes get longer (sign-up hashes a password); the syllabus's first read fetches a board's documents (up to a minute).
+ */
+const ACCOUNT_READ_TIMEOUT_MS = 10_000;
+const ACCOUNT_WRITE_TIMEOUT_MS = 20_000;
+const SYLLABUS_TIMEOUT_MS = 90_000;
+const OFFLINE = "You seem to be offline. Try again when you're connected.";
+const TOO_SLOW = "The connection is too slow right now. Try again in a moment.";
+
+async function request<T>(path: string, init: RequestInit, schema: z.ZodType<T>, timeoutMs?: number): Promise<T> {
+  const abort = new AbortController();
+  const limit = timeoutMs ?? ((init.method ?? "GET") === "GET" ? ACCOUNT_READ_TIMEOUT_MS : ACCOUNT_WRITE_TIMEOUT_MS);
+  // A timer, not AbortSignal.timeout: that needs iOS 16, and the app runs on older iPhones.
+  const timer = setTimeout(() => abort.abort(), limit);
   let res: Response;
+  let body: unknown;
   try {
-    res = await fetch(path, { credentials: "same-origin", ...init });
-  } catch {
-    throw new AccountError("You seem to be offline. Try again when you're connected.", "offline", 0);
+    try {
+      res = await fetch(path, { credentials: "same-origin", ...init, signal: abort.signal });
+    } catch {
+      throw new AccountError(abort.signal.aborted ? TOO_SLOW : OFFLINE, abort.signal.aborted ? "timeout" : "offline", 0);
+    }
+    // The body can stall too: the same timer covers it.
+    body = await res.json().catch(() => null);
+    if (abort.signal.aborted) throw new AccountError(TOO_SLOW, "timeout", 0);
+  } finally {
+    clearTimeout(timer);
   }
-  const body: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const parsed = ApiErrorSchema.safeParse(body);
     throw new AccountError(parsed.success ? parsed.data.message : "Something went wrong. Try again.", parsed.success ? parsed.data.error : "internal", res.status);
@@ -99,6 +121,11 @@ export const accountApi = {
     (await request(ACCOUNT_ROUTES.library, send("PUT", library), LibraryEnvelope)).library,
 
   syllabus: (board: BoardId, level: Level): Promise<SyllabusResponse> =>
-    request(`${ACCOUNT_ROUTES.syllabus}?board=${encodeURIComponent(board)}&level=${encodeURIComponent(level)}`, {}, SyllabusResponseSchema),
+    request(
+      `${ACCOUNT_ROUTES.syllabus}?board=${encodeURIComponent(board)}&level=${encodeURIComponent(level)}`,
+      {},
+      SyllabusResponseSchema,
+      SYLLABUS_TIMEOUT_MS,
+    ),
 };
 export type AccountApi = typeof accountApi;

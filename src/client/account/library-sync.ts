@@ -17,10 +17,14 @@ type LibraryApi = Pick<AccountApi, "getLibrary" | "putLibrary">;
 export async function reconcileLibrary(local: LibraryRepository, owner: string, api: LibraryApi): Promise<void> {
   try {
     const [remote, mine] = await Promise.all([api.getLibrary(), local.getLibrary(owner)]);
-    if (remote && remote.updatedAt > mine.updatedAt) await local.saveLibrary(owner, remote);
-    else if (mine.updatedAt > (remote?.updatedAt ?? 0)) {
+    // Launch stops waiting on a slow connection (main.tsx), so the student may have organised something since
+    // `mine` was read: the account's copy replaces the phone's only if the phone's is still the one compared.
+    const unchanged = async () => (await local.getLibrary(owner)).updatedAt === mine.updatedAt;
+    if (remote && remote.updatedAt > mine.updatedAt) {
+      if (await unchanged()) await local.saveLibrary(owner, remote);
+    } else if (mine.updatedAt > (remote?.updatedAt ?? 0)) {
       const kept = await api.putLibrary(mine);
-      if (kept && kept.updatedAt > mine.updatedAt) await local.saveLibrary(owner, kept);
+      if (kept && kept.updatedAt > mine.updatedAt && (await unchanged())) await local.saveLibrary(owner, kept);
     }
   } catch {
     /* offline or server trouble: tried again at the next launch */

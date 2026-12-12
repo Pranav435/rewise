@@ -30,19 +30,11 @@ export const normaliseText: NormaliseText = (text) =>
 
 type Located = { kind: "exact" | "repaired"; span: string } | null;
 
-const f1 = (window: readonly Token[], wanted: readonly string[], wantedCounts: ReadonlyMap<string, number>): number => {
-  const pool = new Map(wantedCounts);
-  let overlap = 0;
-  for (const t of window) {
-    const left = pool.get(t.norm) ?? 0;
-    if (left > 0) {
-      pool.set(t.norm, left - 1);
-      overlap++;
-    }
-  }
+/** F1 of a window of `windowLength` tokens sharing `overlap` tokens (counted with multiplicity) with the quote. */
+const f1 = (overlap: number, windowLength: number, quoteLength: number): number => {
   if (overlap === 0) return 0;
-  const precision = overlap / window.length;
-  const recall = overlap / wanted.length;
+  const precision = overlap / windowLength;
+  const recall = overlap / quoteLength;
   return (2 * precision * recall) / (precision + recall);
 };
 
@@ -62,10 +54,32 @@ const locate = (transcript: string, quote: string): Located => {
   const minLen = Math.max(1, Math.ceil(n * (1 - EVIDENCE_WINDOW_SLACK)));
   const maxLen = Math.max(minLen, Math.floor(n * (1 + EVIDENCE_WINDOW_SLACK)));
   let best = { score: 0, from: 0, len: 0 };
+  // Each window length slides along the transcript, its overlap with the quote updated one token in and one out: a
+  // long quote on a long transcript once took seconds of the Worker's CPU, rescoring every window from scratch.
   for (let len = minLen; len <= Math.min(maxLen, tokens.length); len++) {
-    for (let from = 0; from + len <= tokens.length; from++) {
-      const score = f1(tokens.slice(from, from + len), wanted, counts);
+    const inWindow = new Map<string, number>();
+    let overlap = 0;
+    const enter = (word: string) => {
+      const want = counts.get(word);
+      if (want === undefined) return;
+      const had = inWindow.get(word) ?? 0;
+      if (had < want) overlap++;
+      inWindow.set(word, had + 1);
+    };
+    const leave = (word: string) => {
+      const want = counts.get(word);
+      if (want === undefined) return;
+      const has = (inWindow.get(word) ?? 0) - 1;
+      inWindow.set(word, has);
+      if (has < want) overlap--;
+    };
+    for (let i = 0; i < len; i++) enter(tokens[i]!.norm);
+    for (let from = 0; ; from++) {
+      const score = f1(overlap, len, n);
       if (score > best.score + 1e-12) best = { score, from, len };
+      if (from + len >= tokens.length) break;
+      leave(tokens[from]!.norm);
+      enter(tokens[from + len]!.norm);
     }
   }
   if (best.score + 1e-9 >= EVIDENCE_REPAIR_MIN_F1) return { kind: "repaired", span: span(best.from, best.len) };

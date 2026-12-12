@@ -52,6 +52,18 @@ describe("memory sync", () => {
     expect((await repo.listMemories(OWNER)).map((m) => m.id).sort()).toEqual(["a", "b", "c"]);
   });
 
+  it("a slow account never overwrites a note the student changed while it answered", async () => {
+    remote = { memories: [note("a")], prefs: { enabled: true }, updatedAt: 500 };
+    let answer!: () => void;
+    const slow = { ...api, getMemory: () => new Promise((r) => (answer = () => r(remote))) } as unknown as AccountApi;
+    const done = pullMemory(repo, OWNER, slow);
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    await repo.writeMemories(OWNER, { put: [note("mine", "Added just now")], remove: [] });
+    answer();
+    await done;
+    expect((await repo.listMemories(OWNER)).map((m) => m.id)).toEqual(["mine"]);
+  });
+
   it("pushes the whole set shortly after a change, once for a burst, and only for the account's own notes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const synced = syncedMemories(repo, OWNER, api, () => 900);

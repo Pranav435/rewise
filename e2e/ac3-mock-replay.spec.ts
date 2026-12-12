@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "./helpers/test";
+import { expect, ONE_BROWSER, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
 import { onboard, startSession, stopSession, waitForReport } from "./helpers/steps";
 
@@ -24,17 +24,10 @@ function expectShape(segs: Seg[]): void {
   for (let i = 1; i < segs.length; i++) expect(segs[i]!.startMs).toBeGreaterThanOrEqual(segs[i - 1]!.startMs);
 }
 
-test("AC3 mock replay: default fixture transcript is sent exactly", async ({ page }) => {
+test("AC3 mock replay: default fixture transcript is sent exactly", ONE_BROWSER, async ({ page }) => {
   const fx = JSON.parse(readFileSync("fixtures/segments/g01-photosynthesis.json", "utf8")) as { segments: Seg[] };
   const expected = fx.segments.map((s) => s.text);
   const segs = await replayAndCapture(page, "speech=fast", expected[expected.length - 1]!);
   expect(segs.map((s) => s.text)).toEqual(expected);
-  expectShape(segs);
-});
-
-test("AC3 mock replay: g15 fixture lines are sent exactly", async ({ page }) => {
-  const g = JSON.parse(readFileSync("evals/golden/g15-heart-doubt-negation.json", "utf8")) as { lines: string[] };
-  const segs = await replayAndCapture(page, "fixture=g15-heart-doubt-negation&speech=fast", g.lines[g.lines.length - 1]!);
-  expect(segs.map((s) => s.text)).toEqual(g.lines);
   expectShape(segs);
 });

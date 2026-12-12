@@ -10,11 +10,11 @@ import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import type { MicPermission } from "@shared/session";
 import type { SpeechEvents, SpeechProvider } from "@shared/speech";
-import type { SessionRecord } from "@shared/storage";
+import { DEFAULT_SETTINGS, type SessionRecord } from "@shared/storage";
 import { DEVICE_OWNER } from "@shared/memory";
 import { createIdbRepository } from "../storage/idb";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
-import { createSessionController, type EngineDeps } from "./engine";
+import { createSessionController, SPEECH_STOP_LIMIT_MS, type EngineDeps } from "./engine";
 
 const kp = { id: "k", statement: "s", importance: "core", verdict: "solid", evidence: "e", correction: null, source: "general" } as const;
 const makeReport = (sessionId: string, status: Report["status"] = "complete"): Report => ({
@@ -110,9 +110,12 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     setNow: (v: number) => (nowMs = v),
     setOnline: (v: boolean) => { online = v; if (v) onlineListeners.forEach((l) => l()); },
     status: () => controller.getState().status,
-    waitStatus: (s: string) => vi.waitFor(() => expect(controller.getState().status).toBe(s)),
+    waitStatus: (s: string) => until(() => expect(controller.getState().status).toBe(s)),
   };
 }
+
+/** vi.waitFor polling every 5 ms, not 50: the engine settles in a few ticks, and 50 ms a wait added up to seconds. */
+const until = <T,>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { interval: 5 });
 
 const seg = (i: number, text: string): Segment => ({ id: `s${i}`, seq: i, text, startMs: i * 1000, endMs: i * 1000 + 900 });
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -127,8 +130,8 @@ describe("session engine", () => {
     expect(h.captures).toHaveLength(1); // created and started inside the same call stack
     expect(h.captures[0]?.start).toHaveBeenCalledTimes(1);
     expect(h.status()).toBe("listening");
-    await vi.waitFor(() => expect(h.speeches).toHaveLength(1));
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches).toHaveLength(1));
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     const events = h.speeches[0]?.events as SpeechEvents;
     events.onSegment(seg(0, "Photosynthesis mein plant sunlight use karta hai"));
     events.onSegment(seg(1, "Doubt: stomata kya karte hain?"));
@@ -136,14 +139,34 @@ describe("session engine", () => {
     expect(h.vibrate).toHaveBeenCalledTimes(1);
     expect(h.announce).toHaveBeenCalledTimes(1);
     const id = h.controller.getState().sessionId as string;
-    await vi.waitFor(async () => expect((await h.repo.getSegments(id)).map((s) => s.seq)).toEqual([0, 1, 2]));
+    await until(async () => expect((await h.repo.getSegments(id)).map((s) => s.seq)).toEqual([0, 1, 2]));
     h.controller.stop();
     await h.waitStatus("report");
     expect(h.speeches[0]?.stopped).toBe(true);
     expect(h.captures).toHaveLength(1);
     expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Listening. Tap Stop when you're done.", "Stopped. Preparing your report."]);
-    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
+    await until(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
     expect(await h.repo.getReport(id)).not.toBeNull();
+  });
+
+  it("Stop never waits forever on speech that never started: the report goes ahead, and a late start is closed", async () => {
+    h = setup({ speechMode: "live" });
+    // A Deepgram start stuck on a speech token that never comes (a stalled connection).
+    let lateStart!: () => void;
+    const hung = new FakeSpeech("deepgram");
+    hung.start.mockImplementation(() => new Promise<void>((resolve) => (lateStart = resolve)));
+    h.deps.createSpeech = () => hung;
+    await h.controller.ready;
+    h.controller.start();
+    await until(() => expect(hung.start).toHaveBeenCalled());
+    h.controller.stop();
+    await flush();
+    expect(h.status()).toBe("stopping");
+    h.fire(SPEECH_STOP_LIMIT_MS);
+    await h.waitStatus("report");
+    // The token finally arrives: nothing would ever close that stream, so it is closed at once.
+    lateStart();
+    await until(() => expect(hung.stop).toHaveBeenCalled());
   });
 
   it("prompt permission goes through priming, then starts listening", async () => {
@@ -163,14 +186,14 @@ describe("session engine", () => {
     await h.controller.ready;
     h.controller.start();
     h.controller.dispatch({ type: "PRIME_CONTINUE" });
-    await vi.waitFor(() => expect(h.controller.getState().permission).toBe("denied"));
+    await until(() => expect(h.controller.getState().permission).toBe("denied"));
     expect(h.status()).toBe("priming");
   });
 
   it("network off at Stop fails, saves as pending with all segments; coming online analyses and saves the report", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     const events = h.speeches[0]?.events as SpeechEvents;
     events.onSegment(seg(0, "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"));
     const id = h.controller.getState().sessionId as string;
@@ -178,11 +201,11 @@ describe("session engine", () => {
     h.controller.stop();
     await h.waitStatus("failed");
     expect(h.controller.getState().error?.retryable).toBe(true);
-    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("pending-analysis"));
+    await until(async () => expect((await h.repo.getSession(id))?.status).toBe("pending-analysis"));
     expect(await h.repo.getSegments(id)).toHaveLength(1);
     h.setOnline(true);
     await h.waitStatus("report");
-    await vi.waitFor(async () => expect(await h.repo.getReport(id)).not.toBeNull());
+    await until(async () => expect(await h.repo.getReport(id)).not.toBeNull());
   });
 
   it("an analysis error event fails, and retry works", async () => {
@@ -199,7 +222,7 @@ describe("session engine", () => {
     });
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     (h.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there"));
     h.controller.stop();
     await h.waitStatus("failed");
@@ -218,7 +241,7 @@ describe("session engine", () => {
     await c.ready;
     expect(c.getOrphan()?.id).toBe("old");
     c.finishOrphan();
-    await vi.waitFor(() => expect(c.getState().status).toBe("report"));
+    await until(() => expect(c.getState().status).toBe("report"));
     expect(c.getOrphan()).toBeNull();
     expect((await repo.getReport("old"))?.sessionId).toBe("old");
   });
@@ -229,13 +252,13 @@ describe("session engine", () => {
     const c = createSessionController({ ...setup().deps, repo });
     await c.ready;
     c.discardOrphan();
-    await vi.waitFor(async () => expect(await repo.getSession("o")).toBeNull());
+    await until(async () => expect(await repo.getSession("o")).toBeNull());
   });
 
   it("a near-empty session still ends on a report screen", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     h.setNow(1_000_000 + 3000);
     h.controller.stop();
     await h.waitStatus("report");
@@ -257,7 +280,7 @@ describe("session engine", () => {
     await h.controller.ready;
     expect(h.controller.getConfig()).toBeNull();
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
+    await until(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
     await flush();
     expect(h.controller.getState().segments).toEqual([]);
   });
@@ -266,17 +289,17 @@ describe("session engine", () => {
     h = setup({ configFails: true, cached: "mock" });
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["fake"]));
+    await until(() => expect(h.speeches.map((s) => s.kind)).toEqual(["fake"]));
     const live = setup({ speechMode: "live" });
     await live.controller.ready;
     live.controller.start();
-    await vi.waitFor(() => expect(live.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
+    await until(() => expect(live.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
   });
 
   it("late finals during stopping are persisted once", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     const speech = h.speeches[0] as FakeSpeech;
     speech.stop.mockImplementationOnce(async () => { speech.events.onSegment(seg(0, "last words here")); speech.events.onSegment(seg(0, "last words here")); });
     const id = h.controller.getState().sessionId as string;
@@ -305,7 +328,7 @@ describe("session engine", () => {
       const h = setup({ speechMode: "live" });
       await h.controller.ready;
       h.controller.start();
-      await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+      await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
       const events = h.speeches[0]!.events;
       events.onConnectionState("open");
       return { h, events };
@@ -332,7 +355,7 @@ describe("session engine", () => {
       expect(h.vibrate).toHaveBeenCalledWith([150, 100, 150]);
       expect(h.captures[0]!.ping).toHaveBeenCalledTimes(1);
       // Said only once the microphone is let go.
-      await vi.waitFor(() => expect(h.announce).toHaveBeenLastCalledWith(expect.stringMatching(/^No voice detected\. Are you speaking\?/)));
+      await until(() => expect(h.announce).toHaveBeenLastCalledWith(expect.stringMatching(/^No voice detected\. Are you speaking\?/)));
       expect(h.captures[0]!.stop.mock.invocationCallOrder[0]!).toBeLessThan(h.announce.mock.invocationCallOrder.at(-1)!);
       // Nothing more reaches the recogniser while it asks.
       const pushed = h.speeches[0]!.pushAudio.mock.calls.length;
@@ -362,7 +385,7 @@ describe("session engine", () => {
       const h = setup({ speechMode: "mock" });
       await h.controller.ready;
       h.controller.start();
-      await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+      await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
       h.speeches[0]!.events.onConnectionState("open");
       listen(h, 0, 30);
       expect(h.status()).toBe("listening");
@@ -415,13 +438,13 @@ describe("session engine", () => {
   it("attaches material and re-analyses from the report", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     (h.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there friend"));
     h.controller.stop();
     await h.waitStatus("report");
     await h.controller.attachMaterial(new File(["x"], "notes.pdf", { type: "application/pdf" }));
     expect(h.controller.getMaterial().status).toBe("ready");
-    await vi.waitFor(() => expect(h.analyseCalls).toHaveLength(2));
+    await until(() => expect(h.analyseCalls).toHaveLength(2));
     expect((h.analyseCalls[1] as { material: unknown }).material).not.toBeNull();
     await flush();
   });
@@ -492,7 +515,7 @@ describe("session engine", () => {
     h = setup({ speechMode: "live" });
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     h.setNow(1_000_000 + 3000);
     h.fire(3000);
     h.setNow(1_000_000 + 5000);
@@ -593,7 +616,7 @@ describe("session engine", () => {
     const c = createSessionController(h.deps);
     await c.ready;
     c.start();
-    await vi.waitFor(() => expect(c.getState().status).toBe("interrupted"));
+    await until(() => expect(c.getState().status).toBe("interrupted"));
     h.fire(3000);
     expect(h.deps.log).toHaveBeenCalledTimes(1);
     expect(h.deps.log).toHaveBeenCalledWith("capture failed", boom);
@@ -602,7 +625,7 @@ describe("session engine", () => {
   it("stopping while interrupted, or before any frame, reports the unheard time as a gap", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     h.captures[0]?.options.onFrame(new Int16Array(1600), 0);
     h.setNow(1_000_000 + 4000);
     h.captures[0]?.options.onInterrupted("track-muted");
@@ -614,7 +637,7 @@ describe("session engine", () => {
     const h2 = setup();
     await h2.controller.ready;
     h2.controller.start();
-    await vi.waitFor(() => expect(h2.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h2.speeches[0]?.start).toHaveBeenCalled());
     h2.setNow(1_000_000 + 5000);
     h2.controller.stop();
     await h2.waitStatus("report");
@@ -628,7 +651,7 @@ describe("session engine", () => {
     h = setup({ repo });
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     const ev = h.speeches[0]?.events as SpeechEvents;
     ev.onSegment(seg(0, "one two three"));
     ev.onSegment(seg(1, "four five six"));
@@ -657,7 +680,7 @@ describe("session engine", () => {
     await h.controller.ready;
     h.controller.start();
     h.controller.dispatch({ type: "PRIME_CONTINUE" });
-    await vi.waitFor(() => expect(h.controller.getState().permission).toBe("denied"));
+    await until(() => expect(h.controller.getState().permission).toBe("denied"));
     expect(h.prepared.dispose).toHaveBeenCalled();
   });
 
@@ -668,9 +691,21 @@ describe("session engine", () => {
     h.controller.start();
     for (let i = 0; i < 400; i++) h.captures[0]?.options.onFrame(new Int16Array(1600), i * 100);
     h.fire(3000); // Start's fetch times out
-    await vi.waitFor(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
-    await vi.waitFor(() => expect(h.speeches[0]?.pushAudio).toHaveBeenCalledTimes(300));
+    await until(() => expect(h.speeches.map((s) => s.kind)).toEqual(["deepgram"]));
+    await until(() => expect(h.speeches[0]?.pushAudio).toHaveBeenCalledTimes(300));
     expect(h.controller.getState().gaps).toEqual([{ fromMs: 0, toMs: 10000 }]);
+  });
+
+  it("a Start while the config request is still out is marked against the student's own class", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "t" + Math.random());
+    await repo.saveSettings({ ...DEFAULT_SETTINGS, level: "class-7" });
+    h = setup({ configHangs: true, repo });
+    await flush();
+    await flush();
+    h.controller.start(); // before init finishes: the config request is still out
+    await until(() => expect(h.controller.getState().sessionId).not.toBeNull());
+    const id = h.controller.getState().sessionId as string;
+    await until(async () => expect((await repo.getSession(id))?.level).toBe("class-7"));
   });
 
   it("fails retryably when no analysis event arrives for 120 s", async () => {
@@ -682,9 +717,9 @@ describe("session engine", () => {
     });
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     h.controller.stop();
-    await vi.waitFor(() => expect(h.controller.getState().partial?.outline).not.toBeUndefined());
+    await until(() => expect(h.controller.getState().partial?.outline).not.toBeUndefined());
     await flush();
     h.fire(120_000);
     await h.waitStatus("failed");
@@ -701,16 +736,16 @@ describe("session engine", () => {
     await h.controller.ready;
     expect(h.controller.getOrphan()?.id).toBe("a");
     h.controller.discardOrphan();
-    await vi.waitFor(() => expect(h.controller.getOrphan()?.id).toBe("b"));
+    await until(() => expect(h.controller.getOrphan()?.id).toBe("b"));
     h.controller.finishOrphan();
     await h.waitStatus("report");
-    await vi.waitFor(() => expect(h.controller.getOrphan()?.id).toBe("c"));
+    await until(() => expect(h.controller.getOrphan()?.id).toBe("c"));
   });
 
   it("does not notify subscribers for an unchanged interim", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     const ev = h.speeches[0]?.events as SpeechEvents;
     ev.onInterim("hello");
     const listener = vi.fn();
@@ -725,23 +760,23 @@ describe("session engine", () => {
   it("a straggler from an earlier session is saved to its own session only", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     const oldEvents = h.speeches[0]?.events as SpeechEvents;
     const oldId = h.controller.getState().sessionId as string;
     h.controller.stop();
     await h.waitStatus("report");
     h.controller.dispatch({ type: "CLOSE" });
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches).toHaveLength(2));
+    await until(() => expect(h.speeches).toHaveLength(2));
     oldEvents.onSegment(seg(7, "late straggler words"));
     expect(h.controller.getState().segments).toEqual([]);
-    await vi.waitFor(async () => expect((await h.repo.getSegments(oldId)).map((x) => x.seq)).toEqual([7]));
+    await until(async () => expect((await h.repo.getSegments(oldId)).map((x) => x.seq)).toEqual([7]));
   });
 
   const toReport = async (hh: ReturnType<typeof setup>) => {
     await hh.controller.ready;
     hh.controller.start();
-    await vi.waitFor(() => expect(hh.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(hh.speeches[0]?.start).toHaveBeenCalled());
     (hh.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there friend"));
     hh.controller.stop();
     await hh.waitStatus("report");
@@ -786,12 +821,12 @@ describe("session engine", () => {
     h = setup({ analyse });
     await toReport(h);
     const id = h.controller.getState().sessionId as string;
-    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
+    await until(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
     await h.controller.attachMaterial(pdf());
     await h.waitStatus("analysing");
-    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.status).toBe("pending-analysis"));
+    await until(async () => expect((await h.repo.getSession(id))?.status).toBe("pending-analysis"));
     h.controller.dispatch({ type: "CLOSE" });
-    await vi.waitFor(async () => expect((await h.repo.getReport(id))?.durationMs).toBe(3000));
+    await until(async () => expect((await h.repo.getReport(id))?.durationMs).toBe(3000));
     expect((await h.repo.getSession(id))?.status).toBe("analysed");
     release();
   });
@@ -919,7 +954,7 @@ describe("session engine", () => {
     vi.spyOn(repo, "deleteSession").mockRejectedValueOnce(new Error("storage"));
     await expect(h.controller.history.delete("p1")).rejects.toThrow("storage");
     h.setOnline(true);
-    await vi.waitFor(async () => expect(await repo.getReport("p1")).not.toBeNull());
+    await until(async () => expect(await repo.getReport("p1")).not.toBeNull());
   });
 
   it("history: list is analysed+pending newest first; delete removes, closes the open report and notifies; subscribe fires after saveReport", async () => {
@@ -927,7 +962,7 @@ describe("session engine", () => {
     const id = h.controller.getState().sessionId as string;
     const listener = vi.fn();
     h.controller.history.subscribe(listener);
-    await vi.waitFor(async () => expect((await h.controller.history.list()).map((r) => r.id)).toEqual([id]));
+    await until(async () => expect((await h.controller.history.list()).map((r) => r.id)).toEqual([id]));
     await h.controller.history.delete(id);
     expect(h.status()).toBe("idle");
     expect(await h.controller.history.list()).toEqual([]);
@@ -955,7 +990,7 @@ describe("session engine", () => {
   it("history.list excludes the session recording now", async () => {
     await h.controller.ready;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
     await flush();
     expect(await h.controller.history.list()).toEqual([]);
   });
@@ -965,8 +1000,8 @@ describe("session engine", () => {
     await h.controller.ready;
     h.controller.history.subscribe(listener);
     await toReport(h);
-    await vi.waitFor(async () => expect((await h.repo.getReport(h.controller.getState().sessionId as string))).not.toBeNull());
-    await vi.waitFor(() => expect(listener.mock.calls.length).toBeGreaterThan(0));
+    await until(async () => expect((await h.repo.getReport(h.controller.getState().sessionId as string))).not.toBeNull());
+    await until(() => expect(listener.mock.calls.length).toBeGreaterThan(0));
   });
 });
 
@@ -1014,7 +1049,7 @@ describe("memory: learning about the student", () => {
   async function sessionToReport(h: ReturnType<typeof setup>, lines: string[] = [LONG]): Promise<string> {
     const before = h.speeches.length;
     h.controller.start();
-    await vi.waitFor(() => expect(h.speeches[before]?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches[before]?.start).toHaveBeenCalled());
     const events = h.speeches[before]!.events;
     lines.forEach((text, i) => events.onSegment(seg(i, text)));
     const id = h.controller.getState().sessionId as string;
@@ -1023,7 +1058,7 @@ describe("memory: learning about the student", () => {
     return id;
   }
   const learned = (h: ReturnType<typeof setup>, id: string) =>
-    vi.waitFor(() => expect(["done", "failed"]).toContain(h.controller.memory.get().learning[id]));
+    until(() => expect(["done", "failed"]).toContain(h.controller.memory.get().learning[id]));
 
   it("learns once from a finished session, keeps the note on this device, and never learns the same session twice", async () => {
     const h = setup({ learn: learnsOneNote });
@@ -1037,7 +1072,7 @@ describe("memory: learning about the student", () => {
     expect(h.learnCalls[0]!.language?.mix.map((m) => m.lang).sort()).toEqual(["en", "hi"]);
     expect(h.learnCalls[0]!.kinds).toContain("words");
     // The memory page's "How you speak": the session's mix, measured, once it has been learned from.
-    await vi.waitFor(() => expect(h.controller.memory.get().usualMix?.sessions).toBe(1));
+    await until(() => expect(h.controller.memory.get().usualMix?.sessions).toBe(1));
     expect(h.controller.memory.get().usualMix?.language?.mix.map((m) => m.lang).sort()).toEqual(["en", "hi"]);
     const notes = h.controller.memory.get().items;
     expect(notes).toEqual([expect.objectContaining({ kind: "speaking", text: note.text, source: "learned", sessionIds: [id] })]);
@@ -1081,7 +1116,7 @@ describe("memory: learning about the student", () => {
     await h.controller.ready;
     await h.controller.memory.setEnabled(false);
     const id = await sessionToReport(h);
-    await vi.waitFor(async () => expect((await h.repo.getSession(id))?.learning).toBe("skipped"));
+    await until(async () => expect((await h.repo.getSession(id))?.learning).toBe("skipped"));
     expect(h.learnCalls).toHaveLength(0);
     expect((h.analyseCalls[0] as { student?: unknown }).student).toBeUndefined();
     expect(await h.repo.getMemoryPrefs("device")).toEqual({ enabled: false });
@@ -1094,7 +1129,7 @@ describe("memory: learning about the student", () => {
     await h.controller.ready;
     await h.controller.memory.add("My own note");
     const id = await sessionToReport(h);
-    await vi.waitFor(() => expect(h.controller.memory.get().learning[id]).toBe("learning"));
+    await until(() => expect(h.controller.memory.get().learning[id]).toBe("learning"));
     await h.controller.memory.forgetAll();
     release();
     await learned(h, id);
@@ -1108,7 +1143,7 @@ describe("memory: learning about the student", () => {
     const h = setup({ learn: async () => { await gate; return learnsOneNote(); } });
     await h.controller.ready;
     const id = await sessionToReport(h);
-    await vi.waitFor(() => expect(h.controller.memory.get().learning[id]).toBe("learning"));
+    await until(() => expect(h.controller.memory.get().learning[id]).toBe("learning"));
     await h.controller.memory.setEnabled(false);
     release();
     await learned(h, id);
@@ -1141,7 +1176,7 @@ describe("memory: learning about the student", () => {
     expect((await h.repo.getSession(id))?.learning).toBe("pending");
     fail = false;
     h.setOnline(true);
-    await vi.waitFor(() => expect(h.controller.memory.get().learning[id]).toBe("done"));
+    await until(() => expect(h.controller.memory.get().learning[id]).toBe("done"));
     expect(h.controller.memory.get().items).toHaveLength(1);
   });
 
@@ -1284,7 +1319,7 @@ describe("Talk it through (engine)", () => {
     await listener.ready;
     expect(h.speeches.at(-1)?.kind).toBe("fake");
     expect(h.speechOptions.at(-1)).toMatchObject({ silent: true });
-    await vi.waitFor(() => expect(h.speeches.at(-1)?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches.at(-1)?.start).toHaveBeenCalled());
     const speech = h.speeches.at(-1)!;
     await flush();
     capture.options.onFrame(new Int16Array(160), 0);
@@ -1329,7 +1364,7 @@ describe("Talk it through (engine)", () => {
     const onConnection = vi.fn();
     const none = { onInterim: () => undefined, onSegment: () => undefined, onInterrupted: () => undefined, onRecovered: () => undefined, onConnection };
     h.controller.talk.listen({ events: none, sessionId: sid });
-    await vi.waitFor(() => expect(h.speeches.at(-1)?.start).toHaveBeenCalled());
+    await until(() => expect(h.speeches.at(-1)?.start).toHaveBeenCalled());
     const events = h.speeches.at(-1)!.events;
     events.onConnectionState("open");
     events.onConnectionState("reconnecting");
@@ -1382,7 +1417,7 @@ describe("Talk it through (engine)", () => {
     h.deps.createCapture = (options) => ({ ...realCreate(options), start: async () => { throw Object.assign(new Error("x"), { name: "NotAllowedError" }); } });
     const failing = h.controller.talk.listen({ events: none });
     await expect(failing.ready).rejects.toThrow();
-    await vi.waitFor(() => expect(h.speeches.at(-1)?.stopped).toBe(true));
+    await until(() => expect(h.speeches.at(-1)?.stopped).toBe(true));
     expect(h.deps.wakeLock.release).toHaveBeenCalledTimes(1);
 
     h.deps.createCapture = realCreate;

@@ -16,6 +16,7 @@ import {
   type SignupRequest,
 } from "@shared/account";
 import { DEVICE_OWNER } from "@shared/memory";
+import { isBusy } from "../pwa/idle-probe";
 import type { AccountApi } from "./api";
 
 export type AccountMode = "chooser" | "guest" | "signed-in";
@@ -115,7 +116,12 @@ export interface AccountStoreDeps {
   /** Restarts the app for the new owner. Default: reload the start page. */
   reload?: () => void;
   navigate?: (url: string) => void;
+  /** A session is recording (default: what App.tsx reports). A restart the student did not ask for waits for it. */
+  isRecording?: () => boolean;
 }
+
+/** How often a restart the student did not ask for checks whether the recording has ended. */
+const RECORDING_POLL_MS = 1000;
 
 export function createAccountStore(deps: AccountStoreDeps, boot: AccountSnapshot = readAccountBoot()): AccountStore {
   let snap = boot;
@@ -133,6 +139,16 @@ export function createAccountStore(deps: AccountStoreDeps, boot: AccountSnapshot
       globalThis.location.replace(`${url.pathname}${url.search}`);
     });
   const navigate = deps.navigate ?? ((url: string) => globalThis.location.assign(url));
+  const isRecording = deps.isRecording ?? isBusy;
+  /** The server changed who is signed in (signed out elsewhere, a password changed): never cut a recording off. */
+  const reloadWhenNotRecording = () => {
+    if (!isRecording()) return reload();
+    const timer = setInterval(() => {
+      if (isRecording()) return;
+      clearInterval(timer);
+      reload();
+    }, RECORDING_POLL_MS);
+  };
 
   const signedIn = (session: AccountSession) => {
     writeCachedSession(session);
@@ -157,7 +173,7 @@ export function createAccountStore(deps: AccountStoreDeps, boot: AccountSnapshot
       if (session && snap.mode !== "signed-in") return signedIn(session);
       if (!session && snap.mode === "signed-in") {
         writeCachedSession(null);
-        return reload();
+        return reloadWhenNotRecording();
       }
       if (session) {
         writeCachedSession(session);

@@ -1,4 +1,4 @@
-import { expect, test } from "./helpers/test";
+import { expect, ONE_BROWSER, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
 
 interface Icon { src: string; sizes: string; type: string; purpose?: string }
@@ -33,7 +33,7 @@ async function reachHome(page: Page) {
   await expect(page.getByRole("button", { name: "New session" }).or(page.getByRole("button", { name: "Start session" }))).toBeVisible();
 }
 
-test.describe("manifest and icons", () => {
+test.describe("manifest and icons", ONE_BROWSER, () => {
   test("manifest has every required field", async ({ request }) => {
     const res = await request.get("/manifest.webmanifest");
     expect(res.status()).toBe(200);
@@ -134,4 +134,14 @@ test("the Start shortcut URL focuses Start and still needs a tap", async ({ page
   await page.goto("/?start=1");
   await expect(page.getByText("Tap Start when you're ready")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start session" })).toBeFocused();
+});
+
+test("a first visit that cannot download the app says so and offers a reload", async ({ page }) => {
+  // The shell paints; the app bundle never arrives (a dropped connection before the service worker holds it).
+  await page.route(/\/assets\/main-[^/]+\.js$/, (r) => r.abort("internetdisconnected"));
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toContainText("Rewise couldn't finish loading.");
+  await page.unroute(/\/assets\/main-[^/]+\.js$/);
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("button", { name: "Continue without an account" })).toBeVisible();
 });

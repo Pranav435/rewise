@@ -11,10 +11,24 @@ import { SessionControllerContext } from "./session/context";
 import { applyWaitingUpdateAtLaunch } from "./pwa/auto-update";
 import { registerRewiseServiceWorker, whenIdleAfterLoad } from "./pwa/register";
 import AuthScreen from "./ui/account/AuthScreen";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 // Global CSS is linked from index.html so it blocks first paint of the shell, not the app bundle.
 
 // Starts capturing beforeinstallprompt now; the service worker itself registers after load, when idle.
 registerRewiseServiceWorker();
+
+/** How long launch waits for the account's library and memory before opening on this phone's copy. */
+const BOOT_SYNC_BUDGET_MS = 2500;
+
+/** Resolves when `work` settles or after `ms`, whichever is first; `work` carries on either way. */
+const withinBudget = (work: Promise<unknown>, ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root");
@@ -30,9 +44,11 @@ async function boot(): Promise<void> {
   if (snapshot.mode === "chooser") {
     reactRoot.render(
       <StrictMode>
-        <AccountContext.Provider value={accounts}>
-          <AuthScreen />
-        </AccountContext.Provider>
+        <ErrorBoundary>
+          <AccountContext.Provider value={accounts}>
+            <AuthScreen />
+          </AccountContext.Provider>
+        </ErrorBoundary>
       </StrictMode>,
     );
     return;
@@ -62,19 +78,26 @@ async function boot(): Promise<void> {
     await deps.repo
       .saveSettings({ ...(level ? { level } : {}), board, speakingLanguages })
       .catch(() => undefined);
-    // Side by side, so the library adds no wait of its own. The phone's repository, not the syncing wrapper:
-    // reconciling must not schedule a push of what it just took from the account.
-    await Promise.all([pullMemory(deps.memories, owner, accountApi), reconcileLibrary(deps.local, owner, accountApi)]);
+    // Side by side, so the library adds no wait of its own. The phone's repository, not the syncing wrappers:
+    // taking the account's copy must not push it straight back with a newer stamp (that made another phone's next
+    // launch replace its own notes, deleting one it had learned offline). On a slow connection the app
+    // opens on the phone's copy after a short wait and the account's arrives behind it (shown from the next visit).
+    await withinBudget(
+      Promise.all([pullMemory(deps.local, owner, accountApi), reconcileLibrary(deps.local, owner, accountApi)]),
+      BOOT_SYNC_BUDGET_MS,
+    );
   }
 
   const controller = createSessionController(deps);
   reactRoot.render(
     <StrictMode>
-      <AccountContext.Provider value={accounts}>
-        <SessionControllerContext.Provider value={controller}>
-          <App />
-        </SessionControllerContext.Provider>
-      </AccountContext.Provider>
+      <ErrorBoundary>
+        <AccountContext.Provider value={accounts}>
+          <SessionControllerContext.Provider value={controller}>
+            <App />
+          </SessionControllerContext.Provider>
+        </AccountContext.Provider>
+      </ErrorBoundary>
     </StrictMode>,
   );
   void accounts.verify();
@@ -97,9 +120,11 @@ function fallback(): void {
   const controller = createSessionController(createBrowserDeps({ account: readAccountBoot().mode === "guest" ? { owner: "device", keepHistory: false } : undefined }));
   reactRoot.render(
     <StrictMode>
-      <SessionControllerContext.Provider value={controller}>
-        <App />
-      </SessionControllerContext.Provider>
+      <ErrorBoundary>
+        <SessionControllerContext.Provider value={controller}>
+          <App />
+        </SessionControllerContext.Provider>
+      </ErrorBoundary>
     </StrictMode>,
   );
 }

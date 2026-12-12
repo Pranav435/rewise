@@ -87,6 +87,9 @@ export async function stopSession(page: Page): Promise<void> {
 }
 
 /** Opens Peek and waits until the transcript panel contains `text`. */
+/** The last line of the g11-elodea-material fixture (evals/golden): once Peek shows it, the whole fixture was heard. */
+export const G11_LAST_LINE = "40 centimetre pe bubbles 19 per minute reh gaye the.";
+
 export async function peekUntil(page: Page, text: string | RegExp): Promise<void> {
   const toggle = page.getByRole("button", { name: "Peek" });
   // The label is stable; aria-expanded carries the state. Only open, never toggle closed.

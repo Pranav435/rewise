@@ -8,14 +8,6 @@ async function openSample(page: Page): Promise<void> {
   await expect(page.locator("#report-heading")).toHaveText("Your report");
 }
 
-test("the report has no study-tool buttons of its own", async ({ page }) => {
-  await openSample(page);
-  const report = page.locator(".ws-panel--main");
-  await expect(page.getByRole("heading", { level: 2, name: "Photosynthesis" })).toBeVisible();
-  for (const name of [/recap/i, /exam-ready/i, /practice/i, /fix this gap/i, /share/i])
-    await expect(report.getByRole("button", { name })).toHaveCount(0);
-});
-
 test("gap fix streams text for the chlorophyll point", async ({ page }) => {
   await openSample(page);
   const button = await studyTool(page, "Gap fixes");
@@ -29,15 +21,7 @@ test("gap fix streams text for the chlorophyll point", async ({ page }) => {
   await expect(text).toBeVisible({ timeout: 20_000 });
   await expect(text).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
   const body = (await text.innerText()).trim();
-  expect(body.length).toBeGreaterThan(0);
-  // Canned text lands with WP-D3; until then the mock API's demo text may not name chlorophyll.
-  if (!/chlorophyll/i.test(body))
-    test
-      .info()
-      .annotations.push({
-        type: "note",
-        description: "canned gap-fix text not landed yet",
-      });
+  expect(body).toMatch(/chlorophyll/i); // the sample's own gap fix (fixtures/resources/g01-gap-fix-t1-k2.txt)
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(button).toBeFocused();

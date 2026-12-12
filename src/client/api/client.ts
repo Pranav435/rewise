@@ -54,17 +54,69 @@ export interface ApiClient {
 }
 
 const OFFLINE_MESSAGE = "You seem to be offline. Your session is saved and will be analysed when you are back online.";
+const OFFLINE = "You seem to be offline. Try again when you're connected.";
+const TOO_SLOW = "The connection is too slow right now. Try again.";
 const TUTOR_DROPPED = "The connection dropped while Rewise was answering. Try again.";
 
+/**
+ * How long a request may go without a byte before it fails (retryable), so nothing on screen waits forever on a
+ * connection that stalls instead of failing (weak mobile data, captive Wi-Fi). A speech token is one quick call to
+ * Deepgram; anything a model writes can take a while, since the local model gets 120 s before Workers AI takes over
+ * (src/server/llm/select.ts); notes upload up to 10 MB first, and nothing comes back until they are read (about 200 s
+ * on slow 3G). The report has its own idle limit (engine.ts).
+ */
+export const REQUEST_IDLE_MS = { token: 8_000, model: 180_000, upload: 300_000 } as const;
+
+/** Aborts on the caller's signal, or after `idleMs` with no progress (`touch` on each byte received). */
+interface Watch {
+  signal: AbortSignal | undefined;
+  timedOut(): boolean;
+  touch(): void;
+  done(): void;
+}
+
+function watch(idleMs: number | undefined, outer: AbortSignal | null | undefined): Watch {
+  if (idleMs === undefined) return { signal: outer ?? undefined, timedOut: () => false, touch: () => undefined, done: () => undefined };
+  const abort = new AbortController();
+  let fired = false;
+  const fire = () => {
+    fired = true;
+    abort.abort();
+  };
+  // Timers, not AbortSignal.timeout or AbortSignal.any: those need iOS 16 and 17.4.
+  let timer = setTimeout(fire, idleMs);
+  const onOuter = () => abort.abort();
+  if (outer?.aborted) abort.abort();
+  else outer?.addEventListener("abort", onOuter, { once: true });
+  return {
+    signal: abort.signal,
+    timedOut: () => fired,
+    touch() {
+      if (fired) return;
+      clearTimeout(timer);
+      timer = setTimeout(fire, idleMs);
+    },
+    done() {
+      clearTimeout(timer);
+      outer?.removeEventListener("abort", onOuter);
+    },
+  };
+}
+
+const tooSlow = () => new ApiRequestError("upstream_unavailable", TOO_SLOW, true);
+
 export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a), base = ""): ApiClient {
-  const call = async (path: string, init: RequestInit): Promise<Response> => {
+  /** `w` bounds the request; the caller ends it with `w.done()` once the body is read. */
+  const call = async (path: string, init: RequestInit, w: Watch = watch(undefined, init.signal), offline = OFFLINE): Promise<Response> => {
     let res: Response;
     try {
-      res = await fetchImpl(base + path, init);
+      res = await fetchImpl(base + path, { ...init, signal: w.signal });
     } catch (e) {
+      if (w.timedOut()) throw tooSlow();
       if (init.signal?.aborted) throw e;
-      throw new ApiRequestError("upstream_unavailable", OFFLINE_MESSAGE, true);
+      throw new ApiRequestError("upstream_unavailable", offline, true);
     }
+    w.touch();
     if (!res.ok) throw await errorFromResponse(res);
     return res;
   };
@@ -73,12 +125,26 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
     path: string,
     init: RequestInit,
     schema: { parse(v: unknown): T },
+    idleMs?: number,
   ): Promise<T> => {
-    const res = await call(path, init);
+    const w = watch(idleMs, init.signal);
     try {
-      return schema.parse(await res.json());
-    } catch {
-      throw new ApiRequestError("internal", "The server sent a response we could not read.", true);
+      const res = await call(path, init, w);
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch (e) {
+        if (w.timedOut()) throw tooSlow();
+        if (init.signal?.aborted) throw e;
+        throw new ApiRequestError("internal", "The server sent a response we could not read.", true);
+      }
+      try {
+        return schema.parse(body);
+      } catch {
+        throw new ApiRequestError("internal", "The server sent a response we could not read.", true);
+      }
+    } finally {
+      w.done();
     }
   };
 
@@ -96,12 +162,13 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
         `${API_ROUTES.speechToken}${languages?.length ? `?langs=${languages.map(encodeURIComponent).join(",")}` : ""}`,
         { method: "POST" },
         SpeechTokenResponseSchema,
+        REQUEST_IDLE_MS.token,
       ),
 
     async *analyse(request, signal) {
-      const res = await call(API_ROUTES.analyse, post(request, signal));
+      const res = await call(API_ROUTES.analyse, post(request, signal), undefined, OFFLINE_MESSAGE);
       let terminal = false;
-      for await (const line of readLines(res, signal)) {
+      for await (const line of readLines(res, watch(undefined, signal), OFFLINE_MESSAGE)) {
         let parsed: ReportEvent;
         try {
           parsed = ReportEventSchema.parse(JSON.parse(line));
@@ -121,61 +188,74 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
       form.set("file", prepared, prepared.name);
       form.set("sessionId", sessionId);
       form.set("level", level);
-      const { digest } = await json(API_ROUTES.material, { method: "POST", body: form }, MaterialResponseSchema);
+      const { digest } = await json(API_ROUTES.material, { method: "POST", body: form }, MaterialResponseSchema, REQUEST_IDLE_MS.upload);
       return digest;
     },
 
     async attachLinkMaterial(url, sessionId, level) {
-      const { digest } = await json(API_ROUTES.materialLink, post({ url, sessionId, level }), MaterialResponseSchema);
+      const { digest } = await json(API_ROUTES.materialLink, post({ url, sessionId, level }), MaterialResponseSchema, REQUEST_IDLE_MS.model);
       return digest;
     },
 
-    recapSpeech: (request, signal) => json(API_ROUTES.recapSpeech, post(request, signal), RecapSpeechResponseSchema),
-    checkPractice: (request, signal) => json(API_ROUTES.practiceCheck, post(request, signal), PracticeCheckResponseSchema),
-    learnMemory: (request, signal) => json(API_ROUTES.memoryLearn, post(request, signal), LearnMemoryResponseSchema),
+    recapSpeech: (request, signal) => json(API_ROUTES.recapSpeech, post(request, signal), RecapSpeechResponseSchema, REQUEST_IDLE_MS.model),
+    checkPractice: (request, signal) => json(API_ROUTES.practiceCheck, post(request, signal), PracticeCheckResponseSchema, REQUEST_IDLE_MS.model),
+    learnMemory: (request, signal) => json(API_ROUTES.memoryLearn, post(request, signal), LearnMemoryResponseSchema, REQUEST_IDLE_MS.model),
 
     async *tutor(request, signal) {
-      const res = await call(API_ROUTES.tutor, post(request, signal));
-      let terminal = false;
-      for await (const line of readLines(res, signal, TUTOR_DROPPED)) {
-        let parsed: TutorEvent;
-        try {
-          parsed = TutorEventSchema.parse(JSON.parse(line));
-        } catch {
-          throw new ApiRequestError("analysis_failed", "Rewise's answer came back garbled. Try again.", true);
-        }
-        if (parsed.type === "done" || parsed.type === "error") terminal = true;
-        yield parsed;
-        if (terminal) return;
+      const w = watch(REQUEST_IDLE_MS.model, signal);
+      try {
+        yield* tutorEvents(await call(API_ROUTES.tutor, post(request, signal), w), w, signal);
+      } finally {
+        w.done();
       }
-      if (!terminal) throw new ApiRequestError("upstream_unavailable", TUTOR_DROPPED, true);
     },
 
     async *streamResource(request, signal) {
-      const res = await call(API_ROUTES.resource, post(request, signal));
-      if (!res.body) {
-        yield await res.text();
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
+      const w = watch(REQUEST_IDLE_MS.model, signal);
       try {
-        for (;;) {
-          const { done, value } = await reader.read().catch((e: unknown) => {
-            if (signal?.aborted) throw e;
-            throw new ApiRequestError("upstream_unavailable", "The connection dropped. Try again.", true);
-          });
-          if (done) break;
-          const text = decoder.decode(value, { stream: true });
-          if (text) yield text;
+        const res = await call(API_ROUTES.resource, post(request, signal), w);
+        if (!res.body) {
+          yield await res.text();
+          return;
         }
-        const tail = decoder.decode();
-        if (tail) yield tail;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read().catch((e: unknown) => {
+              if (w.timedOut()) throw tooSlow();
+              if (signal?.aborted) throw e;
+              throw new ApiRequestError("upstream_unavailable", "The connection dropped. Try again.", true);
+            });
+            w.touch();
+            if (done) break;
+            const text = decoder.decode(value, { stream: true });
+            if (text) yield text;
+          }
+          const tail = decoder.decode();
+          if (tail) yield tail;
+        } finally {
+          reader.releaseLock();
+        }
       } finally {
-        reader.releaseLock();
+        w.done();
       }
     },
   };
+
+  async function* tutorEvents(res: Response, w: Watch, signal?: AbortSignal): AsyncGenerator<TutorEvent> {
+    for await (const line of readLines(res, w, TUTOR_DROPPED, signal)) {
+      let parsed: TutorEvent;
+      try {
+        parsed = TutorEventSchema.parse(JSON.parse(line));
+      } catch {
+        throw new ApiRequestError("analysis_failed", "Rewise's answer came back garbled. Try again.", true);
+      }
+      yield parsed;
+      if (parsed.type === "done" || parsed.type === "error") return;
+    }
+    throw new ApiRequestError("upstream_unavailable", TUTOR_DROPPED, true);
+  }
 }
 
 async function errorFromResponse(res: Response): Promise<ApiRequestError> {
@@ -195,8 +275,8 @@ async function errorFromResponse(res: Response): Promise<ApiRequestError> {
   );
 }
 
-/** Yields non-empty NDJSON lines, correct across arbitrary chunk boundaries. */
-async function* readLines(res: Response, signal?: AbortSignal, dropped: string = OFFLINE_MESSAGE): AsyncGenerator<string> {
+/** Yields non-empty NDJSON lines, correct across arbitrary chunk boundaries. `signal` is the caller's own. */
+async function* readLines(res: Response, w: Watch, dropped: string, signal: AbortSignal | undefined = w.signal): AsyncGenerator<string> {
   if (!res.body) throw new ApiRequestError("analysis_failed", "The report stream was empty.", true);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -204,9 +284,11 @@ async function* readLines(res: Response, signal?: AbortSignal, dropped: string =
   try {
     for (;;) {
       const { done, value } = await reader.read().catch((e: unknown) => {
+        if (w.timedOut()) throw tooSlow();
         if (signal?.aborted) throw e;
         throw new ApiRequestError("upstream_unavailable", dropped, true);
       });
+      w.touch();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let nl = buffer.indexOf("\n");

@@ -8,12 +8,15 @@ import {
 import { ApiErrorSchema } from "@shared/api";
 import { SyllabusResponseSchema } from "@shared/syllabus";
 import type { Report } from "@shared/report";
-import { createApp } from "../app";
+import { createApp as createRealApp, type AppOptions } from "../app";
 import type { Env } from "../env";
 import { curriculumPrompt } from "../syllabus/context";
 import { mockSyllabus } from "../syllabus/fixtures";
 import { hashPassword, verifyPassword } from "./crypto";
 import { createMemoryStore, readLanguages, type AccountStore } from "./store";
+
+/** Mock mode without its simulated model latency: these tests check what is sent, not how it is paced. */
+const createApp = (options: AppOptions = {}) => createRealApp({ fakeLlmDelayMs: 0, ...options });
 
 const ORIGIN = "http://localhost";
 const MOCK: Env = { FORCE_MOCK: "1" };
@@ -340,13 +343,19 @@ describe("Google", () => {
     expect(await store.listOAuth(user!.id)).toEqual(["google"]);
   });
 
-  it("a verified Google email joins the existing password account", async () => {
+  it("a verified Google email joins the existing password account, and whoever set that password is locked out", async () => {
     const { app, store } = setup({ fetch: provider({ sub: "g-2", email: "a@b.co", email_verified: true, name: "A" }) });
-    await client(app).send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
+    // Email sign-up proves nothing: this could be someone else who registered the owner's address first.
+    const squatter = client(app);
+    await squatter.send("POST", "/api/auth/signup", { name: "M", email: "a@b.co", password: "longenough" });
     const { callback } = await signInWith(app, "google");
     expect(callback.headers.get("location")).toBe("/?signin=ok");
     const user = await store.findUserByEmail("a@b.co");
     expect(await store.listOAuth(user!.id)).toEqual(["google"]);
+    expect(user).toMatchObject({ emailVerified: true, passwordHash: null });
+    expect(await (await squatter.send("GET", "/api/auth/session")).json()).toEqual({ session: null });
+    const login = await client(app).send("POST", "/api/auth/login", { email: "a@b.co", password: "longenough" });
+    expect(login.status).toBe(401);
   });
 
   it("an unverified Google email never takes over an existing account", async () => {

@@ -32,11 +32,17 @@ async function applyRemote(local: MemoryRepository, owner: string, remote: Synce
   writeStamp(owner, remote.updatedAt);
 }
 
+const snapshot = async (local: MemoryRepository, owner: string): Promise<string> =>
+  JSON.stringify(await Promise.all([local.listMemories(owner), local.getMemoryPrefs(owner)]));
+
 /** At launch: take the account's notes when they are newer than this phone's last sync. Never rejects. */
 export async function pullMemory(local: MemoryRepository, owner: string, api: AccountApi): Promise<void> {
   try {
+    const before = await snapshot(local, owner);
     const remote = await api.getMemory();
-    if (remote && remote.updatedAt > readStamp(owner)) await applyRemote(local, owner, remote);
+    // Launch stops waiting on a slow connection (main.tsx): a note the student changed meanwhile is not overwritten
+    // (its push sends it up shortly after).
+    if (remote && remote.updatedAt > readStamp(owner) && (await snapshot(local, owner)) === before) await applyRemote(local, owner, remote);
   } catch {
     /* offline: the phone's copy stands */
   }

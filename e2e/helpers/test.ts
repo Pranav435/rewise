@@ -89,3 +89,10 @@ export { expect };
 /** Skip reason when the probe finds a frozen WebAudio clock (seen on a Mac whose Core Audio stopped responding). */
 export const AUDIO_CLOCK_DEAD =
   "This machine's audio system is not rendering (AudioContext.currentTime stays 0), so no AudioWorklet can run. On macOS, restart Core Audio (sudo killall coreaudiod) or the Mac, then rerun.";
+
+/**
+ * For a test whose outcome does not depend on the browser engine (an HTTP check, app logic, plumbing): it runs on
+ * Pixel (Chromium) only. Anything with a WebKit risk (layout, the back gesture, IndexedDB and reloads, focus, sheets,
+ * audio, cookies) runs on both phones and must not carry this tag. playwright.config.ts leaves it out of iphone-webkit.
+ */
+export const ONE_BROWSER = { tag: "@one-browser" };

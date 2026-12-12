@@ -65,6 +65,19 @@ describe("library sync at launch", () => {
     expect(pushed).toEqual([]);
   });
 
+  it("a slow account never overwrites what the student organised while it answered", async () => {
+    await repo.saveLibrary(OWNER, lib(100, "Old name"));
+    remote = lib(500, "From the laptop");
+    let answer!: () => void;
+    const slow = { ...api, getLibrary: () => new Promise<SyncedLibrary | null>((r) => (answer = () => r(remote))) };
+    const done = reconcileLibrary(repo, OWNER, slow);
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    await repo.saveLibrary(OWNER, lib(600, "Renamed just now"));
+    answer();
+    await done;
+    expect(await repo.getLibrary(OWNER)).toEqual(lib(600, "Renamed just now"));
+  });
+
   it("offline, the phone's copy stands and nothing throws", async () => {
     offline = true;
     await repo.saveLibrary(OWNER, lib(200));

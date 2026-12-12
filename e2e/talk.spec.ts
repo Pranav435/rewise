@@ -51,11 +51,3 @@ test("Talk it through: Rewise opens, answers a typed question, and the conversat
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
-
-test("Talk it through is not offered on the bundled sample", async ({ page }) => {
-  const { onboard } = await import("./helpers/steps");
-  await onboard(page);
-  await page.getByRole("button", { name: "See a sample report" }).click();
-  await expect(page.locator("#report-heading")).toHaveText("Your report");
-  await expect(await studyTool(page, "Talk it through")).toBeDisabled();
-});

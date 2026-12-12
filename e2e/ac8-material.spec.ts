@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib";
-import { expect, test } from "./helpers/test";
+import { expect, ONE_BROWSER, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
-import { onboard, openNewSession, startButton, startSession, stopSession, waitForReport } from "./helpers/steps";
+import { G11_LAST_LINE, onboard, openNewSession, peekUntil, startButton, startSession, stopSession, waitForReport } from "./helpers/steps";
 
 const PDF = "fixtures/material/elodea-lab-notes.pdf";
 const fileInput = (page: Page) => page.locator('input[type="file"]');
@@ -43,7 +43,7 @@ function makePng(w: number, h: number): Buffer {
   ]);
 }
 
-test("AC8a: PDF material reaches /api/analyse and is reflected in the report", async ({ page }) => {
+test("AC8a: PDF material reaches /api/analyse and is reflected in the report", ONE_BROWSER, async ({ page }) => {
   await onboard(page, "/?fixture=g11-elodea-material&speech=fast");
   await openNewSession(page);
   await fileInput(page).setInputFiles(PDF);
@@ -51,10 +51,7 @@ test("AC8a: PDF material reaches /api/analyse and is reflected in the report", a
   await expect(page.getByText("elodea-lab-notes.pdf").first()).toBeVisible();
 
   await startSession(page);
-  const toggle = page.getByRole("button", { name: "Peek" });
-  if (await toggle.isVisible()) await toggle.click();
-  await expect(page.locator("#peek-panel")).not.toBeEmpty({ timeout: 20_000 });
-  await page.waitForTimeout(3000); // let the fast fixture finish
+  await peekUntil(page, G11_LAST_LINE); // the whole fixture was heard
   const reqPromise = page.waitForRequest((r) => r.url().includes("/api/analyse") && r.method() === "POST");
   await stopSession(page);
   const body = (await reqPromise).postDataJSON() as { material: { kind: string; facts: unknown[] } | null };
@@ -112,5 +109,5 @@ test("AC8c: oversized PDF shows a plain error, no crash, Start still works", asy
   await expect(startButton(page)).toBeEnabled();
   await startSession(page);
   await stopSession(page);
-  await waitForReport(page, /./);
+  await waitForReport(page, /^(Your report|Not enough to assess yet)$/);
 });

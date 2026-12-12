@@ -1,7 +1,7 @@
-import { expect, test } from "./helpers/test";
+import { expect, ONE_BROWSER, test } from "./helpers/test";
 import { runSessionToReport } from "./helpers/steps";
 
-test("memory: after a session, What Rewise knows says how the student speaks and where it comes from", async ({ page }) => {
+test("memory: after a session, What Rewise knows says how the student speaks and where it comes from", ONE_BROWSER, async ({ page }) => {
   // Signed in: a guest has no memory. Fixture 1 is a Hindi-English mix; mock learning keeps its two notes.
   await runSessionToReport(page, "speech=fast", "account");
   const learned = page.getByRole("region", { name: "What Rewise learned" });

@@ -4,6 +4,7 @@ import { LlmError, type LlmClient, type LlmStructuredRequest, type LlmTextReques
 import { createFallbackLlm, PRIMARY_COOLDOWN_MS, type Breaker } from "./fallback";
 import { toJsonSchema } from "./json-schema";
 import { LlmUnavailableError } from "./workers-ai";
+import { MAX_NOTES_PDF_CHARS, notesPdfToText } from "./select";
 
 const Schema = z.object({ answer: z.string() });
 const ask: LlmStructuredRequest<{ answer: string }> = {
@@ -157,5 +158,23 @@ describe("fallback llm", () => {
     leave.abort();
     await expect(reading).rejects.toThrow();
     expect(backup.calls.stream).toBe(0);
+  });
+});
+
+describe("notes PDF to text", () => {
+  it("converts a document once for every backend and retry, holds it to ~20 pages, and retries a failed conversion", async () => {
+    let calls = 0;
+    let fail = true;
+    const toText = notesPdfToText(async () => {
+      calls++;
+      if (fail) throw new Error("converter down");
+      return "x".repeat(MAX_NOTES_PDF_CHARS + 500);
+    });
+    await expect(toText("PDF")).rejects.toThrow("converter down");
+    fail = false;
+    const [local, backup] = await Promise.all([toText("PDF"), toText("PDF")]);
+    expect(calls).toBe(2); // the failure was not kept; the two readers shared one conversion
+    expect(local).toHaveLength(MAX_NOTES_PDF_CHARS);
+    expect(backup).toBe(local);
   });
 });

@@ -34,6 +34,30 @@ export async function pdfToMarkdown(ai: AiBinding, base64: string): Promise<stri
   return out.data;
 }
 
+/**
+ * Notes' text sent to the model: about 20 pages of dense notes (MAX_PDF_PAGES). A PDF whose pages could not be counted
+ * gets past the page check, so its text is held to the same size here.
+ */
+export const MAX_NOTES_PDF_CHARS = 80_000;
+
+/**
+ * Notes' PDF to text once per request: the local model, Workers AI and a retry each ask for the same document. A
+ * failed conversion is not kept, so the next attempt tries again.
+ */
+export function notesPdfToText(convert: (base64: string) => Promise<string>): (base64: string) => Promise<string> {
+  let last: { base64: string; text: Promise<string> } | null = null;
+  return (base64) => {
+    if (last?.base64 === base64) return last.text;
+    const text = convert(base64).then((t) => (t.length > MAX_NOTES_PDF_CHARS ? t.slice(0, MAX_NOTES_PDF_CHARS) : t));
+    const entry = { base64, text };
+    last = entry;
+    text.catch(() => {
+      if (last === entry) last = null;
+    });
+    return text;
+  };
+}
+
 const set = (value: string | undefined): string | undefined => {
   const v = value?.trim();
   return v && !v.startsWith("your_") ? v : undefined;
@@ -43,13 +67,22 @@ const set = (value: string | undefined): string | undefined => {
  * FORCE_MOCK=1 -> mock. LOCAL_LLM_URL and LOCAL_LLM_TOKEN -> live on the Mac Studio's model, with Workers AI as the
  * backup when the binding is reachable. Else an AI binding (and no AI_OFFLINE=1) -> live on Workers AI; else mock.
  */
-export function resolveLlm(env: LlmEnv, options: { breaker?: Breaker; log?: (event: string, data: Record<string, string>) => void } = {}): {
+export function resolveLlm(
+  env: LlmEnv,
+  options: {
+    breaker?: Breaker;
+    log?: (event: string, data: Record<string, string>) => void;
+    /** Mock mode's simulated model latency per call. Default: the fake's own (a report streams in as it would live). */
+    fakeDelayMs?: number;
+  } = {},
+): {
   llm: LlmClient;
   mode: AnalysisMode;
 } {
-  if (env.FORCE_MOCK === "1") return { llm: createFakeLlm(), mode: "mock" };
+  const fake = () => createFakeLlm(options.fakeDelayMs === undefined ? {} : { delayMs: options.fakeDelayMs });
+  if (env.FORCE_MOCK === "1") return { llm: fake(), mode: "mock" };
   const ai = env.AI_OFFLINE === "1" ? undefined : env.AI;
-  const pdfToText = ai ? (base64: string) => pdfToMarkdown(ai, base64) : undefined;
+  const pdfToText = ai ? notesPdfToText((base64) => pdfToMarkdown(ai, base64)) : undefined;
   const workersAi = ai
     ? createWorkersAiLlm({
         transport: bindingTransport(ai),
@@ -81,5 +114,5 @@ export function resolveLlm(env: LlmEnv, options: { breaker?: Breaker; log?: (eve
       mode: "live",
     };
   }
-  return workersAi ? { llm: workersAi, mode: "live" } : { llm: createFakeLlm(), mode: "mock" };
+  return workersAi ? { llm: workersAi, mode: "live" } : { llm: fake(), mode: "mock" };
 }
