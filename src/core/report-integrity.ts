@@ -14,6 +14,9 @@ export function checkReportIntegrity(report: Report): string[] {
 
   for (const id of new Set(duplicates(report.topics.map((t) => t.id)))) problems.push(`duplicate topic id "${id}"`);
   for (const id of new Set(duplicates(report.doubts.map((d) => d.id)))) problems.push(`duplicate doubt id "${id}"`);
+  for (const t of report.unfinished ?? []) {
+    if (report.topics.some((x) => x.id === t.id)) problems.push(`topic "${t.id}" is both checked and unfinished`);
+  }
 
   for (const topic of report.topics) {
     const expected = computeMeter(topic.keyPoints);

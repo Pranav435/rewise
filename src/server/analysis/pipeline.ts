@@ -27,7 +27,7 @@ import type {
   ReportEvent,
   ResourceRequest,
 } from "@shared/api";
-import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS, RECAP_MAX_WORDS, RECAP_MIN_WORDS } from "@shared/config";
+import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS, RECAP_MAX_WORDS, RECAP_MIN_WORDS, REPORT_DEADLINE_MS } from "@shared/config";
 import { FIRST_LEARNED_KINDS, LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
 import type { Level } from "@shared/level";
 import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
@@ -85,6 +85,8 @@ export interface AnalysisDeps {
   concurrency?: number;
   /** Wait before the one retry (jittered ±25%). Default RETRY_DELAY_MS; tests pass 0. */
   retryDelayMs?: number;
+  /** How long a report may take (REPORT_DEADLINE_MS); tests pass less. */
+  deadlineMs?: number;
 }
 
 /** The syllabus lines for one pass, chosen by what that pass is about. */
@@ -98,6 +100,18 @@ export function curriculumFor(deps: AnalysisDeps, focus: string): CurriculumProm
  */
 export const RETRY_DELAY_MS = 2000;
 
+/**
+ * The report's time (REPORT_DEADLINE_MS), shared out: the outline is needed by OUTLINE_SHARE of it, so the topics have
+ * time after it even when it falls back to Workers AI. A retry, or a topic's second try for more key points, starts
+ * only with the time it needs still left; the first output stands otherwise.
+ */
+export const OUTLINE_SHARE = 0.7;
+const MIN_RETRY_MS = 20_000;
+const SECOND_TRY_MIN_MS = 30_000;
+const BUSY_MESSAGE = "Rewise is busy right now. Your session is saved: try again in a minute.";
+
+const timeLeft = (deadlineAt: number | undefined): number => (deadlineAt === undefined ? Infinity : deadlineAt - now());
+
 export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try asking it again in your next session.";
 const MORE_KEY_POINTS = "Return at least 3 key points.";
 const MAX_TOPICS = 6;
@@ -110,6 +124,12 @@ const wordCount = (text: string): number => text.trim().split(/\s+/).filter(Bool
 const analysisFailed = (): ReportEvent => ({
   type: "error",
   error: { error: "analysis_failed", message: "The analysis did not finish. Try again.", retryable: true },
+});
+
+/** The deadline came before anything could be shown: the session stays saved for another try. */
+const analysisBusy = (): ReportEvent => ({
+  type: "error",
+  error: { error: "upstream_unavailable", message: BUSY_MESSAGE, retryable: true },
 });
 
 // ------------------------------------------------------------------ LLM calls
@@ -137,12 +157,15 @@ export function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** One retry on a retryable LlmError, after a short jittered pause. `call` is told whether it is the retry. */
-async function withRetry<T>(call: (retry: boolean) => Promise<T>, delayMs: number, signal?: AbortSignal): Promise<T> {
+/**
+ * One retry on a retryable LlmError, after a short jittered pause, if the deadline leaves time for it. `call` is told
+ * whether it is the retry.
+ */
+async function withRetry<T>(call: (retry: boolean) => Promise<T>, delayMs: number, signal?: AbortSignal, deadlineAt?: number): Promise<T> {
   try {
     return await call(false);
   } catch (error) {
-    if (!(error instanceof LlmError) || !error.retryable || signal?.aborted) throw error;
+    if (!(error instanceof LlmError) || !error.retryable || signal?.aborted || timeLeft(deadlineAt) < MIN_RETRY_MS) throw error;
     await pause(delayMs * (0.75 + Math.random() * 0.5), signal);
     if (signal?.aborted) throw error;
     return call(true);
@@ -158,6 +181,7 @@ function structured<T>(
   maxTokens: number,
   signal?: AbortSignal,
   extra: LlmContent[] = [],
+  deadlineAt?: number,
 ): Promise<T> {
   return withRetry(
     (retry) =>
@@ -171,11 +195,13 @@ function structured<T>(
           effort,
           maxTokens,
           ...(retry ? { retry } : {}),
+          ...(deadlineAt === undefined ? {} : { deadlineAt }),
         },
         signal,
       ),
     deps.retryDelayMs ?? RETRY_DELAY_MS,
     signal,
+    deadlineAt,
   );
 }
 
@@ -315,6 +341,7 @@ async function runTopic(
   language: LanguageProfile,
   deps: AnalysisDeps,
   signal: AbortSignal,
+  deadlineAt?: number,
 ): Promise<TopicResult> {
   const topicText = request.segments
     .filter((s) => outlineTopic.segmentIds.includes(s.id))
@@ -331,11 +358,11 @@ async function runTopic(
     student: request.student,
   });
   const call = (extra: LlmContent[] = []) =>
-    structured(deps, "topic", prompt, TopicOutputSchema, "medium", MAX_TOKENS.topic, signal, extra);
+    structured(deps, "topic", prompt, TopicOutputSchema, "medium", MAX_TOKENS.topic, signal, extra, deadlineAt);
 
   let output = await call();
   let retried = false;
-  if (output.keyPoints.length < KEY_POINTS_TARGET_MIN) {
+  if (output.keyPoints.length < KEY_POINTS_TARGET_MIN && timeLeft(deadlineAt) >= SECOND_TRY_MIN_MS) {
     retried = true;
     try {
       const again = await call([{ type: "text", text: MORE_KEY_POINTS }]);
@@ -367,10 +394,11 @@ async function runDoubts(
   language: LanguageProfile,
   deps: AnalysisDeps,
   signal: AbortSignal,
+  deadlineAt?: number,
 ): Promise<Doubt[]> {
   const answers = new Map<string, string>();
   let pending = doubts;
-  for (let attempt = 0; attempt < 2 && pending.length > 0; attempt++) {
+  for (let attempt = 0; attempt < 2 && pending.length > 0 && (attempt === 0 || timeLeft(deadlineAt) >= SECOND_TRY_MIN_MS); attempt++) {
     const out = await structured(
       deps,
       "doubts",
@@ -387,6 +415,8 @@ async function runDoubts(
       "low",
       MAX_TOKENS.doubts,
       signal,
+      [],
+      deadlineAt,
     );
     for (const a of out.answers) {
       if (a.answer.trim() && pending.some((d) => d.id === a.doubtId)) answers.set(a.doubtId, a.answer.trim());
@@ -412,6 +442,14 @@ export async function* analyseSession(
   const onAbort = () => internal.abort();
   if (signal?.aborted) return;
   signal?.addEventListener("abort", onAbort, { once: true });
+  // Past the deadline every call stops, and what is done is the report.
+  const deadlineMs = deps.deadlineMs ?? REPORT_DEADLINE_MS;
+  const deadlineAt = started + deadlineMs;
+  let timedOut = false;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    internal.abort();
+  }, deadlineMs);
 
   try {
     // ---- 1. outline (or the insufficient shortcut)
@@ -446,10 +484,12 @@ export async function* analyseSession(
           "low",
           MAX_TOKENS.outline,
           internal.signal,
+          [],
+          started + deadlineMs * OUTLINE_SHARE,
         );
       } catch (error) {
-        log("analysis.failed", { pass: "outline", ms: now() - t, reason: failureReason(error) });
-        if (!signal?.aborted) yield analysisFailed();
+        log("analysis.failed", { pass: "outline", ms: now() - t, reason: timedOut ? "deadline" : failureReason(error) });
+        if (!signal?.aborted) yield timedOut ? analysisBusy() : analysisFailed();
         return;
       }
       const known = new Set(request.segments.map((s) => s.id));
@@ -512,19 +552,21 @@ export async function* analyseSession(
     if (outlineDoubts.length > 0) {
       jobs.push(async () => {
         const t = now();
-        return { doubts: await runDoubts(request, outlineDoubts, language, deps, internal.signal), ms: now() - t };
+        return { doubts: await runDoubts(request, outlineDoubts, language, deps, internal.signal, deadlineAt), ms: now() - t };
       });
     }
     const titles = outlineTopics.map((t) => t.title);
     for (const topic of outlineTopics) {
       jobs.push(async () => ({
-        topic: await runTopic(request, topic, titles.filter((t) => t !== topic.title), joined, language, deps, internal.signal),
+        topic: await runTopic(request, topic, titles.filter((t) => t !== topic.title), joined, language, deps, internal.signal, deadlineAt),
       }));
     }
 
     const t2 = now();
     for await (const settled of pool(jobs, (deps.concurrency ?? 4) + (outlineDoubts.length > 0 ? 1 : 0))) {
       if (!settled.ok) {
+        // Past the deadline: the passes still out were stopped, and what is done is the report.
+        if (timedOut) break;
         internal.abort();
         log("analysis.failed", { pass: "topics", ms: now() - t2, reason: failureReason(settled.error) });
         if (!signal?.aborted) yield analysisFailed();
@@ -558,7 +600,18 @@ export async function* analyseSession(
 
     // ---- 3. assemble
     const topics = outlineTopics.map((t) => topicsById.get(t.id)).filter((t): t is Topic => t !== undefined);
-    const doubts = outlineDoubts.map((d) => doubtsById.get(d.id)).filter((d): d is Doubt => d !== undefined);
+    const unfinished = outlineTopics.filter((t) => !topicsById.has(t.id)).map(({ id, title }) => ({ id, title }));
+    if (timedOut) {
+      log("analysis.deadline", { topics: topics.length, of: outlineTopics.length, doubts: doubtsById.size, ms: now() - started });
+      // Nothing checked to show (as opposed to a session too short to judge): the session stays saved for another try.
+      if (topics.length === 0 && outlineTopics.length > 0) {
+        yield analysisBusy();
+        return;
+      }
+    }
+    const doubts = outlineDoubts
+      .map((d) => doubtsById.get(d.id) ?? (timedOut ? { ...d, answer: DOUBT_FALLBACK_ANSWER } : undefined))
+      .filter((d): d is Doubt => d !== undefined);
     const report: Report = {
       sessionId: request.sessionId,
       status: topics.length > 0 ? "complete" : "insufficient",
@@ -566,6 +619,7 @@ export async function* analyseSession(
       topics,
       doubts,
       gaps: request.gaps,
+      ...(timedOut && unfinished.length > 0 ? { unfinished } : {}),
     };
     const valid = ReportSchema.safeParse(report);
     const problems = valid.success ? checkReportIntegrity(report) : ["schema"];
@@ -580,6 +634,7 @@ export async function* analyseSession(
     log("analysis.done", { status: report.status, topics: topics.length, doubts: doubts.length, ...stats, ms: now() - started });
     yield { type: "done", report };
   } finally {
+    clearTimeout(deadline);
     signal?.removeEventListener("abort", onAbort);
     internal.abort();
   }

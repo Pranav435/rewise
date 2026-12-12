@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ReportEvent } from "@shared/api";
 import { ReportEventSchema } from "@shared/api";
 import { LlmError } from "@shared/llm";
 import type { Report } from "@shared/report";
 import { createFakeLlm } from "../llm/fake";
+import { BACKUP_RESERVE_MS, createFallbackLlm } from "../llm/fallback";
 import {
   collect,
   doneReport,
@@ -15,6 +16,7 @@ import {
 } from "./test-helpers";
 import {
   DOUBT_FALLBACK_ANSWER,
+  OUTLINE_SHARE,
   analyseSession,
   checkPracticeAnswer,
   countPdfPages,
@@ -24,8 +26,8 @@ import {
   streamResourceText,
   verdictFromNeeds,
 } from "./pipeline";
-import type { LlmClient } from "@shared/llm";
-import { EXAM_ANSWER_MAX_WORDS } from "@shared/config";
+import type { LlmClient, LlmStructuredRequest } from "@shared/llm";
+import { EXAM_ANSWER_MAX_WORDS, REPORT_DEADLINE_MS } from "@shared/config";
 
 /** The needs a model would give for `verdict`, so the verdict worked out from them is the same. */
 const needsFor = (verdict: unknown) =>
@@ -269,6 +271,112 @@ describe("pipeline rules", () => {
     });
     const events = await collect(analyseSession(requestFrom(segments), { llm, retryDelayMs: 0 }));
     expect(events.map((e) => e.type)).toEqual(["outline", "error"]);
+  });
+});
+
+describe("the report's deadline", () => {
+  const segs = segmentsFromLines([TEXT, "Respiration mein glucose todke energy banti hai. Doubt: ATP kya hai?"]);
+  const kp = { statement: "A fact.", importance: "core", source: "general", rationale: "r", verdict: "solid", evidence: "plant sunlight use karke CO2", correction: null, needs: needsFor("solid") };
+  const outline = {
+    topics: [
+      { id: "t1", title: "Photosynthesis", segmentIds: ["s0"] },
+      { id: "t2", title: "Respiration", segmentIds: ["s1"] },
+    ],
+    doubts: [{ id: "d1", question: "What is ATP?", quote: "Doubt: ATP kya hai?", topicId: "t2" }],
+  };
+  const HANG = Symbol("hang");
+
+  /** Answers from `script`, or never (until the call is stopped) when it returns HANG; records every request. */
+  function llmFor(script: (request: LlmStructuredRequest<unknown>) => unknown) {
+    const requests: Array<LlmStructuredRequest<unknown>> = [];
+    const llm: LlmClient = {
+      kind: "fake",
+      structured: async <T,>(request: LlmStructuredRequest<T>, signal?: AbortSignal): Promise<T> => {
+        requests.push(request as LlmStructuredRequest<unknown>);
+        const out = script(request as LlmStructuredRequest<unknown>);
+        if (out !== HANG) return request.schema.parse(out);
+        return new Promise<T>((_resolve, reject) => signal?.addEventListener("abort", () => reject(new LlmError("aborted", false))));
+      },
+      // eslint-disable-next-line require-yield -- unused here
+      async *streamText() {
+        throw new Error("unused");
+      },
+    };
+    return { llm, requests };
+  }
+
+  it("at the deadline the report is what is done: checked topics, the rest named, doubts with the fallback answer", async () => {
+    const { llm } = llmFor((req) => {
+      if (req.purpose === "outline") return outline;
+      if (req.purpose === "topic" && JSON.stringify(req.content).includes('Topic to check: \\"Photosynthesis\\"')) return { keyPoints: [kp, kp, kp] };
+      return HANG; // Respiration's pass and the doubts never come back
+    });
+    const events = await collect(analyseSession(requestFrom(segs), { llm, deadlineMs: 150 }));
+    expect(events.map((e) => e.type)).toEqual(["outline", "topic", "done"]);
+    const report = doneReport(events);
+    expect(report.status).toBe("complete");
+    expect(report.topics.map((t) => t.title)).toEqual(["Photosynthesis"]);
+    expect(report.unfinished).toEqual([{ id: "t2", title: "Respiration" }]);
+    expect(report.doubts).toEqual([expect.objectContaining({ id: "d1", answer: DOUBT_FALLBACK_ANSWER })]);
+  });
+
+  it("an outline not back by the deadline ends with a retryable error, the session kept for another try", async () => {
+    const { llm } = llmFor(() => HANG);
+    const events = await collect(analyseSession(requestFrom(segs), { llm, deadlineMs: 100 }));
+    expect(events).toEqual([
+      { type: "error", error: { error: "upstream_unavailable", message: expect.stringMatching(/busy.*saved/), retryable: true } },
+    ]);
+  });
+
+  it("every pass carries the deadline; the outline's leaves the topics time after it", async () => {
+    const { llm, requests } = llmFor((req) => (req.purpose === "outline" ? outline : req.purpose === "topic" ? { keyPoints: [kp, kp, kp] } : { answers: [{ doubtId: "d1", answer: "Energy." }] }));
+    const before = Date.now();
+    doneReport(await collect(analyseSession(requestFrom(segs), { llm })));
+    const at = (purpose: string) => requests.find((r) => r.purpose === purpose)!.deadlineAt!;
+    expect(at("topic") - before).toBeGreaterThanOrEqual(REPORT_DEADLINE_MS - 1000);
+    expect(at("topic") - before).toBeLessThanOrEqual(REPORT_DEADLINE_MS + 1000);
+    expect(at("doubts")).toBe(at("topic"));
+    expect(at("topic") - at("outline")).toBeGreaterThan(REPORT_DEADLINE_MS * 0.25);
+  });
+
+  it("a hung local model costs a report the outline's share of the deadline, once: the rest goes to Workers AI", async () => {
+    vi.useFakeTimers();
+    try {
+      const hung: LlmClient = {
+        kind: "local",
+        structured: (_request, signal) => new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new LlmError("aborted", false)))),
+        // eslint-disable-next-line require-yield -- unused here
+        async *streamText() {
+          throw new Error("unused");
+        },
+      };
+      const llm = createFallbackLlm(hung, createFakeLlm({ delayMs: 0 }), { breaker: { openUntil: 0 } });
+      const fixture = await loadJson<SegmentFixture>("fixtures/segments/g01-photosynthesis.json");
+      const started = Date.now();
+      let finishedAt = 0;
+      const run = collect(analyseSession(requestFrom(fixture.segments), { llm })).then((events) => ((finishedAt = Date.now()), events));
+      await vi.advanceTimersByTimeAsync(REPORT_DEADLINE_MS);
+      const report = doneReport(await run);
+      expect(report.status).toBe("complete");
+      expect(report.unfinished).toBeUndefined();
+      // The outline waited its budget on the Studio (about 30 s); the topic and doubt went straight to the backup.
+      expect(finishedAt - started).toBeLessThanOrEqual(REPORT_DEADLINE_MS * OUTLINE_SHARE - BACKUP_RESERVE_MS + 1000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("with the deadline near, a topic keeps its first output rather than asking again for more key points", async () => {
+    let topicCalls = 0;
+    const { llm } = llmFor((req) => {
+      if (req.purpose === "outline") return { topics: [outline.topics[0]], doubts: [] };
+      topicCalls++;
+      return { keyPoints: [kp] }; // fewer than 3: with time, it would be asked once more
+    });
+    const report = doneReport(await collect(analyseSession(requestFrom(segs), { llm, deadlineMs: 20_000 })));
+    expect(topicCalls).toBe(1);
+    expect(report.topics[0]!.keyPoints).toHaveLength(1);
+    expect(report.unfinished).toBeUndefined();
   });
 });
 

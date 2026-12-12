@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { LlmError, type LlmClient, type LlmStructuredRequest, type LlmTextRequest } from "@shared/llm";
-import { createFallbackLlm, PRIMARY_COOLDOWN_MS, type Breaker } from "./fallback";
+import { BACKUP_RESERVE_MS, createFallbackLlm, MIN_PRIMARY_MS, PRIMARY_COOLDOWN_MS, SLOW_IS_DOWN_MS, type Breaker } from "./fallback";
 import { toJsonSchema } from "./json-schema";
 import { LlmUnavailableError } from "./workers-ai";
 import { MAX_NOTES_PDF_CHARS, notesPdfToText } from "./select";
@@ -176,5 +176,63 @@ describe("notes PDF to text", () => {
     expect(calls).toBe(2); // the failure was not kept; the two readers shared one conversion
     expect(local).toHaveLength(MAX_NOTES_PDF_CHARS);
     expect(backup).toBe(local);
+  });
+});
+
+describe("a call with a deadline (a report's passes)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A primary that never answers (a hung Studio) until it is given up on. */
+  function hung() {
+    const calls = { structured: 0 };
+    const llm: LlmClient = {
+      kind: "local",
+      structured: (_request, signal) => {
+        calls.structured++;
+        return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new LlmError("aborted", false))));
+      },
+      // eslint-disable-next-line require-yield -- never used
+      async *streamText() {
+        throw new Error("unused");
+      },
+    };
+    return { llm, calls };
+  }
+
+  it("gives the primary only what leaves the backup time, then hands over; a short wait is busy, not down", async () => {
+    vi.useFakeTimers();
+    const local = hung();
+    const backup = client("backup");
+    const breaker: Breaker = { openUntil: 0 };
+    const llm = createFallbackLlm(local.llm, backup.llm, { breaker });
+    const budget = MIN_PRIMARY_MS + 2000;
+    const answer = llm.structured({ ...ask, deadlineAt: Date.now() + BACKUP_RESERVE_MS + budget });
+    await vi.advanceTimersByTimeAsync(budget - 1);
+    expect(backup.calls.structured).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await answer).toEqual({ answer: "backup" });
+    expect(breaker.openUntil).toBe(0); // a Studio busy with others is asked again next time
+  });
+
+  it("a primary that had long enough and still said nothing is skipped for the cooldown, like a dead one", async () => {
+    vi.useFakeTimers();
+    const local = hung();
+    const backup = client("backup");
+    const breaker: Breaker = { openUntil: 0 };
+    const llm = createFallbackLlm(local.llm, backup.llm, { breaker });
+    const answer = llm.structured({ ...ask, deadlineAt: Date.now() + BACKUP_RESERVE_MS + SLOW_IS_DOWN_MS });
+    await vi.advanceTimersByTimeAsync(SLOW_IS_DOWN_MS);
+    expect(await answer).toEqual({ answer: "backup" });
+    expect(breaker.openUntil).toBe(Date.now() + PRIMARY_COOLDOWN_MS);
+    await llm.structured({ ...ask, deadlineAt: Date.now() + 100_000 });
+    expect(local.calls.structured).toBe(1);
+  });
+
+  it("with too little time left, the primary is not asked at all", async () => {
+    const local = client("local");
+    const backup = client("backup");
+    const llm = createFallbackLlm(local.llm, backup.llm, { breaker: { openUntil: 0 } });
+    expect(await llm.structured({ ...ask, deadlineAt: Date.now() + BACKUP_RESERVE_MS + MIN_PRIMARY_MS - 1000 })).toEqual({ answer: "backup" });
+    expect(local.calls.structured).toBe(0);
   });
 });

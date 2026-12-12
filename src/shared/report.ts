@@ -85,6 +85,10 @@ export const GapSchema = z
   .refine((g) => g.toMs >= g.fromMs, { message: "gap toMs must be >= fromMs" });
 export type Gap = z.infer<typeof GapSchema>;
 
+/** A topic the analysis found but had no time to check: named on the report with a way to check again. */
+export const UnfinishedTopicSchema = z.object({ id: z.string().min(1), title: z.string().min(1) });
+export type UnfinishedTopic = z.infer<typeof UnfinishedTopicSchema>;
+
 export const REPORT_STATUSES = ["complete", "insufficient", "failed"] as const;
 export const ReportStatusSchema = z.enum(REPORT_STATUSES);
 export type ReportStatus = z.infer<typeof ReportStatusSchema>;
@@ -97,5 +101,10 @@ export const ReportSchema = z.object({
   doubts: z.array(DoubtSchema),
   /** Stretches where capture was interrupted (longer than the 30 s buffer). */
   gaps: z.array(GapSchema),
+  /**
+   * Topics found but not checked before the report's deadline (REPORT_DEADLINE_MS). Absent when every topic was
+   * checked, and from reports made before there was a deadline.
+   */
+  unfinished: z.array(UnfinishedTopicSchema).optional(),
 });
 export type Report = z.infer<typeof ReportSchema>;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { BAND_NAMES } from "@shared/meter";
 import { DEFAULT_LEVEL, type Level } from "@shared/level";
-import type { Doubt, Gap, KeyPoint, Topic, Verdict } from "@shared/report";
+import type { Doubt, Gap, KeyPoint, Topic, UnfinishedTopic, Verdict } from "@shared/report";
 import { joinTranscript } from "@shared/segment";
 import { languageProfile } from "../../core/language";
 import type { OutlineDoubt } from "@shared/api";
@@ -269,6 +269,27 @@ function ReportStats({ topics }: { topics: Topic[] }) {
 }
 
 /**
+ * Topics the report ran out of time to check (src/shared/config.ts REPORT_DEADLINE_MS): named, with a way to check the
+ * session again. The rest of the report stands meanwhile.
+ */
+function UnfinishedNote({ topics, onCheck }: { topics: readonly UnfinishedTopic[]; onCheck: () => void }) {
+  const one = topics.length === 1;
+  return (
+    <section className="card guest-card" aria-labelledby="unfinished-h">
+      <h2 id="unfinished-h">Not checked yet</h2>
+      <p className="small muted">
+        Rewise ran out of time before checking {one ? "this topic" : "these topics"}: {topics.map((t) => t.title).join(", ")}.
+      </p>
+      <div className="row">
+        <button type="button" className="btn btn--outline" onClick={onCheck}>
+          Check again
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/**
  * Without an account: this report is gone once Rewise closes. Signing in now keeps it: the account takes over this
  * phone's sessions when it signs in (src/client/session/engine.ts syncWithAccount).
  */
@@ -516,6 +537,10 @@ export default function ReportScreen() {
               <Skeleton kind="topic" />
             </section>
           ),
+        )}
+
+        {complete && report?.unfinished && report.unfinished.length > 0 && (
+          <UnfinishedNote topics={report.unfinished} onCheck={() => controller.dispatch({ type: "REANALYSE" })} />
         )}
 
         <Gaps gaps={gaps} />

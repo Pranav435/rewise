@@ -6,7 +6,7 @@
  * thing runs in node with fakes.
  */
 import type { AnalyseRequest, ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent, TutorRequest } from "@shared/api";
-import { DOUBT_VIBRATE_MS, NO_VOICE_VIBRATE, TALK_MAX_TURNS_SENT, TALK_TRANSCRIPT_WORDS, TALK_TURN_MAX_CHARS } from "@shared/config";
+import { DOUBT_VIBRATE_MS, NO_VOICE_VIBRATE, REPORT_DEADLINE_MS, TALK_MAX_TURNS_SENT, TALK_TRANSCRIPT_WORDS, TALK_TURN_MAX_CHARS } from "@shared/config";
 import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
 import type { MaterialAttachState, RecapVoice, SessionController, TalkListener, TalkListenOptions, TalkTurnRequest } from "@shared/controller";
 import { keepNewestTurns, type Conversation } from "@shared/talk";
@@ -147,7 +147,12 @@ const SAMPLE_CHUNK_DELAY_MS = 25;
 const MIN_GAP_MS = 1000;
 const MAX_PENDING_FRAMES = 300;
 const CONFIG_TIMEOUT_MS = 3000;
-const ANALYSIS_IDLE_MS = 120_000;
+/**
+ * The server ends every report by its deadline (REPORT_DEADLINE_MS), with what is done: a report stream quiet for
+ * longer than that, and some slack, has lost its connection. Never less than the deadline, or the phone would give up
+ * on a report the server is about to finish.
+ */
+export const ANALYSIS_IDLE_MS = REPORT_DEADLINE_MS + 20_000;
 const FRAME_MS = 100;
 /** No audio frame this long after Start/Resume means capture never came up: treat it as an interruption. */
 const CAPTURE_START_TIMEOUT_MS = 3000;

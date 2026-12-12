@@ -8,14 +8,31 @@
  * written its first word in time: the Studio is shared, and a conversation cannot wait 10 to 20 s on its queue
  * (measured 2026-12-12).
  *
- * When the primary cannot be reached (LlmUnavailableError), it is skipped for `cooldownMs`, so a session does not
- * wait on a dead tunnel call after call. The state lives in the `breaker` the caller passes: one per Worker
+ * A structured call with a deadline (`deadlineAt`, a report's passes) gives the primary only the time that leaves the
+ * backup BACKUP_RESERVE_MS, and skips it when that is under MIN_PRIMARY_MS.
+ *
+ * When the primary cannot be reached (LlmUnavailableError), or a deadline call gave it SLOW_IS_DOWN_MS or more without
+ * an answer, it is skipped for `cooldownMs`, so a session does not wait on a dead or hung tunnel call after call. The state lives in the `breaker` the caller passes: one per Worker
  * isolate in production (module scope in select.ts), one per test.
  */
 import { LlmError, type LlmClient, type LlmStructuredRequest, type LlmTextRequest } from "@shared/llm";
 import { LlmUnavailableError } from "./workers-ai";
 
 export const PRIMARY_COOLDOWN_MS = 60_000;
+
+/**
+ * A call with a deadline (`deadlineAt`, a report's passes) leaves the backup this long: Workers AI answers a topic pass
+ * in 10 to 30 s. The primary gets what is left before that, and is not asked at all with less than MIN_PRIMARY_MS.
+ */
+export const BACKUP_RESERVE_MS = 40_000;
+export const MIN_PRIMARY_MS = 10_000;
+/**
+ * A primary that had at least this long for a structured call and still had not answered is treated as down for the
+ * cooldown, as an unreachable one is: a hung Studio would otherwise cost every pass of every report its whole budget.
+ * Under the outline's budget (about 30 s: src/server/analysis/pipeline.ts OUTLINE_SHARE), so a Studio that cannot
+ * answer the outline is skipped for the topics that follow.
+ */
+export const SLOW_IS_DOWN_MS = 25_000;
 
 export interface Breaker {
   /** Time until which the primary is skipped (epoch ms). */
@@ -53,11 +70,36 @@ export function createFallbackLlm(primary: LlmClient, backup: LlmClient, options
         options.onFallback?.(request.purpose, "primary cooling down");
         return backup.structured(request, signal);
       }
-      try {
-        return await primary.structured(request, signal);
-      } catch (error) {
-        if (!moveOn(request.purpose, error, signal)) throw error;
+      const budget = request.deadlineAt === undefined ? null : request.deadlineAt - now() - BACKUP_RESERVE_MS;
+      if (budget !== null && budget < MIN_PRIMARY_MS) {
+        options.onFallback?.(request.purpose, "no time for the primary");
         return backup.structured(request, signal);
+      }
+      // The primary is given up on at its budget, so the backup still has time before the deadline.
+      const own = new AbortController();
+      const forward = () => own.abort();
+      if (signal?.aborted) own.abort();
+      else signal?.addEventListener("abort", forward, { once: true });
+      let slow = false;
+      const timer =
+        budget === null
+          ? null
+          : setTimeout(() => {
+              slow = true;
+              own.abort();
+            }, budget);
+      try {
+        return await primary.structured(request, own.signal);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (slow) {
+          if (budget !== null && budget >= SLOW_IS_DOWN_MS) breaker.openUntil = now() + cooldownMs;
+          options.onFallback?.(request.purpose, "primary too slow for the deadline");
+        } else if (!moveOn(request.purpose, error, signal)) throw error;
+        return backup.structured(request, signal);
+      } finally {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", forward);
       }
     },
 

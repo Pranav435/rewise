@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api";
 import { ApiRequestError } from "../api/errors";
 import type { ReportEvent, TutorRequest } from "@shared/api";
-import { MAX_SESSION_MS, TALK_TRANSCRIPT_WORDS } from "@shared/config";
+import { MAX_SESSION_MS, REPORT_DEADLINE_MS, TALK_TRANSCRIPT_WORDS } from "@shared/config";
 import type { Conversation, TalkTurn } from "@shared/talk";
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
@@ -14,7 +14,7 @@ import { DEFAULT_SETTINGS, type SessionRecord } from "@shared/storage";
 import { DEVICE_OWNER } from "@shared/memory";
 import { createIdbRepository } from "../storage/idb";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
-import { createSessionController, SPEECH_STOP_LIMIT_MS, type EngineDeps } from "./engine";
+import { ANALYSIS_IDLE_MS, createSessionController, SPEECH_STOP_LIMIT_MS, type EngineDeps } from "./engine";
 
 const kp = { id: "k", statement: "s", importance: "core", verdict: "solid", evidence: "e", correction: null, source: "general" } as const;
 const makeReport = (sessionId: string, status: Report["status"] = "complete"): Report => ({
@@ -708,7 +708,7 @@ describe("session engine", () => {
     await until(async () => expect((await repo.getSession(id))?.level).toBe("class-7"));
   });
 
-  it("fails retryably when no analysis event arrives for 120 s", async () => {
+  it("fails retryably when the report stream goes quiet for longer than the server's deadline", async () => {
     h = setup({
       analyse: async function* () {
         yield { type: "outline", topics: [], doubts: [] } satisfies ReportEvent;
@@ -721,7 +721,8 @@ describe("session engine", () => {
     h.controller.stop();
     await until(() => expect(h.controller.getState().partial?.outline).not.toBeUndefined());
     await flush();
-    h.fire(120_000);
+    expect(ANALYSIS_IDLE_MS).toBeGreaterThan(REPORT_DEADLINE_MS);
+    h.fire(ANALYSIS_IDLE_MS);
     await h.waitStatus("failed");
     expect(h.controller.getState().error?.retryable).toBe(true);
   });

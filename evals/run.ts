@@ -110,7 +110,8 @@ async function runOne(fixture: GoldenFixture, llm: LlmClient): Promise<Outcome> 
   let error: string | null = null;
   try {
     const log = (event: string, data: Record<string, number | string | boolean>) => {
-      if (event === "analysis.failed") console.log(`  ${fixture.id}: ${event} ${JSON.stringify(data)}`);
+      // A report the deadline cut short (REPORT_DEADLINE_MS) scores lower for time, not for its verdicts: say so.
+      if (event === "analysis.failed" || event === "analysis.deadline") console.log(`  ${fixture.id}: ${event} ${JSON.stringify(data)}`);
       // Where a verdict came from: the needs overruling the model's own grade, and quotes the evidence check threw out.
       if (event === "topic.verdict_from_needs") {
         const key = `${data.model}->${data.needs}`;

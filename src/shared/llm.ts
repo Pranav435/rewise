@@ -35,6 +35,12 @@ export interface LlmStructuredRequest<T> {
    * on this retry and on every later re-run of the analysis.
    */
   retry?: boolean;
+  /**
+   * When the answer is needed by (epoch ms), for a call with a deadline (a report's passes). The fallback client gives
+   * its primary only the time that leaves the backup room to answer, and goes straight to the backup when too little
+   * is left. The caller's signal ends the call at the deadline itself.
+   */
+  deadlineAt?: number;
 }
 
 export interface LlmTextRequest {

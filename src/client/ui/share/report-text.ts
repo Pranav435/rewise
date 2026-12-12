@@ -52,6 +52,10 @@ export function reportToText(report: Report, opts: ReportTextOptions): string | 
     }
   }
 
+  if (report.unfinished?.length) {
+    lines.push("", `Not checked yet: ${report.unfinished.map((t) => oneLine(t.title)).join(", ")}.`);
+  }
+
   if (report.doubts.length > 0) {
     lines.push("", "Your doubts:");
     for (const d of report.doubts) {

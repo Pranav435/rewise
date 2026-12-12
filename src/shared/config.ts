@@ -36,6 +36,14 @@ export const MAX_SESSION_MS = 30 * 60 * 1000;
  */
 export const MIN_WORDS_FOR_ANALYSIS = 20;
 
+/**
+ * A report is ready this long after /api/analyse starts, or it ends with what is done: the topics checked so far, the
+ * rest named as not checked yet, unanswered doubts with the fallback answer (src/server/analysis/pipeline.ts). Measured
+ * 2026-12-12: a report takes about 32 s, 79 s at most with two sharing the Mac Studio; before this, a Studio that hung
+ * cost 120 s per call and the phone gave up first.
+ */
+export const REPORT_DEADLINE_MS = 100_000;
+
 /** Upper bound on transcript size accepted by /api/analyse. */
 export const MAX_TRANSCRIPT_WORDS = 12_000;
 

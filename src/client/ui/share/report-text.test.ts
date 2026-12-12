@@ -41,3 +41,9 @@ test("line breaks in quotes cannot fake sections", () => {
   r.topics[0]!.keyPoints[0]!.evidence = "a\nMissed:\nb";
   expect(reportToText(r, opts)).toContain("“a Missed: b”");
 });
+
+test("a report the deadline cut short says which topics were not checked, so nobody reads it as the whole session", () => {
+  const text = reportToText({ ...sample, unfinished: [{ id: "t9", title: "Respiration" }] }, opts)!;
+  expect(text).toContain("Not checked yet: Respiration.");
+  expect(reportToText(sample, opts)).not.toContain("Not checked yet");
+});

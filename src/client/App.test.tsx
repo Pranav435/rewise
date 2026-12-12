@@ -22,6 +22,25 @@ function setup(c: FakeController = createFakeController()) {
 }
 
 describe("report", () => {
+  test("a report the deadline cut short names the topics not checked yet, and Check again re-checks the session", async () => {
+    const user = userEvent.setup();
+    const partial: Report = { ...fixture, unfinished: [{ id: "t9", title: "Respiration" }] };
+    const { c } = setup(createFakeController({ status: "report", report: partial, sessionId: partial.sessionId }));
+    await screen.findByRole("meter");
+    const note = screen.getByRole("region", { name: "Not checked yet" });
+    expect(note).toHaveTextContent("Rewise ran out of time before checking this topic: Respiration.");
+    // What was checked is all there.
+    expect(screen.getByRole("heading", { level: 2, name: "Photosynthesis" })).toBeInTheDocument();
+    await user.click(within(note).getByRole("button", { name: "Check again" }));
+    expect(c.calls.dispatch).toContainEqual({ type: "REANALYSE" });
+  });
+
+  test("a report with every topic checked has no such note", async () => {
+    setup(createFakeController({ status: "report", report: fixture, sessionId: fixture.sessionId }));
+    await screen.findByRole("meter");
+    expect(screen.queryByRole("region", { name: "Not checked yet" })).toBeNull();
+  });
+
   test("fixture 1 shows the four call-outs, a logical heading order and a text-first meter", async () => {
     setup(createFakeController({ status: "report", report: fixture, sessionId: fixture.sessionId }));
     await screen.findByRole("meter");
