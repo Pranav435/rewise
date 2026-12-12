@@ -5,6 +5,8 @@
  *    live WebSocket at real time, report the transcript and the % of key terms found (AC3 needs >= 90%).
  *  - Workers AI: one tiny structured call over the REST API (AI_MODEL, else the default), with the wrangler login
  *    or CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN.
+ *  - Local model: with LOCAL_LLM_URL and LOCAL_LLM_TOKEN, the same structured call (JSON grammar, as in production)
+ *    and a short text stream through tools/local-llm-gateway.py, timed.
  * Exit 0 when every attempted check passes.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -107,6 +109,39 @@ async function checkWorkersAi(): Promise<Result> {
   return { name: "Workers AI", status: out.answer === 5 ? "passed" : "failed", detail: `${model} structured call returned ${JSON.stringify(out)} (${neurons.toFixed(1)} Neurons)` };
 }
 
+async function checkLocal(url: string, token: string): Promise<Result> {
+  const { createWorkersAiLlm, openAiTransport } = await import("../src/server/llm/workers-ai");
+  const { toJsonSchema } = await import("../src/server/llm/json-schema");
+  const { LOCAL_MODEL } = await import("../src/shared/config");
+  const model = envVar("LOCAL_LLM_MODEL") ?? LOCAL_MODEL;
+  const llm = createWorkersAiLlm({ kind: "local", grammar: true, transport: openAiTransport({ baseUrl: url, headers: { authorization: `Bearer ${token}` } }), model });
+  const schema = z.object({ answer: z.number() });
+  let t = Date.now();
+  const out = await llm.structured({
+    purpose: "smoke",
+    system: "Answer arithmetic through the schema.",
+    content: [{ type: "text", text: "What is 2+3?" }],
+    schema,
+    jsonSchema: toJsonSchema(schema),
+    effort: "low",
+    maxTokens: 2000,
+  });
+  const structuredMs = Date.now() - t;
+  t = Date.now();
+  let text = "";
+  let firstMs = 0;
+  for await (const d of llm.streamText({ purpose: "smoke", system: "Be brief.", content: [{ type: "text", text: "Name the gas plants give out in sunlight, in one sentence." }], effort: "low", maxTokens: 1000 })) {
+    if (!firstMs) firstMs = Date.now() - t;
+    text += d;
+  }
+  const ok = out.answer === 5 && /oxygen/i.test(text);
+  return {
+    name: "Local model",
+    status: ok ? "passed" : "failed",
+    detail: `structured ${JSON.stringify(out)} in ${(structuredMs / 1000).toFixed(1)} s; stream first word ${(firstMs / 1000).toFixed(1)} s, "${text.trim().slice(0, 80)}"`,
+  };
+}
+
 async function attempt(name: string, fn: () => Promise<Result>): Promise<Result> {
   try {
     return await fn();
@@ -120,6 +155,13 @@ async function main(): Promise<void> {
   const dg = envVar("DEEPGRAM_API_KEY");
   results.push(dg ? await attempt("Deepgram", () => checkDeepgram(dg)) : { name: "Deepgram", status: "skipped", detail: "DEEPGRAM_API_KEY not set" });
   results.push(await attempt("Workers AI", checkWorkersAi));
+  const localUrl = envVar("LOCAL_LLM_URL");
+  const localToken = envVar("LOCAL_LLM_TOKEN");
+  results.push(
+    localUrl && localToken && !localUrl.startsWith("your_") && !localToken.startsWith("your_")
+      ? await attempt("Local model", () => checkLocal(localUrl, localToken))
+      : { name: "Local model", status: "skipped", detail: "LOCAL_LLM_URL and LOCAL_LLM_TOKEN not set" },
+  );
 
   for (const r of results) console.log(`${r.status.toUpperCase().padEnd(7)} ${r.name}: ${r.detail}`);
   const ran = results.filter((r) => r.status !== "skipped");

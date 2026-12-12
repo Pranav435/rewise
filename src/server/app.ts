@@ -152,7 +152,7 @@ export function createApp(options: AppOptions = {}) {
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
 
   const analysisDeps = (env: Env): { deps: AnalysisDeps; mode: string } => {
-    const { llm, mode } = resolveLlm(env);
+    const { llm, mode } = resolveLlm(env, { log });
     return { deps: { llm, log }, mode };
   };
 
@@ -161,7 +161,7 @@ export function createApp(options: AppOptions = {}) {
     options.accountStore !== undefined ? options.accountStore : env.DB ? createD1Store(env.DB) : null;
 
   const syllabusDeps = (env: Env): SyllabusDeps => {
-    const { llm, mode } = resolveLlm(env);
+    const { llm, mode } = resolveLlm(env, { log });
     const ai = env.AI;
     return {
       store: accountStore(env),

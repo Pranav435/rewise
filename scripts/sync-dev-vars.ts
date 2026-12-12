@@ -13,6 +13,10 @@ import { hasCloudflareLogin } from "./cloudflare-login";
 const KEYS = [
   "DEEPGRAM_API_KEY",
   "AI_MODEL",
+  // The Mac Studio's model (src/server/llm/select.ts). Both set: reports use it, Workers AI is the backup.
+  "LOCAL_LLM_URL",
+  "LOCAL_LLM_TOKEN",
+  "LOCAL_LLM_MODEL",
   "FORCE_MOCK",
   "AI_OFFLINE",
   // Sign in with Google (src/server/accounts/oauth.ts). Blank: the button says it is not set up yet.

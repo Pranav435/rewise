@@ -44,7 +44,12 @@ npm run serve:https & npx cloudflared tunnel --url https://localhost:8787 --no-t
 
 ### Real reports
 
-Reports are written by Cloudflare Workers AI (`@cf/openai/gpt-oss-120b`; photos of notes go to `@cf/google/gemma-4-26b-a4b-it`, PDFs are turned into text with Workers AI's converter first). No key: the Worker uses its `AI` binding, and local runs use your `npx wrangler login`. Free allocation: 10,000 Neurons a day per Cloudflare account, which is about 30 to 40 reports (a report measured 230 to 330 Neurons). `AI_MODEL` picks another text model.
+Reports are written by a model on your own machine when `LOCAL_LLM_URL` and `LOCAL_LLM_TOKEN` are set, with Cloudflare Workers AI as the backup; otherwise by Workers AI alone.
+
+- **Local model (no daily limit).** Qwen 4 35B-A3B served by [MTPLX](https://github.com/youssofal/MTPLX) on a Mac Studio, reached through a Cloudflare Tunnel and `tools/local-llm-gateway.py` (a bearer secret, only chat completions, at most 6 calls at once). Every call goes there, photos of notes included; structured calls send their JSON Schema as `response_format`, which MTPLX enforces token by token. On the golden evals (2026-12-12) it agreed with 70 of 75 expected verdicts and passed the gate; `gpt-oss-120b` agreed with 67 and failed one source check. A call the machine cannot answer (asleep, offline, busy, or a bad reply) goes to Workers AI instead, and after the machine could not be reached at all it is skipped for a minute. Any OpenAI-compatible server works; `LOCAL_LLM_MODEL` names its model.
+- **Workers AI.** `@cf/openai/gpt-oss-120b`; photos of notes go to `@cf/google/gemma-4-26b-a4b-it`. No key: the Worker uses its `AI` binding, and local runs use your `npx wrangler login`. Free allocation: 10,000 Neurons a day per Cloudflare account, which is about 26 reports (a report measured 377 Neurons on 2026-12-12). `AI_MODEL` picks another text model.
+
+PDFs are turned into text with Workers AI's converter first, either way.
 
 Variables are copied into `.dev.vars` before every build (the local Worker reads the copy inside `dist/`), so set them in `.env` or on the command line of `npm run serve:https` / `npm run build`, not only on `npm run preview`.
 
@@ -55,7 +60,7 @@ Each provider is independent. A blank key never blocks anything; that provider r
 | Provider | Live when | Otherwise |
 |---|---|---|
 | Speech-to-text (Deepgram Nova-3 multilingual: English mixed with Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada) | `DEEPGRAM_API_KEY` is set | Fake speech replays fixture transcripts on a timer |
-| Report analysis (Workers AI, default `@cf/openai/gpt-oss-120b`) | The Worker has its `AI` binding (always, outside mock builds); locally, also a Cloudflare login (`npx wrangler login`) | Fixture reports for the bundled example, an honest demo report for anything else |
+| Report analysis (your own machine's model, Workers AI as backup; or Workers AI alone, default `@cf/openai/gpt-oss-120b`) | `LOCAL_LLM_URL` and `LOCAL_LLM_TOKEN` are set, or the Worker has its `AI` binding (always, outside mock builds; locally, also a Cloudflare login, `npx wrangler login`) | Fixture reports for the bundled example, an honest demo report for anything else |
 | Recap voice (Piper neural voices, run on the phone) | Always: no key; the phone downloads the voice once | The phone's own voice (speechSynthesis) when the phone cannot run it, Data Saver is on, or the download fails |
 
 The home screen says "Demo mode: speech is simulated" when speech is fake, and "Demo mode: reports are examples" when speech is live but reports are not.
@@ -83,6 +88,8 @@ Copy `.env.example` to `.env`. `.env` is git-ignored. `npm run dev` / `preview` 
 |---|---|---|
 | `DEEPGRAM_API_KEY` | Live transcription | https://console.deepgram.com/signup (free signup credit). Use a key with the Member role or higher so the server can mint short-lived browser tokens. |
 | `AI_MODEL` | Optional: the Workers AI text model. Default `@cf/openai/gpt-oss-120b` | https://developers.cloudflare.com/workers-ai/models/ |
+| `LOCAL_LLM_URL`, `LOCAL_LLM_TOKEN` | Optional: reports from your own machine's model, Workers AI as backup | The HTTPS address of `tools/local-llm-gateway.py` behind a Cloudflare Tunnel, ending in `/v1`, and the secret in its `secret` file. Set both as Wrangler secrets for a deploy |
+| `LOCAL_LLM_MODEL` | Optional: the local model's name in requests and logs. Default Qwen 4 35B-A3B (MTPLX) | — |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Optional, for `npm run eval` and `smoke:live` without a wrangler login | A Cloudflare API token with Workers AI access |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: Continue with Google | Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Authorised redirect URI: `<origin>/api/auth/oauth/google/callback` |
 | `FORCE_MOCK` | Tests: set to `1` to force every provider into mock mode | — |
@@ -108,6 +115,7 @@ npm run test:e2e       # Playwright: Pixel (Chromium, fake microphone fed from a
 npm run eval           # golden-transcript evals on real Workers AI (wrangler login); prints Neurons used
 npm run eval -- --only g01,g03     # a subset
 npm run eval -- --llm fake         # free plumbing check
+npm run eval -- --llm local        # the local model, over `ssh -O forward -L 18000:127.0.0.1:8000 <machine>` (EVAL_LOCAL_URL to change)
 npm run smoke:live     # one real check per provider whose key is present
 npm run check:secrets  # after a build: no key value or key variable name in dist/client, .env ignored by git
 npm run fixtures:audio # regenerate fixtures/audio/*.wav with macOS `say` (voice Rishi, en-IN)
@@ -126,6 +134,7 @@ npx wrangler login
 npx wrangler d1 create rewise
 npx wrangler secret put DEEPGRAM_API_KEY
 npx wrangler secret put GOOGLE_CLIENT_ID        # and GOOGLE_CLIENT_SECRET (optional: Google sign-in)
+npx wrangler secret put LOCAL_LLM_URL           # and LOCAL_LLM_TOKEN (optional: reports from your own machine)
 npm run build && npx wrangler deploy
 npm run deploy:dry     # validates the bundle without an account
 ```
@@ -135,8 +144,9 @@ npm run deploy:dry     # validates the bundle without an account
 - `src/shared/` contracts: report, session state machine, speech provider, storage, API, LLM seam, config constants
 - `src/core/` pure logic: meter and band, doubt detection, evidence check, language mix, memory (merging notes, matching topics)
 - `src/client/` React app: `account/` sign-in state, account API and memory sync, `ui/` screens (`ui/account/` sign-in, profile, settings), `session/` reducer, engine and memory, `capture/` microphone and AudioWorklet, `speech/` Deepgram and fake, `audio/` the recap players and `audio/piper/` the on-phone neural voice, `storage/` IndexedDB, `api/` typed client, `pwa/` service worker and install
-- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` Workers AI and fake adapters, `link/` guarded web-page and YouTube-caption reader, `accounts/` sign-in, sessions, profiles and synced reports (D1), `syllabus/` official syllabus sources, reader and prompt context
+- `src/server/` Worker: routes, `analysis/` pipeline and prompts, `llm/` chat-completions adapter (Workers AI or a local model), local-first fallback and fake, `link/` guarded web-page and YouTube-caption reader, `accounts/` sign-in, sessions, profiles and synced reports (D1), `syllabus/` official syllabus sources, reader and prompt context
 - `evals/` golden transcripts, scorer, runner
+- `tools/local-llm-gateway.py` the door between the Worker and a model on your own machine
 - `docs/SPEC.md` decisions and contracts, `docs/RUNLOG.md` build log, `docs/HANDOFF.md` screens, demo script, install steps and device checks, `GLOSSARY.md` vocabulary
 
 ## Privacy

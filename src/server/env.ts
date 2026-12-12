@@ -4,6 +4,14 @@ export interface Env {
   AI?: Ai;
   /** Optional. Overrides ANALYSIS_MODEL, e.g. @cf/google/gemma-4-26b-a4b-it. */
   AI_MODEL?: string;
+  /**
+   * The Mac Studio's model (src/server/llm/select.ts): its gateway's OpenAI-compatible base URL, ending in /v1, and
+   * the bearer secret it checks (wrangler secret). Both set: reports use it, with Workers AI as the backup.
+   */
+  LOCAL_LLM_URL?: string;
+  LOCAL_LLM_TOKEN?: string;
+  /** Optional. The local model's name in requests and logs (default LOCAL_MODEL). */
+  LOCAL_LLM_MODEL?: string;
   /** Per-IP limit on the analysis routes (wrangler.jsonc "ratelimits"). Absent in unit tests. */
   LLM_RATE_LIMIT?: RateLimit;
   /** Per-IP limit on Deepgram token minting. */

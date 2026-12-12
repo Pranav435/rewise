@@ -1,8 +1,11 @@
 /**
  * Golden eval runner.
- *   npm run eval [-- --only g01,g03] [--sample N] [--llm workers-ai|fake] [--concurrency 2]
+ *   npm run eval [-- --only g01,g03] [--sample N] [--llm workers-ai|local|fake] [--concurrency 2]
  * Default llm: workers-ai over the REST API, with CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN or the wrangler
  * login (scripts/cf-credentials.ts). AI_MODEL (env or .env) picks the text model, else ANALYSIS_MODEL.
+ * --llm local: any OpenAI-compatible server at EVAL_LOCAL_URL (default http://localhost:18000/v1, the Mac Studio's
+ * model over `ssh -O forward -L 18000:127.0.0.1:8000 studio`), model EVAL_LOCAL_MODEL or the server's first, with the
+ * JSON grammar as in production (EVAL_LOCAL_GRAMMAR=0: schema in the prompt only).
  * Prints the Neurons used, against the free 10,000 a day.
  * Exits 1 when the gate fails. Results (reports, scores, timings; no secrets) go to evals/results/.
  */
@@ -15,7 +18,7 @@ import { buildRequest, loadFixtures } from "./load";
 import { computeGate, scoreFixture, type FixtureScore } from "./score";
 import type { GoldenFixture } from "./types";
 
-type LlmChoice = "workers-ai" | "fake";
+type LlmChoice = "workers-ai" | "local" | "fake";
 
 function parseArgs(argv: string[]) {
   const out: { only?: string[]; sample?: number; llm?: LlmChoice; concurrency: number } = { concurrency: 2 };
@@ -26,7 +29,7 @@ function parseArgs(argv: string[]) {
     else if (a === "--sample") out.sample = Number(val());
     else if (a === "--llm") {
       const v = val();
-      if (v !== "workers-ai" && v !== "fake") throw new Error(`--llm must be workers-ai or fake (got "${v}")`);
+      if (v !== "workers-ai" && v !== "local" && v !== "fake") throw new Error(`--llm must be workers-ai, local or fake (got "${v}")`);
       out.llm = v;
     } else if (a === "--concurrency") out.concurrency = Math.max(1, Number(val()) || 1);
     else throw new Error(`unknown argument: ${a}`);
@@ -44,23 +47,35 @@ function readDotEnv(): Record<string, string> {
   return vars;
 }
 
-const usage = { calls: 0, neurons: 0 };
+const usage = { calls: 0, neurons: 0, promptTokens: 0, completionTokens: 0 };
 
 async function makeLlm(choice: LlmChoice, model: string | undefined): Promise<LlmClient> {
   if (choice === "fake") {
     const { createFakeLlm } = await import("../src/server/llm/fake");
     return createFakeLlm({ delayMs: 0 });
   }
+  const { createWorkersAiLlm, restTransport, openAiTransport } = await import("../src/server/llm/workers-ai");
+  const onUsage = (u: { neurons?: number; promptTokens?: number; completionTokens?: number }) => {
+    usage.calls++;
+    usage.neurons += u.neurons ?? 0;
+    usage.promptTokens += u.promptTokens ?? 0;
+    usage.completionTokens += u.completionTokens ?? 0;
+  };
+  if (choice === "local") {
+    const baseUrl = process.env.EVAL_LOCAL_URL || "http://localhost:18000/v1";
+    let localModel = process.env.EVAL_LOCAL_MODEL;
+    if (!localModel) {
+      const list = (await (await fetch(`${baseUrl}/models`)).json()) as { data?: Array<{ id?: string }> };
+      localModel = list.data?.[0]?.id;
+      if (!localModel) throw new Error(`no model listed at ${baseUrl}/models`);
+    }
+    console.log(`local model: ${localModel} at ${baseUrl}`);
+    const grammar = process.env.EVAL_LOCAL_GRAMMAR !== "0";
+    console.log(`structured output: ${grammar ? "response_format json_schema (grammar)" : "schema in the prompt only"}`);
+    return createWorkersAiLlm({ kind: "local", transport: openAiTransport({ baseUrl }), model: localModel, visionModel: localModel, grammar, onUsage });
+  }
   const { cloudflareCredentials } = await import("../scripts/cf-credentials");
-  const { createWorkersAiLlm, restTransport } = await import("../src/server/llm/workers-ai");
-  return createWorkersAiLlm({
-    transport: restTransport(cloudflareCredentials()),
-    ...(model ? { model } : {}),
-    onUsage: (u) => {
-      usage.calls++;
-      usage.neurons += u.neurons ?? 0;
-    },
-  });
+  return createWorkersAiLlm({ transport: restTransport(cloudflareCredentials()), ...(model ? { model } : {}), onUsage });
 }
 
 function pick(all: GoldenFixture[], only?: string[], sample?: number): GoldenFixture[] {
@@ -166,6 +181,11 @@ async function main(): Promise<void> {
   for (const c of gate.checks) console.log(`${mark(c.pass)} ${c.name}: ${c.detail}`);
   console.log(gate.pass ? "GATE PASSED" : "GATE FAILED");
   if (usage.calls > 0) {
+    const ms = outcomes.map((o) => o.ms).sort((a, b) => a - b);
+    const median = ms[Math.floor(ms.length / 2)]!;
+    console.log(`Time per report: median ${(median / 1000).toFixed(1)} s, max ${(ms[ms.length - 1]! / 1000).toFixed(1)} s; ${usage.calls} calls, ${usage.promptTokens} prompt + ${usage.completionTokens} completion tokens`);
+  }
+  if (usage.neurons > 0) {
     const perReport = usage.neurons / fixtures.length;
     console.log(`Neurons: ${usage.neurons.toFixed(0)} over ${usage.calls} calls, ${perReport.toFixed(0)} per report: about ${Math.floor(10_000 / perReport)} reports a day on the free 10,000`);
   }
@@ -178,6 +198,7 @@ async function main(): Promise<void> {
       {
         ranAt: new Date().toISOString(),
         llm: choice,
+        model: choice === "local" ? process.env.EVAL_LOCAL_MODEL ?? "local default" : (model ?? "default"),
         partial,
         fixtures: outcomes.map((o) => ({ id: o.fixture.id, ms: o.ms, error: o.error, report: o.report, score: o.score })),
         gate,

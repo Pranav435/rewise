@@ -1,8 +1,10 @@
 /**
  * Server-side LLM seam. Owned by the orchestrator.
  * Adapters (src/server/llm/):
- *   - workers-ai.ts: Cloudflare Workers AI chat completions (env.AI binding in the Worker, REST from Node scripts),
- *                    structured outputs, model = AI_MODEL or ANALYSIS_MODEL, images to VISION_MODEL.
+ *   - workers-ai.ts: OpenAI-style chat completions: Cloudflare Workers AI (env.AI binding in the Worker, REST from
+ *                    Node scripts) or the Mac Studio's local model (openAiTransport), structured outputs,
+ *                    model = AI_MODEL or ANALYSIS_MODEL, images to VISION_MODEL.
+ *   - fallback.ts:   the local model first, Workers AI when it cannot answer (select.ts, when LOCAL_LLM_URL is set).
  *   - fake.ts:       fixture responses, used in mock mode (FORCE_MOCK=1, or no AI binding).
  * The analysis pipeline depends only on this interface.
  */
@@ -48,7 +50,7 @@ export class LlmError extends Error {
 }
 
 export interface LlmClient {
-  readonly kind: "workers-ai" | "fake";
+  readonly kind: "workers-ai" | "local" | "fake";
   /** Resolves with schema-validated output or rejects with LlmError. */
   structured<T>(request: LlmStructuredRequest<T>, signal?: AbortSignal): Promise<T>;
   /** Yields text deltas. Throws LlmError on failure. */

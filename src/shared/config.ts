@@ -8,6 +8,13 @@ export const ANALYSIS_MODEL = "@cf/openai/gpt-oss-120b";
 /** Reads photos of notes (gpt-oss is text only). PDFs are converted to text with env.AI.toMarkdown instead. */
 export const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
+/**
+ * The Mac Studio's model (Qwen 4 35B-A3B on MTPLX, behind the rewise-llm gateway), used for every call, photos
+ * included, when LOCAL_LLM_URL and LOCAL_LLM_TOKEN are set; Workers AI is then the backup. LOCAL_LLM_MODEL overrides
+ * the name. Measured 2026-12-12 on the golden evals: see docs/RUNLOG.md.
+ */
+export const LOCAL_MODEL = "youssofal-qwen4-35b-a3b-mtplx-optimized-speed";
+
 /** Decision 12: 30-minute cap, enforced by the server and auto-stopped by the client. */
 export const MAX_SESSION_MS = 30 * 60 * 1000;
 

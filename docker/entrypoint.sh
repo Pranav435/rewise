@@ -6,7 +6,8 @@ set -eu
 # ("your_..._here") counts as not set, so `cp .env.example .env` still starts in demo mode instead of
 # calling Deepgram, Google or Cloudflare with a fake key.
 for name in DEEPGRAM_API_KEY AI_MODEL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
-            CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN FORCE_MOCK AI_OFFLINE; do
+            CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN FORCE_MOCK AI_OFFLINE \
+            LOCAL_LLM_URL LOCAL_LLM_TOKEN LOCAL_LLM_MODEL; do
   eval "value=\${$name:-}"
   case "$value" in
     ""|your_*) unset "$name" ;;

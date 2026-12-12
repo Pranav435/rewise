@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ANALYSIS_MODEL, VISION_MODEL } from "@shared/config";
+import { ANALYSIS_MODEL, LOCAL_MODEL, VISION_MODEL } from "@shared/config";
 import { LlmError } from "@shared/llm";
 import { toJsonSchema } from "./json-schema";
 import { pdfToMarkdown, resolveLlm } from "./select";
@@ -8,6 +8,8 @@ import {
   bindingTransport,
   createWorkersAiLlm,
   jsonObjectIn,
+  LlmUnavailableError,
+  openAiTransport,
   restTransport,
   workersAiError,
   type AiBinding,
@@ -228,6 +230,52 @@ describe("workers ai transports and errors", () => {
     expect((error as Error).message).not.toContain("photosynthesis");
   });
 
+  it("OpenAI-compatible: posts to <base>/chat/completions with the given headers and reasoning effort; HTTP errors are unavailability", async () => {
+    const calls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
+    let status = 200;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      if (status !== 200) return new Response("<html>error 1033</html>", { status });
+      return init?.body && String(init.body).includes('"stream":true')
+        ? new Response(sse([{ choices: [{ delta: { reasoning_content: "hmm" } }] }, { choices: [{ delta: { content: "Hi" }, finish_reason: "stop" }] }, "[DONE]"]))
+        : new Response(JSON.stringify(completion('{"answer":"a","n":1}')));
+    };
+    const llm = createWorkersAiLlm({
+      kind: "local",
+      model: LOCAL_MODEL,
+      transport: openAiTransport({ baseUrl: "https://llm.example/v1/", headers: { authorization: "Bearer s3cret" }, fetch: fetchImpl }),
+    });
+    expect(llm.kind).toBe("local");
+    expect(await llm.structured({ ...ask, effort: "medium" })).toEqual({ answer: "a", n: 1 });
+    expect(calls[0]!.url).toBe("https://llm.example/v1/chat/completions");
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer s3cret");
+    // A model outside @cf/ gets the effort too: the Studio's server would otherwise reason at high.
+    expect(calls[0]!.body).toMatchObject({ model: LOCAL_MODEL, reasoning_effort: "medium" });
+    expect(calls[0]!.body).not.toHaveProperty("response_format");
+    const grammar = createWorkersAiLlm({ kind: "local", grammar: true, transport: openAiTransport({ baseUrl: "https://llm.example/v1", fetch: fetchImpl }) });
+    await grammar.structured(ask);
+    expect(calls[1]!.body).toMatchObject({ response_format: { type: "json_schema", json_schema: { name: "output", schema: toJsonSchema(Schema), strict: true } } });
+    for await (const _ of grammar.streamText({ ...ask, effort: "low" })) void _;
+    expect(calls[2]!.body).not.toHaveProperty("response_format");
+    calls.length = 0;
+    const words: string[] = [];
+    for await (const d of llm.streamText({ ...ask, effort: "low" })) words.push(d);
+    expect(words).toEqual(["Hi"]);
+
+    // Down, busy or timed out: unavailable (the fallback skips the Studio for a while). Another 4xx: this request only.
+    for (const [code, unavailable] of [[530, true], [502, true], [503, true], [429, true], [401, false], [413, false]] as const) {
+      status = code;
+      const error = await llm.structured(ask).catch((e: unknown) => e);
+      expect(error instanceof LlmUnavailableError).toBe(unavailable);
+      expect(error).toMatchObject({ message: `local model error (HTTP ${code})`, retryable: unavailable });
+    }
+    status = 200;
+    const down: ChatTransport = { complete: () => Promise.reject(new TypeError("fetch failed")), stream: () => Promise.reject(new TypeError("fetch failed")) };
+    const error = await createWorkersAiLlm({ kind: "local", transport: down }).structured(ask).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(LlmUnavailableError);
+    expect(error).toMatchObject({ message: "connection to local model failed", retryable: true });
+  });
+
   it("binding: a non-stream reply to a stream request is a retryable failure", async () => {
     const ai: AiBinding = { run: async () => ({ not: "a stream" }), toMarkdown: async () => ({ format: "error" }) };
     const iter = createWorkersAiLlm({ transport: bindingTransport(ai) }).streamText({ ...ask, effort: "low" })[Symbol.asyncIterator]();
@@ -249,6 +297,30 @@ describe("provider selection and PDF conversion", () => {
     const live = resolveLlm({ AI: ai });
     expect(live.mode).toBe("live");
     expect(live.llm.kind).toBe("workers-ai");
+  });
+
+  it("the local model with both URL and token (placeholders count as unset), Workers AI as backup, alone when offline", async () => {
+    const local = { LOCAL_LLM_URL: "https://llm.example/v1", LOCAL_LLM_TOKEN: "s3cret" };
+    expect(resolveLlm({ AI: ai, LOCAL_LLM_URL: local.LOCAL_LLM_URL }).llm.kind).toBe("workers-ai");
+    expect(resolveLlm({ AI: ai, ...local, LOCAL_LLM_TOKEN: "your_local_llm_token_here" }).llm.kind).toBe("workers-ai");
+    expect(resolveLlm({ AI: ai, ...local, FORCE_MOCK: "1" }).mode).toBe("mock");
+    expect(resolveLlm({ AI: ai, ...local })).toMatchObject({ mode: "live", llm: { kind: "local" } });
+    // No Cloudflare login locally: the Studio's model alone still gives real reports.
+    expect(resolveLlm({ AI: ai, AI_OFFLINE: "1", ...local })).toMatchObject({ mode: "live", llm: { kind: "local" } });
+    expect(resolveLlm({ ...local })).toMatchObject({ mode: "live", llm: { kind: "local" } });
+
+    // The Studio unreachable: the call is answered by Workers AI, and logged.
+    const events: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response("tunnel down", { status: 530 });
+    try {
+      const backupAi: AiBinding = { ...ai, run: async () => completion('{"answer":"from workers ai","n":1}') };
+      const { llm } = resolveLlm({ AI: backupAi, ...local }, { breaker: { openUntil: 0 }, log: (event, data) => events.push(`${event} ${data.purpose} ${data.reason}`) });
+      expect(await llm.structured(ask)).toEqual({ answer: "from workers ai", n: 1 });
+      expect(events).toEqual(["llm.fallback p local model error (HTTP 530)"]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 
   it("converts PDF bytes with toMarkdown, and treats an error or empty result as unreadable", async () => {

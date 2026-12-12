@@ -5,8 +5,10 @@
  *   - binding: env.AI.run(model, body) inside the Worker. No key; bills the account's Neurons.
  *   - rest:    POST https://api.cloudflare.com/client/v4/accounts/{id}/ai/v1/chat/completions (Node: evals, smoke).
  * Structured calls: non-streaming. The JSON Schema goes in the system prompt and the reply is parsed and validated
- * with zod. Not response_format json_schema: under that grammar gpt-oss-120b sometimes emits whitespace until
- * max_tokens (measured 2026-11-29: 3 of 15 eval outlines, about 2 minutes and 575 Neurons each).
+ * with zod. Not response_format json_schema on Workers AI: under that grammar gpt-oss-120b sometimes emits whitespace
+ * until max_tokens (measured 2026-11-29: 3 of 15 eval outlines, about 2 minutes and 575 Neurons each). The local
+ * model does get it (`grammar: true`): MTPLX enforces it token by token (llguidance) after the model's reasoning, and
+ * without it Qwen answered a Hinglish doubts call in plain text 2 times in 6 (measured 2026-12-12).
  * Text calls: stream: true, OpenAI SSE chunks (choices[0].delta.content); reasoning deltas are never part of the answer.
  * Images go to the vision model; PDFs become text first through the caller's pdfToText (env.AI.toMarkdown).
  * Sources (read 2026-11-29): worker-configuration.d.ts (Ai.run, ChatCompletionsInput, gpt-oss-120b inputs),
@@ -17,6 +19,17 @@ import { LlmError, type LlmClient, type LlmContent, type LlmStructuredRequest, t
 
 export const WORKERS_AI_TIMEOUT_MS = 240_000;
 
+/**
+ * The provider could not be reached or would not answer: an HTTP error, a broken connection or a timeout, never
+ * the model's output. The fallback client (fallback.ts) skips a provider for a while after one.
+ */
+export class LlmUnavailableError extends LlmError {
+  constructor(message: string, retryable: boolean, cause?: unknown) {
+    super(message, retryable, cause);
+    this.name = "LlmUnavailableError";
+  }
+}
+
 type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
 export interface ChatBody {
@@ -24,6 +37,7 @@ export interface ChatBody {
   messages: Array<{ role: "system" | "user"; content: string | ContentPart[] }>;
   max_tokens: number;
   reasoning_effort?: "low" | "medium" | "high";
+  response_format?: { type: "json_schema"; json_schema: { name: string; schema: Record<string, unknown>; strict: true } };
   stream?: true;
 }
 
@@ -50,6 +64,10 @@ export interface Usage {
 
 export interface WorkersAiOptions {
   transport: ChatTransport;
+  /** "local" for the Mac Studio's model over openAiTransport: its errors and logs say "local model". Default "workers-ai". */
+  kind?: "workers-ai" | "local";
+  /** Structured calls also send the schema as response_format json_schema, for a server that enforces it. */
+  grammar?: boolean;
   /** Text model. Defaults to ANALYSIS_MODEL. */
   model?: string;
   /** Used when the content has an image. Defaults to VISION_MODEL. */
@@ -143,6 +161,41 @@ export function restTransport(options: { accountId: string; apiToken: string; fe
   };
 }
 
+/**
+ * Any OpenAI-compatible chat-completions server, such as the Mac Studio's local model (LOCAL_LLM_URL, behind a
+ * Cloudflare Tunnel) or the same server over an SSH forward for evals. `baseUrl` ends in /v1.
+ * HTTP 408, 429 and 5xx are retryable (the tunnel answers 502/530 while the Studio is asleep or offline).
+ */
+export function openAiTransport(options: { baseUrl: string; headers?: Record<string, string>; fetch?: typeof fetch }): ChatTransport {
+  const url = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const doFetch: typeof fetch = (input, init) => (options.fetch ?? globalThis.fetch)(input, init);
+  const post = async (body: ChatBody, signal: AbortSignal): Promise<Response> => {
+    const response = await doFetch(url, {
+      method: "POST",
+      headers: { ...options.headers, "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (response.ok) return response;
+    await response.body?.cancel().catch(() => undefined);
+    const { status } = response;
+    const message = `local model error (HTTP ${status})`;
+    // Down, busy or timed out (the tunnel's 502/530, the gateway's 503) is unavailability; any other 4xx is this request.
+    if (status >= 500 || status === 408 || status === 429) throw new LlmUnavailableError(message, true);
+    throw new LlmError(message, false);
+  };
+  return {
+    async complete(body, signal) {
+      return (await post(body, signal)).json();
+    },
+    async stream(body, signal) {
+      const response = await post({ ...body, stream: true }, signal);
+      if (!response.body) throw new LlmUnavailableError("local model returned an empty body", true);
+      return response.body;
+    },
+  };
+}
+
 /** Parses an SSE body into its `data` payloads (multi-line data joined with \n, per the SSE spec). */
 async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const reader = body.getReader();
@@ -188,6 +241,8 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
   const textModel = options.model?.trim() || ANALYSIS_MODEL;
   const visionModel = options.visionModel?.trim() || VISION_MODEL;
   const timeoutMs = options.timeoutMs ?? WORKERS_AI_TIMEOUT_MS;
+  const kind = options.kind ?? "workers-ai";
+  const name = kind === "local" ? "local model" : "Workers AI";
 
   async function body(request: LlmTextRequest, signal: AbortSignal, jsonSchema: Record<string, unknown> | null): Promise<ChatBody> {
     const parts: ContentPart[] = [];
@@ -220,8 +275,10 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
         { role: "user", content: hasImage ? parts : parts.map((p) => (p.type === "text" ? p.text : "")).join("\n\n") },
       ],
       max_tokens: request.maxTokens,
-      // gpt-oss reasons at low | medium | high and cannot turn it off; other models get their defaults.
-      ...(model.includes("gpt-oss") ? { reasoning_effort: request.effort } : {}),
+      ...(jsonSchema && options.grammar ? { response_format: { type: "json_schema" as const, json_schema: { name: "output", schema: jsonSchema, strict: true as const } } } : {}),
+      // gpt-oss reasons at low | medium | high and cannot turn it off; other Workers AI models get their defaults.
+      // A local model (any name outside @cf/) gets it too: the Studio's Qwen server defaults to high, which is slow.
+      ...(model.includes("gpt-oss") || !model.startsWith("@cf/") ? { reasoning_effort: request.effort } : {}),
     };
   }
 
@@ -244,15 +301,15 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       fail(error: unknown): LlmError {
         if (signal?.aborted) return new LlmError("request aborted", false, error);
-        if (timeout.aborted) return new LlmError("Workers AI request timed out", true, error);
+        if (timeout.aborted) return new LlmUnavailableError(`${name} request timed out`, true, error);
         if (error instanceof LlmError) return error;
-        return new LlmError("connection to Workers AI failed", true, error);
+        return new LlmUnavailableError(`connection to ${name} failed`, true, error);
       },
     };
   }
 
   return {
-    kind: "workers-ai",
+    kind,
 
     async structured<T>(request: LlmStructuredRequest<T>, signal?: AbortSignal): Promise<T> {
       const d = deadline(signal);
@@ -266,7 +323,7 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
       }
       report(chat.model, out.usage);
       const choice = out.choices?.[0];
-      if (!choice) throw new LlmError("Workers AI returned no choices", true);
+      if (!choice) throw new LlmError(`${name} returned no choices`, true);
       checkFinish(choice.finish_reason, true);
       const content = choice.message?.content;
       let json: unknown;
@@ -299,7 +356,7 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
           try {
             chunk = JSON.parse(payload) as ChatResponse & { response?: unknown };
           } catch (cause) {
-            throw new LlmError("Workers AI sent an unreadable stream event", true, cause);
+            throw new LlmError(`${name} sent an unreadable stream event`, true, cause);
           }
           if (chunk.usage) usage = chunk.usage;
           const choice = chunk.choices?.[0];
