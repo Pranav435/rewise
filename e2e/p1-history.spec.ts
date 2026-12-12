@@ -16,10 +16,7 @@ import {
 const sessionsHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "Your sessions" });
 const rows = sessionRows;
 
-/**
- * Opens the ⋯ menu of the row at `index` and picks `item`. A menu opens at once or not at all, so this fails in 5 s
- * rather than at the test's 60 s timeout (WebKit's known flake right after a move, docs/RUNLOG.md).
- */
+/** Opens the ⋯ menu of the row at `index` and picks `item`. A menu opens at once or not at all: fail in 5 s, by name. */
 async function pick(page: Page, index: number, item: string): Promise<void> {
   await rows(page).nth(index).getByRole("button", { name: /^Options for the session/ }).click();
   await expect(page.getByRole("menu"), "the ⋯ menu opened").toBeVisible({ timeout: 5000 });
@@ -85,7 +82,8 @@ test("P1 library: a category, a move, a pin and a name survive a reload and reac
   await page.getByRole("dialog", { name: "Move to a category" }).getByRole("button", { name: "Biology" }).click();
   const biology = page.locator("section", { has: page.getByRole("heading", { level: 2, name: "Biology" }) });
   await expect(biology.locator("li[data-session-id]")).toHaveCount(1);
-  // Focus follows the session to its new place once the move is drawn.
+  // Focus follows the session to its new place once the move is drawn; a tap on ⋯ then still opens its menu (WebKit
+  // used to drop it when focus arrived before the row was drawn there).
   await expect(biology.getByRole("button", { name: /^Options for the session/ })).toBeFocused();
 
   await pick(page, 0, "Rename");

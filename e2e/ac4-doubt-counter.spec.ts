@@ -1,4 +1,4 @@
-import { expect, ONE_BROWSER, test } from "./helpers/test";
+import { expect, ONE_BROWSER_TIMING, test } from "./helpers/test";
 import { onboard, startSession } from "./helpers/steps";
 
 interface Probe {
@@ -8,7 +8,7 @@ interface Probe {
   doubtTextBeforeValves: boolean;
 }
 
-test("AC4: counter increments within 2 s of the doubt segment, not before", ONE_BROWSER, async ({ page }) => {
+test("AC4: counter increments within 2 s of the doubt segment, not before", ONE_BROWSER_TIMING, async ({ page }) => {
   await onboard(page, "/?fixture=g15-heart-doubt-negation&speech=fast");
   await startSession(page);
   await page.getByRole("button", { name: "Peek" }).click();

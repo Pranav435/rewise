@@ -1,8 +1,8 @@
-import { AUDIO_CLOCK_DEAD, expect, test } from "./helpers/test";
+import { AUDIO_CLOCK_DEAD, expect, ONE_BROWSER_TIMING, test } from "./helpers/test";
 import { onboard, openNewSession, startButton } from "./helpers/steps";
 
-test("capture path: WAV-fed mic frames flow through the app (level moves, no pause banner)", async ({ page, audioClockAlive }, testInfo) => {
-  test.skip(testInfo.project.name !== "pixel-chromium", "Chromium-only: WebKit's mock mic outputs exact zeros, so no level can move; AC1 covers WebKit capture start");
+// Chromium only: WebKit's mock microphone outputs exact zeros, so no level can move; AC1 covers WebKit's capture start.
+test("capture path: WAV-fed mic frames flow through the app (level moves, no pause banner)", ONE_BROWSER_TIMING, async ({ page, audioClockAlive }, testInfo) => {
   test.skip(!audioClockAlive, AUDIO_CLOCK_DEAD);
   await onboard(page, "/?speech=fast");
   await openNewSession(page);

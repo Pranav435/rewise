@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CATEGORY_NAME_MAX, SESSION_NAME_MAX, type Category } from "@shared/library";
 import type { SessionRecord } from "@shared/storage";
 import { categoryOf, cleanName, groupSessions } from "../../../core/library";
@@ -81,14 +81,26 @@ export function LibraryPage({
 
   /**
    * A session that just moved (pinned, unpinned, moved) is drawn afresh in its new group, so the menu button that had
-   * focus is gone: focus follows the session to its new place, once React has drawn it.
+   * focus is gone: focus follows the session to its new place once the browser has drawn it there (two frames).
+   * Focused any sooner, WebKit left the button untappable: a tap on it ended on the row and opened no menu (6 runs in
+   * 8 in the end-to-end tests; none in 24 after). Skipped if the student has put focus somewhere else meanwhile, and
+   * cancelled with the page.
    */
-  const setFollow = (sessionId: string) =>
-    window.setTimeout(() => {
-      const row = Array.from(document.querySelectorAll<HTMLElement>("li[data-session-id]")).find((li) => li.dataset.sessionId === sessionId);
-      row?.querySelector<HTMLElement>(".session-row__more")?.focus({ preventScroll: true });
-      row?.scrollIntoView?.({ block: "nearest" });
-    }, 0);
+  const follow = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(follow.current), []);
+  const setFollow = (sessionId: string) => {
+    const before = document.activeElement;
+    cancelAnimationFrame(follow.current);
+    follow.current = requestAnimationFrame(() => {
+      follow.current = requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if (now && now !== before && now !== document.body && now.isConnected) return;
+        const row = Array.from(document.querySelectorAll<HTMLElement>("li[data-session-id]")).find((li) => li.dataset.sessionId === sessionId);
+        row?.querySelector<HTMLElement>(".session-row__more")?.focus({ preventScroll: true });
+        row?.scrollIntoView?.({ block: "nearest" });
+      });
+    });
+  };
 
   const hasReport = (s: SessionRecord) => s.status === "analysed" || (s.status === "pending-analysis" && !!history.reports.get(s.id));
 

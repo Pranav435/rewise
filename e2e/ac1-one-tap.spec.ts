@@ -1,7 +1,7 @@
-import { AUDIO_CLOCK_DEAD, expect, test } from "./helpers/test";
+import { AUDIO_CLOCK_DEAD, expect, test, TIMING } from "./helpers/test";
 import { onboard, openNewSession, startButton } from "./helpers/steps";
 
-test("AC1: capture starts within 1 s of the Start tap", async ({ page, audioClockAlive }) => {
+test("AC1: capture starts within 1 s of the Start tap", TIMING, async ({ page, audioClockAlive }) => {
   test.skip(!audioClockAlive, AUDIO_CLOCK_DEAD);
   await onboard(page, "/?speech=fast");
   // Warm-up load: second visit has the app code and settings cached.

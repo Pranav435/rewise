@@ -8,10 +8,10 @@ import { installFakeMic } from "./fake-mic";
  */
 export const test = base.extend<{ fakeMic: void; noVoiceDownload: void; audioClockAlive: boolean }, { micHung: boolean; audioClock: boolean }>({
   audioClock: [
-    async ({ browser }, use, workerInfo) => {
+    async ({ browser, browserName }, use, workerInfo) => {
       // Does WebAudio actually render? On some macOS setups headless Chromium reports "running" but
       // AudioContext.currentTime never advances, so no AudioWorklet (the app's capture path) can run.
-      if (workerInfo.project.name !== "pixel-chromium") return use(true);
+      if (browserName !== "chromium") return use(true);
       const ctx = await browser.newContext({ baseURL: workerInfo.project.use.baseURL });
       let alive = false;
       try {
@@ -35,8 +35,8 @@ export const test = base.extend<{ fakeMic: void; noVoiceDownload: void; audioClo
   ],
   audioClockAlive: async ({ audioClock }, use) => use(audioClock),
   micHung: [
-    async ({ browser }, use, workerInfo) => {
-      if (workerInfo.project.name !== "pixel-chromium") return use(false);
+    async ({ browser, browserName }, use, workerInfo) => {
+      if (browserName !== "chromium") return use(false);
       const ctx = await browser.newContext({ permissions: ["microphone"], baseURL: workerInfo.project.use.baseURL });
       let hung = false;
       try {
@@ -76,8 +76,8 @@ export const test = base.extend<{ fakeMic: void; noVoiceDownload: void; audioClo
     { auto: true },
   ],
   fakeMic: [
-    async ({ context, micHung }, use, testInfo) => {
-      if (testInfo.project.name === "pixel-chromium") await installFakeMic(context, micHung);
+    async ({ context, micHung, browserName }, use) => {
+      if (browserName === "chromium") await installFakeMic(context, micHung);
       await use();
     },
     { auto: true },
@@ -96,3 +96,11 @@ export const AUDIO_CLOCK_DEAD =
  * audio, cookies) runs on both phones and must not carry this tag. playwright.config.ts leaves it out of iphone-webkit.
  */
 export const ONE_BROWSER = { tag: "@one-browser" };
+
+/**
+ * For a test with a time budget (capture within 1 s of Start, a doubt counted within 2 s): it runs once every other
+ * test has finished, so it measures the app and not this machine's load (playwright.config.ts, the -timing projects).
+ * Beside four other workers AC1 took 1.2 s on WebKit; alone, about 180 ms.
+ */
+export const TIMING = { tag: "@timing" };
+export const ONE_BROWSER_TIMING = { tag: ["@one-browser", "@timing"] };

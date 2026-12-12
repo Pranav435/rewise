@@ -395,6 +395,20 @@ describe("categories", () => {
     await waitFor(() => expect(document.getElementById("rewise-announcer")).toHaveTextContent("Moved to Physics."));
   });
 
+  test("focus follows a moved session only if the student has not moved on: it never takes focus back from a field", async () => {
+    const user = userEvent.setup();
+    setup([rec("a", at(0), { title: "Photosynthesis" })], { a: fixture });
+    c.setLibrary({ categories: [{ id: "c1", name: "Physics", createdAt: 1 }] });
+    await findRows();
+    await pick(user, "Photosynthesis", "Pin to top");
+    // Straight to the search field, before the pinned row has been drawn and focused (two frames).
+    const search = screen.getByRole("searchbox", { name: "Search your sessions" });
+    search.focus();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Pinned" })).toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(search).toHaveFocus();
+  });
+
   test("a category can be made from Move and the session goes straight into it", async () => {
     const user = userEvent.setup();
     setup([rec("a", at(0), { title: "Photosynthesis" })], { a: fixture });
