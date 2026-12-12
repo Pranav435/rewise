@@ -88,7 +88,7 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
       kind === "deepgram"
         ? lazySpeech("deepgram", async () => {
             const { DeepgramProvider } = await loadDeepgram();
-            return new DeepgramProvider({ mintToken: () => api.mintSpeechToken(options?.languages) });
+            return new DeepgramProvider({ mintToken: async () => api.mintSpeechToken(await options?.languages) });
           })
         : lazySpeech("fake", async () => {
             const { FakeSpeechProvider, fakeOptionsFromSearch } = await loadFake();

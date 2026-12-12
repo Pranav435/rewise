@@ -217,7 +217,10 @@ export interface TalkListenEvents {
   onInterim(text: string): void;
   /** A finished stretch of speech. */
   onSegment(segment: Segment): void;
-  /** Listening stopped on its own (the page was hidden, the microphone was taken, the audio stalled). */
+  /**
+   * Listening stopped on its own (the phone took the microphone for a call or another app, the audio stalled). Another
+   * tab or window in front is not an interruption: the conversation carries on.
+   */
   onInterrupted(reason: string): void;
   /** Listening works again after an interruption. */
   onRecovered(): void;
@@ -225,6 +228,11 @@ export interface TalkListenEvents {
 
 export interface TalkListenOptions {
   events: TalkListenEvents;
+  /**
+   * The session the conversation is about: the recogniser listens for the languages spoken in it (a student may
+   * speak a different mix in each session). Absent: the student's settings.
+   */
+  sessionId?: string;
   /**
    * Audio prepared inside the tap that opened the conversation (src/client/talk/prime.ts): a PreparedAudio from
    * src/client/capture/capture.ts. Opaque here, since this contract is also compiled for the Worker, which has no DOM.

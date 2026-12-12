@@ -26,8 +26,16 @@ export const TalkTurnSchema = z.object({
   text: z.string().min(1).max(TALK_TURN_MAX_CHARS),
   /** Epoch ms. */
   at: z.number().int().min(0),
-  /** A tutor turn the student cut off: `text` holds only what was said before they did. */
+  /**
+   * A tutor turn the student cut off (by talking, typing or Interrupt). `text` is the reply as far as it had been
+   * written and shown; `said` says how much of it was read aloud before they did.
+   */
   interrupted: z.boolean().optional(),
+  /**
+   * Interrupted tutor turns: how many characters of `text` were read aloud; the rest stayed on screen, unsaid. Absent:
+   * all of it was said (and conversations saved before 2026-12-12 kept only what was said).
+   */
+  said: z.number().int().min(0).max(TALK_TURN_MAX_CHARS).optional(),
   /** Student turns: typed rather than spoken. */
   typed: z.boolean().optional(),
   /** Spoken student turns: the language mix measured from the recogniser's word tags (src/core/language.ts). */

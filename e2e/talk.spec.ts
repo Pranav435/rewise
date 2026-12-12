@@ -20,6 +20,19 @@ test("Talk it through: Rewise opens, answers a typed question, and the conversat
   await expect(dialog.getByText("Listening. Ask anything about this session.")).toBeVisible({ timeout: 20_000 });
   await expect(dialog.getByText("Your browser can't speak, so Rewise's answers appear here to read.")).toBeVisible();
 
+  // Another tab in front: nothing pauses (owner, 2026-12-12). The page is hidden, then shown again.
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "visibilityState", { value: h ? "hidden" : "visible", configurable: true });
+      Object.defineProperty(document, "hidden", { value: h, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await setHidden(true);
+  await page.waitForTimeout(500);
+  await expect(dialog.getByText("Paused.")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Resume listening" })).toHaveCount(0);
+  await setHidden(false);
+
   await dialog.getByLabel("Type instead").fill("Why is a leaf green?");
   await dialog.getByRole("button", { name: "Send" }).click();
   await expect(log).toContainText("You asked: Why is a leaf green?", { timeout: 20_000 });

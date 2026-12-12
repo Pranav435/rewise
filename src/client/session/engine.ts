@@ -47,7 +47,7 @@ import { splitParagraphs } from "../audio/recap-player";
 import { createMemoryEngine } from "./memory";
 import { createLibraryEngine } from "./library";
 import { DEVICE_OWNER } from "@shared/memory";
-import type { BoardId, SpeakingLanguage, SyncedReport, SyncedReportMeta } from "@shared/account";
+import { sessionListenLanguages, type BoardId, type SpeakingLanguage, type SyncedReport, type SyncedReportMeta } from "@shared/account";
 
 export interface EngineDeps {
   repo: StudyRepository;
@@ -60,8 +60,14 @@ export interface EngineDeps {
   library?: LibraryRepository;
   api: ApiClient;
   createCapture(options: CaptureOptions): Capture;
-  /** `silent`: a fake that hears nothing (Talk it through in mock mode: the student types instead). */
-  createSpeech(kind: "deepgram" | "fake", options?: { languages: readonly SpeakingLanguage[]; silent?: boolean }): SpeechProvider;
+  /**
+   * `languages`: what the recogniser listens for, or a promise of it (read before the speech token is asked for).
+   * `silent`: a fake that hears nothing (Talk it through in mock mode: the student types instead).
+   */
+  createSpeech(
+    kind: "deepgram" | "fake",
+    options?: { languages: readonly SpeakingLanguage[] | Promise<readonly SpeakingLanguage[]>; silent?: boolean },
+  ): SpeechProvider;
   /** Talk it through's conversations (the IndexedDB repository). Absent: kept in memory for this run only. */
   talk?: TalkRepository;
   clock: {
@@ -1143,7 +1149,12 @@ export function createSessionController(deps: EngineDeps): EngineController {
       turns: request.turns
         .slice(-TALK_MAX_TURNS_SENT)
         .filter((t) => t.text.trim())
-        .map((t) => ({ role: t.role, text: t.text.slice(0, TALK_TURN_MAX_CHARS), ...(t.interrupted ? { interrupted: true } : {}) })),
+        .map((t) => ({
+          role: t.role,
+          text: t.text.slice(0, TALK_TURN_MAX_CHARS),
+          ...(t.interrupted ? { interrupted: true } : {}),
+          ...(t.interrupted && t.said !== undefined ? { said: Math.min(t.said, TALK_TURN_MAX_CHARS) } : {}),
+        })),
     };
     try {
       yield* deps.api.tutor(body, signal);
@@ -1179,10 +1190,21 @@ export function createSessionController(deps: EngineDeps): EngineController {
     let speechReady = false;
     const early: Array<{ frame: Int16Array; atMs: number }> = [];
     const cfg = config ?? deps.configCache.load();
-    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages: settings.speakingLanguages, silent: true });
+    // The languages spoken in this session, not every language the student has ever chosen: a Hindi and English
+    // session is not heard as Gujarati, and an English one gets the English model (owner, 2026-12-12).
+    const chosen = settings.speakingLanguages;
+    const languages: Promise<readonly SpeakingLanguage[]> = options.sessionId
+      ? talkBase(options.sessionId).then(
+          (base) => sessionListenLanguages(base.language, chosen),
+          () => chosen,
+        )
+      : Promise.resolve(chosen);
+    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages, silent: true });
     const live = () => !stopped && !muted;
     const cap = deps.createCapture({
       prepared: (options.prepared as PreparedAudio | null | undefined) ?? null,
+      // Another tab or window in front is not a reason to stop: the student may read while they talk.
+      hiddenInterrupts: false,
       onFrame(frame, atMs) {
         if (!live()) return;
         if (speechReady) provider.pushAudio(frame, atMs);

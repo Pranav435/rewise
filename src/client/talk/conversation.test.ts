@@ -5,7 +5,7 @@ import type { TalkListener, TalkListenEvents, TalkTurnRequest } from "@shared/co
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import type { Conversation, TalkTurn } from "@shared/talk";
-import { TURN_END_MS } from "../../core/turn-taking";
+import { PREFETCH_MS, TURN_END_MS, prefetchDelay } from "../../core/turn-taking";
 import { ECHO_TAIL_MS, STUCK_INTERIM_MS, createConversation, type ConversationController } from "./conversation";
 import type { SpokenSentence, TutorVoice, TutorVoiceEvents } from "./voice";
 
@@ -79,6 +79,10 @@ function fakeVoice() {
     say(s: SpokenSentence) {
       queue.push(s);
       if (!playing) start();
+    },
+    warmed: [] as string[],
+    warm(s: SpokenSentence) {
+      v.warmed.push(s.text);
     },
     stop() {
       v.stops++;
@@ -239,6 +243,8 @@ async function opened(t: ReturnType<typeof setup>, lines = ["Shall we start with
 }
 
 const roles = (c: ConversationController) => c.getSnapshot().turns.map((t) => `${t.role}${t.interrupted ? "*" : ""}: ${t.text}`);
+/** An interrupted tutor turn as said / only shown. */
+const cut = (t: TalkTurn | undefined) => (t ? { said: t.text.slice(0, t.said ?? t.text.length), shown: t.text.slice(t.said ?? t.text.length).trim() } : null);
 
 // ------------------------------------------------------------------ tests
 
@@ -288,14 +294,20 @@ describe("the student's turn", () => {
     expect(t.c.getSnapshot()).toMatchObject({ phase: "hearing", live: "why is chlorophyll" });
     t.ear().onInterim("");
     t.ear().onSegment({ id: "x", seq: 0, text: "Why is chlorophyll green?", startMs: 0, endMs: 0, words: [{ text: "Why", startMs: 0, endMs: 1, lang: "en" }] });
-    t.clock.advance(TURN_END_MS.question - 1);
+    // The reply is asked for a moment after they stop, while Rewise still waits to be sure they have finished.
+    t.clock.advance(PREFETCH_MS - 1);
     expect(t.requests).toHaveLength(1);
     t.clock.advance(1);
     expect(t.requests).toHaveLength(2);
-    expect(t.voice.chimes).toBe(1);
     const asked = t.requests[1]!.turns.at(-1)!;
     expect(asked).toMatchObject({ role: "student", text: "Why is chlorophyll green?" });
     expect(asked.language?.mix[0]?.lang).toBe("en");
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "hearing" });
+    expect(t.c.getSnapshot().turns).toHaveLength(1); // not their turn yet
+    t.clock.advance(TURN_END_MS.question - PREFETCH_MS);
+    expect(t.requests).toHaveLength(2); // the same request becomes the answer
+    expect(t.voice.chimes).toBe(1);
+    expect(roles(t.c).at(-1)).toBe("student: Why is chlorophyll green?");
     expect(t.c.getSnapshot().phase).toBe("thinking");
   });
 
@@ -304,10 +316,71 @@ describe("the student's turn", () => {
     await opened(t);
     t.say("so the chlorophyll is basically");
     t.clock.advance(TURN_END_MS.complete);
-    expect(t.requests).toHaveLength(1);
+    // Asked early, later than usual after a word that promises more, and not yet their turn.
+    expect(t.requests).toHaveLength(prefetchDelay(TURN_END_MS.trailing) <= TURN_END_MS.complete ? 2 : 1);
+    expect(t.c.getSnapshot().phase).toBe("hearing");
     t.say("the green pigment, right?");
+    expect(t.requests.slice(1).every((r) => r.signal.aborted)).toBe(true); // they said more: thrown away
     t.clock.advance(TURN_END_MS.question);
-    expect(t.requests[1]!.turns.at(-1)!.text).toBe("so the chlorophyll is basically the green pigment, right?");
+    expect(t.last().turns.at(-1)!.text).toBe("so the chlorophyll is basically the green pigment, right?");
+    expect(t.last().signal.aborted).toBe(false);
+    expect(t.c.getSnapshot().turns.filter((x) => x.role === "student")).toHaveLength(1);
+  });
+
+  test("a reply asked for early is said the moment the turn is over, its first clips made meanwhile; never before", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("Why is it green?");
+    t.clock.advance(PREFETCH_MS);
+    t.last().stream.reply("Because of chlorophyll.", "It reflects green.", "Got it?");
+    await flush();
+    expect(t.voice.said).toEqual(["Shall we start with chlorophyll?"]);
+    expect(t.voice.warmed).toEqual(["Because of chlorophyll.", "It reflects green."]);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "hearing", reply: null });
+    t.clock.advance(TURN_END_MS.question - PREFETCH_MS);
+    expect(t.voice.said.at(-1)).toBe("Because of chlorophyll.");
+    expect(t.voice.chimes).toBe(0); // the answer is ready: no "heard you" first
+    expect(t.c.getSnapshot().phase).toBe("speaking");
+    t.voice.finishAll();
+    await flush();
+    expect(roles(t.c).slice(-2)).toEqual(["student: Why is it green?", "tutor: Because of chlorophyll. It reflects green. Got it?"]);
+    expect(t.requests).toHaveLength(2);
+  });
+
+  test("a student who stops and starts gets at most two replies asked for early in one turn", async () => {
+    const t = setup();
+    await opened(t);
+    for (const part of ["chlorophyll", "absorbs light", "in the leaves", "to make food"]) {
+      t.say(part);
+      t.clock.advance(PREFETCH_MS + 50);
+    }
+    expect(t.requests).toHaveLength(3); // the opening and two early, both dropped as they went on
+    expect(t.requests.slice(1).every((r) => r.signal.aborted)).toBe(true);
+    t.clock.advance(TURN_END_MS.complete);
+    expect(t.requests).toHaveLength(4);
+    expect(t.last().turns.at(-1)!.text).toBe("chlorophyll absorbs light in the leaves to make food");
+    // The next turn may ask early again.
+    t.last().stream.reply("Yes.");
+    await flush();
+    t.voice.finishAll();
+    await flush();
+    t.say("why green?");
+    t.clock.advance(PREFETCH_MS);
+    expect(t.requests).toHaveLength(5);
+  });
+
+  test("a reply asked for early that fails is asked again when the turn is over, without an error", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("Why is it green?");
+    t.clock.advance(PREFETCH_MS);
+    t.last().stream.fail(new Error("Rewise couldn't answer just now. Try again."));
+    await flush();
+    expect(t.c.getSnapshot().error).toBeNull();
+    t.clock.advance(TURN_END_MS.question);
+    expect(t.requests).toHaveLength(3);
+    expect(t.last().turns.at(-1)!.text).toBe("Why is it green?");
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "thinking", error: null });
   });
 
   test("an interim that never becomes final still ends the turn", async () => {
@@ -357,6 +430,7 @@ describe("the student's turn", () => {
     t.clock.advance(TURN_END_MS.complete);
     expect(t.requests).toHaveLength(3);
     expect(t.requests[2]!.turns.filter((x) => x.role === "student").map((x) => x.text)).toEqual(["Why is it green? and why not red"]);
+    expect(t.c.getSnapshot().turns.filter((x) => x.role === "student").map((x) => x.text)).toEqual(["Why is it green? and why not red"]);
   });
 });
 
@@ -392,12 +466,21 @@ describe("barge-in", () => {
     t.ear().onInterim("");
     t.ear().onSegment({ id: "b", seq: 1, text: "absorbs red. Wait, what about stomata?", startMs: 0, endMs: 0 });
     t.clock.advance(TURN_END_MS.question);
+    // The whole reply stays on screen: what was said, and what was not.
     expect(roles(t.c).slice(-2)).toEqual([
-      "tutor*: Chlorophyll reflects green light. It absorbs red and blue.",
+      "tutor*: Chlorophyll reflects green light. It absorbs red and blue. That's why leaves look green.",
       "student: Wait, what about stomata?",
     ]);
+    expect(cut(t.c.getSnapshot().turns.at(-2))).toEqual({
+      said: "Chlorophyll reflects green light. It absorbs red and blue.",
+      shown: "That's why leaves look green.",
+    });
     expect(t.requests.at(-2)!.signal.aborted).toBe(true);
-    expect(t.last().turns.at(-1)!.text).toBe("Wait, what about stomata?");
+    // Asked early, with the cut-off reply before their words, as they are kept.
+    expect(t.last().turns.slice(-2).map((x) => [x.role, x.text, x.said])).toEqual([
+      ["tutor", "Chlorophyll reflects green light. It absorbs red and blue. That's why leaves look green.", 58],
+      ["student", "Wait, what about stomata?", undefined],
+    ]);
   });
 
   test("a stop word on its own stops it", async () => {
@@ -474,10 +557,13 @@ describe("barge-in", () => {
     expect(t.requests).toHaveLength(2);
   });
 
-  test("Interrupt stops Rewise and keeps what it said; the echo of its last words is still ignored", async () => {
+  test("Interrupt stops Rewise and keeps its whole reply on screen; the echo of its last words is still ignored", async () => {
     const t = await speaking();
     t.c.interrupt();
-    expect(roles(t.c).at(-1)).toBe("tutor*: Chlorophyll reflects green light.");
+    expect(cut(t.c.getSnapshot().turns.at(-1))).toEqual({
+      said: "Chlorophyll reflects green light.",
+      shown: "It absorbs red and blue. That's why leaves look green.",
+    });
     expect(t.c.getSnapshot().phase).toBe("listening");
     t.ear().onSegment({ id: "e", seq: 0, text: "reflects green light", startMs: 0, endMs: 0 });
     t.clock.advance(TURN_END_MS.complete);
@@ -499,7 +585,9 @@ describe("typing, muting and failures", () => {
     t.last().stream.reply("Because of chlorophyll.", "It reflects green.");
     await flush();
     t.c.send("  explain   in english please ");
-    expect(roles(t.c).slice(-2)).toEqual(["tutor*: Because of chlorophyll.", "student: explain in english please"]);
+    // Cut off, but the rest of what it wrote stays on screen.
+    expect(roles(t.c).slice(-2)).toEqual(["tutor*: Because of chlorophyll. It reflects green.", "student: explain in english please"]);
+    expect(cut(t.c.getSnapshot().turns.at(-2))).toEqual({ said: "Because of chlorophyll.", shown: "It reflects green." });
     expect(t.c.getSnapshot().turns.at(-1)?.typed).toBe(true);
     expect(t.last().turns.at(-1)!.text).toBe("explain in english please");
   });
@@ -552,15 +640,21 @@ describe("typing, muting and failures", () => {
 });
 
 describe("pauses and closing", () => {
-  test("an interruption while Rewise is still opening: the opening is made once it recovers", async () => {
+  test("an interruption while Rewise is still opening: it opens all the same", async () => {
     const t = setup();
     t.c.start(null);
     await flush();
-    t.ear().onInterrupted("page-hidden");
-    expect(t.requests[0]!.signal.aborted).toBe(true);
+    t.ear().onInterrupted("track-muted");
+    expect(t.requests[0]!.signal.aborted).toBe(false);
+    t.last().stream.reply("Shall we start?");
+    await flush();
+    expect(t.voice.said).toEqual(["Shall we start?"]);
+    t.voice.finishAll();
+    await flush();
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "paused", pausedFor: "interrupted" });
     t.ear().onRecovered();
-    expect(t.requests).toHaveLength(2);
-    expect(t.requests[1]!.turns).toEqual([]);
+    expect(t.requests).toHaveLength(1);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "listening", pausedFor: null });
   });
 
   test("a question taken back to be added to is never lost: a pause keeps it and asks it when listening comes back", async () => {
@@ -640,19 +734,50 @@ describe("pauses and closing", () => {
     expect(t.c.getSnapshot()).toMatchObject({ phase: "paused", pausedFor: "limit" });
   });
 
-  test("an interruption stops Rewise and keeps the microphone, which carries on when it recovers", async () => {
+  test("an interruption (the phone takes the microphone) never stops Rewise: it says the whole reply, then waits", async () => {
     const t = setup();
     await opened(t);
     t.say("why green?");
     t.clock.advance(TURN_END_MS.question);
     t.last().stream.reply("Because of chlorophyll.", "More.");
     await flush();
-    t.ear().onInterrupted("page-hidden");
+    const stops = t.voice.stops;
+    t.ear().onInterrupted("track-muted");
+    expect(t.voice.stops).toBe(stops);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "speaking", pausedFor: "interrupted" });
+    // Nothing heard counts while the microphone is away.
+    t.ear().onSegment({ id: "z", seq: 9, text: "stop stop", startMs: 0, endMs: 0 });
+    expect(t.c.getSnapshot().phase).toBe("speaking");
+    t.voice.finishAll();
+    await flush();
+    expect(roles(t.c).at(-1)).toBe("tutor: Because of chlorophyll. More.");
     expect(t.c.getSnapshot()).toMatchObject({ phase: "paused", pausedFor: "interrupted" });
-    expect(roles(t.c).at(-1)).toBe("tutor*: Because of chlorophyll.");
     expect(t.listens[0]!.listener.stopped).toBe(0);
     t.ear().onRecovered();
-    expect(t.c.getSnapshot().phase).toBe("listening");
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "listening", pausedFor: null });
+  });
+
+  test("an interruption while Rewise thinks lets it finish thinking and answer", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("why green?");
+    t.clock.advance(TURN_END_MS.question);
+    t.ear().onInterrupted("audio-context-interrupted");
+    expect(t.last().signal.aborted).toBe(false);
+    t.last().stream.reply("Because of chlorophyll.");
+    await flush();
+    expect(t.voice.said.at(-1)).toBe("Because of chlorophyll.");
+  });
+
+  test("an interruption while the student is talking: what they said is their turn, and it is answered", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("why is the leaf");
+    t.ear().onInterim("green and not");
+    t.ear().onInterrupted("track-muted");
+    expect(roles(t.c).at(-1)).toBe("student: why is the leaf green and not");
+    expect(t.c.getSnapshot().phase).toBe("thinking");
+    expect(t.last().turns.at(-1)!.text).toBe("why is the leaf green and not");
   });
 
   test("closing keeps what Rewise had said, stops the microphone, saves, and ignores anything after", async () => {
@@ -665,10 +790,10 @@ describe("pauses and closing", () => {
     await t.c.close();
     expect(t.c.getSnapshot().phase).toBe("closed");
     expect(t.listens[0]!.listener.stopped).toBe(1);
-    expect(t.saved.at(-1)!.turns.map((x) => x.text).at(-1)).toBe("Because of chlorophyll.");
+    expect(t.saved.at(-1)!.turns.at(-1)).toMatchObject({ text: "Because of chlorophyll. More.", interrupted: true, said: 23 });
     t.say("are you there?");
     t.clock.advance(TURN_END_MS.question);
-    expect(t.c.getSnapshot().turns.at(-1)?.text).toBe("Because of chlorophyll.");
+    expect(t.c.getSnapshot().turns.at(-1)?.text).toBe("Because of chlorophyll. More.");
   });
 
   test("turn times always increase, even within one millisecond", async () => {

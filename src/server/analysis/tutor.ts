@@ -4,15 +4,25 @@
  *
  * Latency is the point. The reply is streamed from the model and cut into sentences as each completes; each sentence's
  * speech script (the same words written in the voice's own script, as for the recap: Hindi and its English terms in
- * Devanagari) is started at once, in parallel, so the first sentence can be read aloud while the rest is still being
- * written. Sentences are sent in order. A speech script that is slow, fails or does not only re-spell falls back to the
- * shown text (the phone then reads that sentence with its own voice).
+ * Devanagari) is asked for as soon as the sentence is written, one at a time in order, so the first sentence's is not
+ * slowed by the others' (measured 2026-12-12 on the Mac Studio's model: a speech line takes 0.7 to 1.2 s alone, 2 to
+ * 3.5 s beside the reply and two other speech lines), and the first sentence can be read aloud while the rest is still
+ * being written. Sentences are sent in order. A speech script that is slow, fails or does not only re-spell falls back
+ * to the shown text (the phone then reads that sentence with its own voice).
+ *
+ * Tried and dropped the same day: the reply writing a voice line after each sentence itself. The model then planned the
+ * whole reply in its reasoning first (1,000 to 5,000 characters, against 300 to 600), so its first words came later
+ * (3.6 to 5.4 s, against 1.4 to 2.8 s), and its Gujarati voice lines often left the English words in Latin letters.
+ *
+ * Language (owner, 2026-12-12): the reply is written in the languages of this session only: those the student spoke
+ * in the session, in a balance that follows how they talk in the conversation. Never their usual mix from other
+ * sessions, and never a language the conversation alone seems to show (a recogniser's slip).
  */
 import type { TutorEvent, TutorRequest } from "@shared/api";
 import { TALK_MAX_REPLY_WORDS } from "@shared/config";
-import { MIN_PROFILE_WORDS, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
+import { MIN_PROFILE_WORDS, VOICE_SCRIPTS, isRecapVoiceLang, ownScriptVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
 import { LlmError } from "@shared/llm";
-import { blendProfiles, languageProfileOfText, pickLanguage } from "../../core/language";
+import { blendProfiles, languageProfileOfText, onlyLanguages } from "../../core/language";
 import { PlainTextFilter } from "../../core/plain-text";
 import { SentenceStream, countWords } from "../../core/sentences";
 import { curriculumFor, failureReason, isFaithfulRespelling, pause, recapVoice, RETRY_DELAY_MS, type AnalysisDeps } from "./pipeline";
@@ -24,24 +34,66 @@ export const TALK_LANGUAGE_FULL_WORDS = 30;
 const TUTOR_MAX_TOKENS = 2_000;
 /** A speech line is one sentence; this leaves room for the model's reasoning. */
 const SPEECH_MAX_TOKENS = 1_500;
+/**
+ * A reply whose first word has not come from the Mac Studio's model by now is written by Workers AI instead (the Studio
+ * is shared and was measured 2026-12-12 taking 4 to 20 s when busy, against 0.6 to 2.8 s idle; Workers AI's first word
+ * came in 1.6 s). Speech lines stay on the Studio: Workers AI took 4 to 7 s for each.
+ */
+export const TUTOR_FIRST_WORD_MS = 4_500;
 /** A speech script slower than this is skipped: the sentence is read as shown rather than late. */
 export const TUTOR_SPEECH_TIMEOUT_MS = 8_000;
-/** Speech scripts written at once. */
-const SPEECH_CONCURRENCY = 3;
+/** Speech scripts written at once: one, so the first sentence's is never slowed by the next ones'. */
+const SPEECH_CONCURRENCY = 1;
 
 const now = (): number => Date.now();
 
 /**
- * The mix the reply is written in: how the student is talking in this conversation, more so the more they have said
- * (all of it from TALK_LANGUAGE_FULL_WORDS words on), over how they spoke in the session (or usually, when the session
- * was too short to tell).
+ * The mix the reply is written in: the languages the student spoke in this session, never others (owner, 2026-12-12),
+ * balanced the way they talk in this conversation, more so the more they have said (all of it from
+ * TALK_LANGUAGE_FULL_WORDS words on). A language the conversation alone shows (a recogniser's slip: Hindi heard as
+ * Gujarati) is left out. A session too short to tell: the conversation's own mix. Never the student's usual mix from
+ * other sessions: a student may speak a different mix in each.
  */
-export function tutorLanguage(request: Pick<TutorRequest, "language" | "talkLanguage" | "transcript" | "student">): LanguageProfile {
-  const session = pickLanguage(request.language ?? languageProfileOfText(request.transcript), request.student?.usualLanguage);
+export function tutorLanguage(request: Pick<TutorRequest, "language" | "talkLanguage" | "transcript">): LanguageProfile {
+  const session = request.language ?? languageProfileOfText(request.transcript);
   const talk = request.talkLanguage;
   if (!talk || talk.mix.length === 0 || talk.words === 0) return session;
   if (session.words < MIN_PROFILE_WORDS || session.mix.length === 0) return talk;
-  return blendProfiles(talk, session, talk.words / TALK_LANGUAGE_FULL_WORDS);
+  const inSession = onlyLanguages(talk, session.mix.map((m) => m.lang));
+  if (inSession.words === 0) return session;
+  return blendProfiles(inSession, session, inSession.words / TALK_LANGUAGE_FULL_WORDS);
+}
+
+type Voice = { lang: RecapVoiceLang; script: string | null };
+
+/**
+ * The voice for a reply in `language`, chosen from the mix it is asked to be written in rather than from its first
+ * sentence (which may be all English in a Hinglish reply, and so pick the English voice for Romanised Hindi after it):
+ * the session's Indian language when it has one (its voice reads the English terms well once re-spelled), else its
+ * main language when that is not English, else English. Null when the mix is too thin to tell: the first sentence
+ * decides.
+ */
+export function tutorVoice(language: LanguageProfile): Voice | null {
+  if (language.words < MIN_PROFILE_WORDS || language.mix.length === 0) return null;
+  const top = language.mix[0];
+  const lang: RecapVoiceLang = ownScriptVoiceLang(language) ?? (top && top.lang !== "en" && top.share >= 0.5 && isRecapVoiceLang(top.lang) ? top.lang : "en");
+  return { lang, script: VOICE_SCRIPTS[lang] ?? null };
+}
+
+/** Scripts of the languages a reply may be written in; a language not listed here turns the check off. */
+const LATIN_LANGS = new Set(["en", "es", "fr", "de", "pt", "it", "nl"]);
+
+/**
+ * The reply without letters from a script none of its languages is written in: a model slip, measured 2026-12-12 on the
+ * Mac Studio's model in Gujarati replies ("似的", "上的", Bengali "ছিদ্র" inside Gujarati). Shown, they are noise; read
+ * aloud, the voice stumbles on them. Unchanged when the mix has a language whose script is not known here.
+ */
+export function dropStrayScripts(text: string, langs: readonly string[]): string {
+  if (langs.length === 0 || !langs.every((l) => LATIN_LANGS.has(l) || VOICE_SCRIPT_RE[l])) return text;
+  const own = langs.flatMap((l) => (VOICE_SCRIPT_RE[l] ? [VOICE_SCRIPT_RE[l]] : []));
+  const allowed = (ch: string) => !/[\p{L}\p{M}]/u.test(ch) || /[\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(ch) || own.some((re) => re.test(ch));
+  const kept = [...text].filter(allowed).join("");
+  return kept === text ? text : kept.replace(/[ \t]{2,}/g, " ").replace(/ +([,.!?;:।])/g, "$1").trim();
 }
 
 /** At most `n` holders at once. */
@@ -81,6 +133,7 @@ const VOICE_SCRIPT_RE: Readonly<Record<string, RegExp>> = {
   te: /\p{Script=Telugu}/u,
   ur: /\p{Script=Arabic}/u,
 };
+
 
 /**
  * True when every letter of `text` is in the voice's own script. Measured 2026-12-12: a re-spelling slipped Thai
@@ -141,6 +194,7 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
   const t = now();
   const opening = request.turns.length === 0;
   const language = tutorLanguage(request);
+  const langs = language.mix.map((m) => m.lang);
   const last = request.turns.at(-1)?.text ?? "";
   const focus = `${request.report.topics.map((x) => x.title).join(" ")} ${last.slice(0, 1000)}`;
   const prompt = tutorPrompt(request, language, curriculumFor(deps, focus));
@@ -154,7 +208,7 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
   const acquire = slots(SPEECH_CONCURRENCY);
   const ready: Array<Promise<Spoken>> = [];
   // A holder, not a `let`: it is set inside `add`, and TypeScript does not see closure writes when narrowing.
-  const chosen: { voice: { lang: RecapVoiceLang; script: string | null } | null } = { voice: null };
+  const chosen: { voice: Voice | null } = { voice: tutorVoice(language) };
   let words = 0;
   let ended = false;
   let failure: unknown = null;
@@ -166,27 +220,35 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
   };
 
   /** Queues a sentence; false once the reply is long enough (the rest is dropped). */
-  const add = (sentence: string): boolean => {
-    const n = countWords(sentence);
+  const add = (raw: string): boolean => {
+    const text = dropStrayScripts(raw, langs);
+    const n = countWords(text);
     if (n === 0) return true;
     if (ready.length > 0 && words + n > TALK_MAX_REPLY_WORDS) return false;
     words += n;
-    chosen.voice ??= recapVoice({ paragraphs: [[sentence]], language });
-    ready.push(speechFor(sentence, chosen.voice, deps, internal.signal, acquire));
+    chosen.voice ??= recapVoice({ paragraphs: [[text]], language });
+    ready.push(speechFor(text, chosen.voice, deps, internal.signal, acquire));
     notify();
     return true;
   };
 
   const produce = async (): Promise<void> => {
-    const llmRequest = { purpose: TUTOR_PURPOSE, system: prompt.system, content: prompt.content, effort: "low" as const, maxTokens: TUTOR_MAX_TOKENS };
+    const llmRequest = {
+      purpose: TUTOR_PURPOSE,
+      system: prompt.system,
+      content: prompt.content,
+      effort: "low" as const,
+      maxTokens: TUTOR_MAX_TOKENS,
+      firstWordMs: TUTOR_FIRST_WORD_MS,
+    };
     try {
       for (let attempt = 0; ; attempt++) {
-        const split = new SentenceStream();
-        const plain = new PlainTextFilter();
         try {
           // Once a sentence would go past the limit, nothing after it is said either: never a short one after a long one
           // that was dropped.
-          const take = (sentences: string[]): boolean => sentences.every((s) => add(s));
+          const split = new SentenceStream();
+          const plain = new PlainTextFilter();
+          const take = (sentences: string[]): boolean => sentences.every((x) => add(x));
           let open = true;
           for await (const raw of deps.llm.streamText(llmRequest, internal.signal)) {
             open = take(split.push(plain.push(raw)));

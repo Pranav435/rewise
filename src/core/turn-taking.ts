@@ -227,8 +227,23 @@ aur ya ki ke ka ko se mein me pe par toh to lekin magar kyunki kyuki matlab yaan
     .filter(Boolean),
 );
 
-/** Wait this long after the student's last words before answering (ms). */
-export const TURN_END_MS = { question: 900, complete: 1200, short: 1600, trailing: 2600 } as const;
+/**
+ * Wait this long after the student's last words before answering (ms). Shortened 2026-12-12 (from 900, 1200, 1600 and
+ * 2600) when Rewise began asking for its reply before the wait is over (PREFETCH_MS): the wait now holds back only
+ * the voice, and words heard before it is over still take the turn back.
+ */
+export const TURN_END_MS = { question: 700, complete: 1000, short: 1300, trailing: 2200 } as const;
+
+/**
+ * Rewise asks for its reply this long after the student's last words, while it still waits to be sure they have
+ * finished (TURN_END_MS), so the reply is being written during the wait; it is spoken only once the wait is over, and
+ * thrown away if they say more. After a word that promises more, it asks PREFETCH_LEAD_MS before the wait ends.
+ */
+export const PREFETCH_MS = 300;
+export const PREFETCH_LEAD_MS = 1500;
+
+/** When to ask for the reply to a turn that ends after `wait` ms. */
+export const prefetchDelay = (wait: number): number => Math.max(PREFETCH_MS, wait - PREFETCH_LEAD_MS);
 
 /**
  * How long after the student's last words to take it that they have finished: shortest after a question mark,

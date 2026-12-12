@@ -12,10 +12,14 @@
  *   on from the sentence it was saying. After two false alarms it needs more words before it stops.
  * - Words heard while Rewise is still thinking mean the student had not finished: their turn is taken back, joined to
  *   the rest, and asked again.
- * - What Rewise said before it was cut off is kept, marked interrupted, so it does not repeat itself.
+ * - Rewise asks for its reply a moment after the student stops (prefetchDelay), while it still waits to be sure they
+ *   have finished: the reply is written during the wait, said only once it is over, and dropped if they say more.
+ * - A reply the student cuts off (talking over it, sending a typed turn, Interrupt) stops at once but stays on screen
+ *   whole, marked interrupted with how much of it was said, so Rewise does not repeat itself (owner, 2026-12-12).
  * - With nothing said for TALK_IDLE_PAUSE_MS, or after TALK_MAX_LISTEN_MS, listening pauses (the speech stream costs
- *   credit while open); Resume opens it again. An interruption (another app, a call) pauses everything until the
- *   microphone recovers.
+ *   credit while open); Resume opens it again. Another tab or window in front changes nothing (owner, 2026-12-12).
+ *   When the phone takes the microphone (a call, another app), listening waits until it is back, and Rewise carries
+ *   on thinking and speaking meanwhile.
  * - The student can mute the microphone, type instead, or tap Interrupt.
  * The conversation is saved on the phone after every turn.
  */
@@ -25,7 +29,7 @@ import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import type { Conversation, TalkTurn } from "@shared/talk";
 import { languageProfile } from "../../core/language";
-import { BACKCHANNEL, EchoGuard, isBargeIn, isFillerOnly, isNoiseOnly, talkWords, turnEndDelay } from "../../core/turn-taking";
+import { BACKCHANNEL, EchoGuard, isBargeIn, isFillerOnly, isNoiseOnly, prefetchDelay, talkWords, turnEndDelay } from "../../core/turn-taking";
 import type { SpokenSentence, TutorVoice } from "./voice";
 
 export type TalkPhase =
@@ -108,6 +112,11 @@ export const STUCK_INTERIM_MS = 4000;
 const CONTINUATION_WORDS = 2;
 /** False alarms after which cutting in needs more words. */
 const FALSE_ALARMS_BEFORE_STRICT = 2;
+/**
+ * Replies asked for early in one turn, at most: a student who stops and starts ("so... the chlorophyll... is...")
+ * would otherwise send one at every pause, each a model call on the shared Studio and one of the 30 a minute.
+ */
+const MAX_PREFETCHES_PER_TURN = 2;
 
 /** What a screen reader adds when it reads controls aloud: heard on their own, never the student's words. */
 const SCREEN_READER_WORDS = [
@@ -148,6 +157,13 @@ interface Reply {
   guard: EchoGuard;
 }
 
+/** A reply asked for before the student's turn was over: kept only if the turn ends with the same words. */
+interface Prefetch {
+  /** The student's words it answers. */
+  text: string;
+  reply: Reply;
+}
+
 export function createConversation(deps: ConversationDeps): ConversationController {
   const screen = [...(deps.screenWords ?? []), ...SCREEN_READER_WORDS];
   const screenGuard = new EchoGuard(screen);
@@ -171,6 +187,10 @@ export function createConversation(deps: ConversationDeps): ConversationControll
   let echoUntil = 0;
   let echoGuard: EchoGuard | null = null;
   let falseAlarms = 0;
+  let prefetch: Prefetch | null = null;
+  let cancelPrefetch: (() => void) | null = null;
+  /** Replies asked for early in the student's current turn. */
+  let prefetches = 0;
   let cancelEnd: (() => void) | null = null;
   let cancelIdle: (() => void) | null = null;
   let closed = false;
@@ -221,6 +241,17 @@ export function createConversation(deps: ConversationDeps): ConversationControll
   function clearEnd(): void {
     cancelEnd?.();
     cancelEnd = null;
+    cancelPrefetch?.();
+    cancelPrefetch = null;
+  }
+
+  /** A reply asked for early is thrown away: the student said more, or something else came first. */
+  function dropPrefetch(): void {
+    cancelPrefetch?.();
+    cancelPrefetch = null;
+    const p = prefetch;
+    prefetch = null;
+    p?.reply.abort.abort();
   }
 
   function clearIdle(): void {
@@ -259,6 +290,13 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       live = "";
       endTurn();
     }, wait);
+    // The recogniser has finished what it heard: ask for the reply now, to be said once the wait is over.
+    if (!live && pending.text && prefetches < MAX_PREFETCHES_PER_TURN && !(prefetch && prefetch.text === clip(pending.text))) {
+      cancelPrefetch = deps.after(() => {
+        cancelPrefetch = null;
+        startPrefetch();
+      }, Math.min(prefetchDelay(wait), wait - 1));
+    }
   }
 
   // ------------------------------------------------------------------ what was heard
@@ -295,9 +333,11 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     return true;
   }
 
+  /** New words from the student: their turn goes on (a reply asked for early no longer fits it). */
   function hearing(): void {
     if (phase === "listening" || phase === "starting") phase = "hearing";
     clearIdle();
+    dropPrefetch();
   }
 
   const events: TalkListenEvents = {
@@ -338,9 +378,20 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       emit();
     },
 
+    /**
+     * The phone took the microphone (a call, another app) or its audio stalled. Only listening waits: Rewise carries on
+     * thinking and speaking, and what the student had said so far is their turn.
+     */
     onInterrupted() {
       if (closed || pausedFor) return;
-      pause("interrupted");
+      clearIdle();
+      pausedFor = "interrupted";
+      if (live) pending = { text: join(pending.text, live), segments: pending.segments };
+      live = "";
+      // A turn is asked; words over Rewise that were nothing let it carry on; nothing at all waits, paused.
+      if (phase === "hearing") endTurn();
+      else if (phase === "listening" || phase === "starting") phase = "paused";
+      emit();
     },
 
     onRecovered() {
@@ -365,7 +416,11 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     const segments = pending.segments;
     pending = EMPTY_PENDING;
     live = "";
-    if (!text || (suspended ? isFillerOnly(text) : isNoiseOnly(text))) {
+    const early = prefetch;
+    prefetch = null;
+    prefetches = 0;
+    if (!makesTurn(text)) {
+      early?.reply.abort.abort();
       if (suspended) carryOn();
       else if (phase === "hearing") toListening();
       emit();
@@ -376,17 +431,38 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       suspended = null;
       falseAlarms = 0; // a real cut-in: back to the usual two words
     }
-    const measured = segments.length ? languageProfile(segments) : null;
-    addTurn({ role: "student", text, ...(measured && measured.words > 0 ? { language: measured } : {}) });
+    addTurn(studentTurn(text, segments));
+    if (early && early.text === text && !early.reply.abort.signal.aborted) return adopt(early.reply);
+    early?.reply.abort.abort();
     deps.voice.chime();
     ask();
   }
 
-  /** Rewise's reply as far as it was said, kept as an interrupted turn; the rest is dropped. */
+  /** Whether what the student said is a turn: over Rewise, only real words; while it waits, anything but "umm". */
+  const makesTurn = (text: string): boolean => !!text && !(suspended ? isFillerOnly(text) : isNoiseOnly(text));
+
+  function studentTurn(text: string, segments: readonly Segment[]): Omit<TalkTurn, "id" | "at"> {
+    const measured = segments.length ? languageProfile(segments) : null;
+    return { role: "student", text, ...(measured && measured.words > 0 ? { language: measured } : {}) };
+  }
+
+  /**
+   * A reply cut off, as it is kept: everything written so far (it is on screen), marked interrupted, with how much of
+   * it was said aloud. Null when nothing had been written.
+   */
+  function cutOffTurn(r: Reply): Omit<TalkTurn, "id" | "at"> | null {
+    const texts = r.sentences.map((s) => s.text);
+    const text = clip(texts.join(" "));
+    if (!text) return null;
+    const said = Math.min(text.length, texts.slice(0, r.started).join(" ").length);
+    return { role: "tutor", text, interrupted: true, ...(said < text.length ? { said } : {}) };
+  }
+
+  /** Rewise's reply, cut off: kept whole as an interrupted turn (cutOffTurn), and no more of it is written. */
   function keepCutOff(r: Reply): void {
     r.abort.abort();
-    const said = r.sentences.slice(0, r.started).map((s) => s.text);
-    if (said.length) addTurn({ role: "tutor", text: said.join(" "), interrupted: true });
+    const turn = cutOffTurn(r);
+    if (turn) addTurn(turn);
   }
 
   /** A false alarm: Rewise goes on from the sentence it was saying when it stopped. */
@@ -444,14 +520,22 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     emit();
   }
 
-  /** Stops whatever Rewise was saying or about to say; what it said stays, marked interrupted. */
+  /**
+   * Stops whatever Rewise was saying or about to say. What it had written stays, whole, marked interrupted with how
+   * much was said; a reply asked for early is dropped.
+   */
   function silence(): void {
+    dropPrefetch();
     const r = reply ?? suspended;
     deps.voice.stop();
     reply = null;
     suspended = null;
-    if (r && r.started > 0) keepCutOff(r);
+    if (r && r.sentences.length > 0) keepCutOff(r);
     else r?.abort.abort();
+  }
+
+  function newReply(): Reply {
+    return { sentences: [], current: -1, done: false, abort: new AbortController(), base: 0, started: 0, guard: new EchoGuard(screen) };
   }
 
   /** Asks Rewise for its next turn (the opening, when there are no turns yet). */
@@ -459,23 +543,54 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     if (closed) return;
     silence();
     error = null;
-    const r: Reply = {
-      sentences: [],
-      current: -1,
-      done: false,
-      abort: new AbortController(),
-      base: 0,
-      started: 0,
-      guard: new EchoGuard(screen),
-    };
+    const r = newReply();
     reply = r;
     echoGuard = r.guard;
     phase = "thinking";
     emit();
-    const mine = () => !closed && (reply === r || suspended === r) && !r.abort.signal.aborted;
+    stream(r, turns);
+  }
+
+  /**
+   * Asks for the reply to what the student has said so far, before their turn is over (scheduleEnd): written while
+   * Rewise waits to be sure they have finished, and kept only if they have (endTurn). The turns it is asked with are
+   * the ones endTurn would keep: a reply they cut off, then their words.
+   */
+  function startPrefetch(): void {
+    const text = clip(pending.text);
+    if (closed || phase !== "hearing" || live || !makesTurn(text)) return;
+    dropPrefetch();
+    const at = deps.now();
+    const cut = suspended ? cutOffTurn(suspended) : null;
+    const ahead: TalkTurn[] = [
+      ...(cut ? [{ ...cut, id: "early-cut", at }] : []),
+      { ...studentTurn(text, pending.segments), id: "early", at: at + 1 },
+    ];
+    const r = newReply();
+    prefetch = { text, reply: r };
+    prefetches++;
+    stream(r, [...turns, ...ahead]);
+  }
+
+  /** The reply asked for early becomes Rewise's answer: what it has written so far is said now, the rest as it comes. */
+  function adopt(r: Reply): void {
+    silence();
+    error = null;
+    reply = r;
+    echoGuard = r.guard;
+    phase = "thinking";
+    if (r.sentences.length === 0) deps.voice.chime();
+    for (const sentence of r.sentences) deps.voice.say(sentence);
+    if (r.done && !deps.voice.busy()) finishReply();
+    emit();
+  }
+
+  /** Reads one tutor turn into `r`: said at once while it is the reply, made ready while it is asked early. */
+  function stream(r: Reply, asked: readonly TalkTurn[]): void {
+    const mine = () => !closed && (reply === r || suspended === r || prefetch?.reply === r) && !r.abort.signal.aborted;
     void (async () => {
       try {
-        for await (const event of deps.talk.turn({ sessionId: deps.sessionId, report: deps.report, turns }, r.abort.signal)) {
+        for await (const event of deps.talk.turn({ sessionId: deps.sessionId, report: deps.report, turns: asked }, r.abort.signal)) {
           if (!mine()) return;
           if (event.type === "voice") deps.voice.use(event.lang);
           else if (event.type === "sentence") {
@@ -483,9 +598,11 @@ export function createConversation(deps: ConversationDeps): ConversationControll
             r.sentences.push(sentence);
             r.guard.add(sentence.text);
             r.guard.add(sentence.speech);
-            // A reply the student stopped keeps its sentences quietly, in case it carries on.
+            // A reply the student stopped keeps its sentences quietly, in case it carries on; one asked early gets its
+            // first clips made, so it can start the moment their turn is over.
             if (reply === r) deps.voice.say(sentence);
-            emit();
+            else if (prefetch?.reply === r && r.sentences.length <= 2) deps.voice.warm(sentence);
+            if (reply === r || suspended === r) emit();
           } else if (event.type === "error") throw new Error(event.error.message);
           else break;
         }
@@ -496,6 +613,11 @@ export function createConversation(deps: ConversationDeps): ConversationControll
         if (!mine()) return;
         r.done = true;
         deps.log?.("tutor turn failed", e);
+        if (prefetch?.reply === r) {
+          // Asked early and failed: asked again, in full view, when the turn is over.
+          prefetch = null;
+          return;
+        }
         if (r.sentences.length > 0) {
           // It broke off after saying something: what was said stands.
           if (reply === r && !deps.voice.busy()) finishReply();
@@ -534,7 +656,8 @@ export function createConversation(deps: ConversationDeps): ConversationControll
 
   function open(prepared: unknown): void {
     if (closed) return;
-    const l = deps.talk.listen({ events, prepared });
+    // Listening for the languages spoken in this session.
+    const l = deps.talk.listen({ events, prepared, sessionId: deps.sessionId });
     listener = l;
     listeningSince = deps.now();
     l.setMuted(muted);
@@ -558,19 +681,17 @@ export function createConversation(deps: ConversationDeps): ConversationControll
   }
 
   /**
-   * Listening pauses. Rewise stops, keeping what it said; half-heard words are dropped (the student was not there to
-   * finish them, or said nothing for minutes). An interruption keeps the microphone, which recovers on its own.
+   * Listening pauses after a long quiet stretch or the listening limit: the microphone closes (the speech stream costs
+   * credit while open). Rewise is waiting for the student by then; anything half heard is kept as their turn.
    */
-  function pause(why: PausedFor): void {
+  function pause(why: Exclude<PausedFor, "interrupted">): void {
     clearEnd();
     clearIdle();
     silence();
     keepUnfinished();
-    if (why !== "interrupted") {
-      const l = listener;
-      listener = null;
-      void l?.stop();
-    }
+    const l = listener;
+    listener = null;
+    void l?.stop();
     phase = "paused";
     pausedFor = why;
     emit();
@@ -628,6 +749,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       silence();
       // Whatever was half heard goes: they typed what they meant. Listening stays as it was (paused or not).
       pending = EMPTY_PENDING;
+      prefetches = 0;
       live = "";
       addTurn({ role: "student", text, typed: true });
       ask();

@@ -303,3 +303,21 @@ describe("review fixes", () => {
     expect(t.log).toEqual(["start 0", "drain"]);
   });
 });
+
+describe("making clips ahead (a reply asked for before the student's turn is over)", () => {
+  test("warm makes a sentence's clip without saying it; only in the neural voice's own script, and only when it is ready", async () => {
+    const loading = fakeNeural(["hi"]);
+    const before = setup({ neural: loading });
+    before.voice.use("hi");
+    before.voice.warm(s("Chlorophyll light leta hai.", "क्लोरोफ़िल लाइट लेता है।"));
+    expect(loading.made).toEqual([]); // the voice is still loading: nothing to make it with
+
+    const t = await neuralReady("hi");
+    t.voice.warm(s("Chlorophyll light leta hai.", "क्लोरोफ़िल लाइट लेता है।"));
+    t.voice.warm(s("Leaf green hai.", "Leaf green hai.")); // still in Latin letters: the phone's voice would say it
+    expect(t.neural.made).toEqual(["क्लोरोफ़िल लाइट लेता है।"]);
+    expect(t.audio.plays).toEqual([]);
+    expect(t.log).toEqual([]);
+    expect(t.voice.busy()).toBe(false);
+  });
+});

@@ -223,7 +223,12 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
     const context = turns
       .slice(Math.max(0, first - TALK_LEARN_LEAD_TURNS))
       .slice(-TALK_LEARN_MAX_TURNS)
-      .map((t) => ({ role: t.role, text: t.text, ...(t.interrupted ? { interrupted: true } : {}) }));
+      .map((t) => ({
+        role: t.role,
+        text: t.text,
+        ...(t.interrupted ? { interrupted: true } : {}),
+        ...(t.interrupted && t.said !== undefined ? { said: t.said } : {}),
+      }));
     return { fresh, context };
   }
 

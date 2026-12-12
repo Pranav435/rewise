@@ -63,6 +63,13 @@ export interface CaptureOptions {
   onRecovered(): void;
   /** Session-clock time of the first frame (non-zero when resuming mid-session). */
   clockOffsetMs?: number;
+  /**
+   * Whether the page being hidden (another tab or window, the phone locked) counts as an interruption. Default true: a
+   * study session records the gap. Talk it through passes false: the student may look at another tab while they talk
+   * (owner, 2026-12-12), and where the phone really stops the microphone in the background, the track's mute or the
+   * stalled audio says so on its own.
+   */
+  hiddenInterrupts?: boolean;
 }
 
 export interface Capture {
@@ -198,9 +205,11 @@ export function createCapture(options: CaptureOptions): Capture {
       on(document, "pointerdown", () => {
         if (!stopped && context.state !== "running") void context.resume().catch(() => undefined);
       });
+      const hiddenInterrupts = options.hiddenInterrupts ?? true;
       on(document, "visibilitychange", () => {
-        if (document.visibilityState === "hidden") tracker.raise("page-hidden");
-        else {
+        if (document.visibilityState === "hidden") {
+          if (hiddenInterrupts) tracker.raise("page-hidden");
+        } else {
           tracker.clear("page-hidden");
           void context.resume().catch(() => undefined);
         }

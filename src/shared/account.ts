@@ -7,6 +7,7 @@
  * Without an account ("continue without signing in") nothing is kept: reports last for the visit only.
  */
 import { z } from "zod";
+import { MIN_LANGUAGE_SHARE, MIN_PROFILE_WORDS, type LanguageProfile } from "./language";
 import { LevelSchema } from "./level";
 import { ReportSchema } from "./report";
 import { MemorySchema, type MemoryPrefs } from "./memory";
@@ -119,6 +120,21 @@ export function deepgramListen(languages: readonly SpeakingLanguage[]): { langua
   if (langs.length === 0) return { language: "multi" };
   if (langs.length === 1 && (langs[0] === "en" || langs[0] === "hi")) return { language: langs[0] };
   return { language: "multi", hints: cleanLanguages([...langs, "en"]) };
+}
+
+/**
+ * The languages to listen for in a session's conversation (Talk it through): the ones the student actually spoke in
+ * that session, measured from its transcript, since a student may speak a different mix in each session. A session in
+ * English alone gets the English model; one with an Indian language gets the code-switching model expecting only that
+ * language (or those) and English, never the others. A session too short to tell falls back on the student's settings.
+ * (Owner, 2026-12-12: the conversation must understand and use the language mix of that session only.)
+ */
+export function sessionListenLanguages(profile: LanguageProfile | undefined, chosen: readonly SpeakingLanguage[]): SpeakingLanguage[] {
+  if (!profile || profile.words < MIN_PROFILE_WORDS) return [...chosen];
+  const spoken = cleanLanguages(profile.mix.filter((m) => m.share >= MIN_LANGUAGE_SHARE).map((m) => m.lang));
+  const own = spoken.filter((l) => l !== "en");
+  if (own.length > 0) return cleanLanguages([...own, "en"]);
+  return spoken.length > 0 ? spoken : [...chosen];
 }
 
 // ---------------------------------------------------------------- users and profiles

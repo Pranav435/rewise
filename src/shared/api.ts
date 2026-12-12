@@ -266,8 +266,9 @@ export type RecapSpeechResponse = z.infer<typeof RecapSpeechResponseSchema>;
 export const TutorTurnSchema = z.object({
   role: TalkRoleSchema,
   text: z.string().min(1).max(TALK_TURN_MAX_CHARS),
-  /** A tutor turn the student cut off: `text` is what was said before they did. */
+  /** A tutor turn the student cut off: `text` is the reply as shown, `said` how much of it was read aloud (all when absent). */
   interrupted: z.boolean().optional(),
+  said: z.number().int().min(0).max(TALK_TURN_MAX_CHARS).optional(),
 });
 export type TutorTurn = z.infer<typeof TutorTurnSchema>;
 

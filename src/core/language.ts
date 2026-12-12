@@ -233,6 +233,20 @@ export function blendProfiles(a: LanguageProfile, b: LanguageProfile, weightA: n
   return { words: a.words + b.words, mix };
 }
 
+/**
+ * `profile` with only the languages in `langs`, their shares renormalised and its word count scaled to what is left.
+ * Empty when it has none of them.
+ */
+export function onlyLanguages(profile: LanguageProfile, langs: readonly string[]): LanguageProfile {
+  const kept = profile.mix.filter((m) => langs.includes(m.lang));
+  const total = kept.reduce((n, m) => n + m.share, 0);
+  if (total === 0) return { words: 0, mix: [] };
+  return {
+    words: Math.round(profile.words * Math.min(1, total)),
+    mix: kept.map((m) => ({ lang: m.lang, share: Math.round((m.share / total) * 100) / 100 })),
+  };
+}
+
 /** This session's mix, or the student's usual one when this session has too little speech to tell. */
 export function pickLanguage(measured: LanguageProfile, usual: LanguageProfile | undefined): LanguageProfile {
   if (measured.words >= MIN_PROFILE_WORDS || !usual || usual.words < MIN_PROFILE_WORDS) return measured;

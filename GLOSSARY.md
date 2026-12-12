@@ -126,7 +126,7 @@ _Avoid_: Document, file, source, notes (on its own)
 ## Talking it through
 
 **Conversation**:
-A spoken back-and-forth with Rewise about one report ("Talk it through"): Rewise opens with an offer built from the report, then the student asks, explains back or cuts in, and Rewise answers aloud in their language mix and way of talking. Kept on the phone with its session, never on the server.
+A spoken back-and-forth with Rewise about one report ("Talk it through"): Rewise opens with an offer built from the report, then the student asks, explains back or cuts in, and Rewise answers aloud in the languages and mix of that session (never their usual mix from other sessions) and their way of talking. Kept on the phone with its session, never on the server.
 _Avoid_: Chat, call, tutoring session (a session is the studying out loud)
 
 **Turn**:
@@ -134,7 +134,7 @@ One go at talking in a conversation: the student's words up to a pause, or one r
 _Avoid_: Message, utterance
 
 **Cut in**:
-The student talking while Rewise speaks, which stops it at once. Rewise keeps what it had said, marked as cut off; if nothing real was said, it carries on. The Interrupt button does the same on purpose.
+The student talking while Rewise speaks, which stops it at once. Rewise keeps its whole reply on screen, marked where they cut in (the rest stays there to read, unsaid); if nothing real was said, it carries on. Sending a typed turn, or the Interrupt button, does the same on purpose. Another tab or window in front never cuts Rewise off.
 _Avoid_: Barge-in (the code's word), interruption (that is the phone taking the microphone away)
 
 ## Memory

@@ -115,4 +115,47 @@ describe("fallback llm", () => {
     expect(seen).toEqual(["one "]);
     expect(backup.calls.stream).toBe(0);
   });
+
+  it("a reply someone waits on moves to the backup when the primary is slow to write its first word; it is not marked down", async () => {
+    const reasons: string[] = [];
+    const breaker = { openUntil: 0 };
+    /** A primary that writes nothing until it is aborted (a busy queue), and notices the abort. */
+    const busy: LlmClient = {
+      kind: "local",
+      structured: async <T,>(): Promise<T> => ({ answer: "local" }) as T,
+      // eslint-disable-next-line require-yield -- a busy model: no word until it is given up on
+      async *streamText(_r, signal) {
+        await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
+        throw new Error("aborted");
+      },
+    };
+    const backup = client("backup");
+    const llm = createFallbackLlm(busy, backup.llm, { breaker, onFallback: (_p, reason) => reasons.push(reason) });
+    expect(await collect(llm.streamText({ ...text, purpose: "tutor", firstWordMs: 20 }))).toBe("backup");
+    expect(reasons).toEqual(["primary slow to start"]);
+    expect(breaker.openUntil).toBe(0);
+
+    // In time: the primary's words, and no deadline left running.
+    const quick = createFallbackLlm(client("local").llm, client("backup").llm, { breaker });
+    expect(await collect(quick.streamText({ ...text, firstWordMs: 1000 }))).toBe("local");
+  });
+
+  it("the caller leaving while the primary is slow does not go to the backup", async () => {
+    const busy: LlmClient = {
+      kind: "local",
+      structured: async <T,>(): Promise<T> => ({ answer: "local" }) as T,
+      // eslint-disable-next-line require-yield -- a busy model: no word until it is given up on
+      async *streamText(_r, signal) {
+        await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
+        throw new Error("aborted");
+      },
+    };
+    const backup = client("backup");
+    const llm = createFallbackLlm(busy, backup.llm, { breaker: { openUntil: 0 } });
+    const leave = new AbortController();
+    const reading = collect(llm.streamText({ ...text, firstWordMs: 5000 }, leave.signal));
+    leave.abort();
+    await expect(reading).rejects.toThrow();
+    expect(backup.calls.stream).toBe(0);
+  });
 });

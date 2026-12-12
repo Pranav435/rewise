@@ -53,6 +53,7 @@ function quickVoice(): TutorVoice & { said: string[] } {
       index = 0;
       busy = false;
     },
+    warm: () => undefined,
     busy: () => busy || queue.length > 0,
     chime: () => undefined,
     status: () => NO_VOICE, // the same object every time, as React's external store needs
@@ -195,6 +196,57 @@ describe("Talk it through sheet", () => {
     await waitFor(() => expect(within(log).getAllByRole("listitem")).toHaveLength(3));
     expect(log).toHaveTextContent("Chlorophyll ki wajah se. (you cut in)");
     expect(c.calls.talkTurns).toHaveLength(0);
+  });
+
+  test("a reply cut off shows whole: what was said, where they cut in, and the rest, still there to read", async () => {
+    const c = createFakeController();
+    c.conversation = {
+      sessionId: own.sessionId,
+      owner: "device",
+      startedAt: 1,
+      updatedAt: 2,
+      turns: [
+        { id: "a", role: "tutor", text: "Chlorophyll reflects green. It absorbs red and blue.", at: 1, interrupted: true, said: 27 },
+        { id: "b", role: "student", text: "Wait, and stomata?", at: 2 },
+      ],
+    };
+    c.tutorEvents = reply("Stomata are pores.");
+    mountSheet(c);
+    const dialog = await screen.findByRole("dialog", { name: "Talk it through" });
+    const log = within(dialog).getByRole("list", { name: "Your conversation" });
+    await waitFor(() => expect(log).toHaveTextContent("Chlorophyll reflects green. (you cut in here) It absorbs red and blue."));
+    expect(within(log).getByText("It absorbs red and blue.", { exact: false })).toHaveClass("talk__unsaid");
+    // Rewise is told how far it got, and what was only on screen.
+    await waitFor(() => expect(c.calls.talkTurns).toHaveLength(1));
+    expect(c.calls.talkTurns[0]?.turns[0]).toMatchObject({ interrupted: true, said: 27 });
+  });
+
+  test("a typed question while Rewise speaks cuts it off, and the rest of its reply stays on screen", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    // A voice still saying the first sentence when the student types.
+    const voice = quickVoice();
+    let events: TutorVoiceEvents | null = null;
+    let queued = 0;
+    voice.bind = (e) => {
+      events = e;
+      return () => (events = null);
+    };
+    voice.say = () => {
+      if (queued++ === 0) events?.onStart(0);
+    };
+    voice.stop = () => (queued = 0);
+    voice.busy = () => queued > 0;
+    c.tutorEvents = reply("Chalo, chlorophyll se shuru karein?", "Ya pehle koi doubt?");
+    mountSheet(c, voice);
+    const dialog = await screen.findByRole("dialog", { name: "Talk it through" });
+    const log = within(dialog).getByRole("list", { name: "Your conversation" });
+    await waitFor(() => expect(log).toHaveTextContent("Ya pehle koi doubt?"));
+    c.tutorEvents = reply("Theek hai.");
+    await user.type(within(dialog).getByLabelText("Type instead"), "doubt hai");
+    await user.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(log).toHaveTextContent("Chalo, chlorophyll se shuru karein? (you cut in here) Ya pehle koi doubt?"));
+    expect(log).toHaveTextContent("doubt hai");
   });
 
   test("ending it saves, then learns from what was said", async () => {

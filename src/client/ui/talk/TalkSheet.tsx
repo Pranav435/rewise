@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { languageName, likelyRecapLang, type LanguageProfile } from "@shared/language";
 import type { Report } from "@shared/report";
+import type { TalkTurn } from "@shared/talk";
 import { browserSpeech } from "../../audio/recap-player";
 import { piperVoices } from "../../audio/piper/client";
 import { prepareAudio } from "../../capture/capture";
 import { useSessionController } from "../../session/context";
 import { createConversation, type ConversationController, type TalkSnapshot } from "../../talk/conversation";
 import { takeTalkPrimer, unlockPhoneVoice } from "../../talk/prime";
+import { createTalkTimers, type TalkTimers } from "../../talk/timers";
 import { createTutorVoice, type TutorVoice, type VoiceStatus } from "../../talk/voice";
 import { topicNamesLine } from "../gaps";
 import { IconMic, IconMicOff, IconStop } from "../icons";
@@ -41,7 +43,7 @@ const LINES = {
 const PAUSED = {
   idle: "Rewise stopped listening after two quiet minutes.",
   limit: "Rewise stopped listening after 30 minutes.",
-  interrupted: "Rewise stopped listening while you were away. It carries on when you're back.",
+  interrupted: "Something else has the microphone just now (a call or another app). Rewise listens again as soon as it's free.",
 } as const;
 
 const NO_VOICE = "Your browser can't speak, so Rewise's answers appear here to read.";
@@ -98,6 +100,8 @@ function voiceLine(v: VoiceStatus): string | null {
 interface Running {
   conversation: ConversationController | null;
   voice: TutorVoice;
+  /** Timers that keep time while another tab or window is in front. */
+  timers: TalkTimers;
   closeTimer: number | null;
   ended: boolean;
 }
@@ -116,6 +120,7 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
       running.closeTimer = null;
     } else if (!running) {
       const primer = takeTalkPrimer();
+      const timers = createTalkTimers();
       const v =
         injected ??
         createTutorVoice({
@@ -124,10 +129,10 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
           phone: browserSpeech(),
           createUrl: (blob) => URL.createObjectURL(blob),
           revokeUrl: (url) => URL.revokeObjectURL(url),
-          setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-          clearTimeout: (h) => window.clearTimeout(h as number),
+          setTimeout: (fn, ms) => timers.after(fn, ms),
+          clearTimeout: (cancel) => (cancel as () => void)(),
         });
-      const r: Running = { conversation: null, voice: v, closeTimer: null, ended: false };
+      const r: Running = { conversation: null, voice: v, timers, closeTimer: null, ended: false };
       running = r;
       ref.current = r;
       setVoice(v);
@@ -149,10 +154,7 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
             talk: controller.talk,
             voice: v,
             now: () => Date.now(),
-            after(fn, ms) {
-              const id = window.setTimeout(fn, ms);
-              return () => window.clearTimeout(id);
-            },
+            after: (fn, ms) => timers.after(fn, ms),
             randomId: () => crypto.randomUUID(),
             screenWords: SCREEN_WORDS,
             log: (message, error) => console.warn(`[rewise] ${message}`, error ?? ""),
@@ -170,6 +172,7 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
         if (ref.current === r) ref.current = null;
         void (r.conversation ? r.conversation.close() : Promise.resolve()).then(() => {
           if (!injected) r.voice.dispose();
+          r.timers.dispose();
           // What they said is learned from once it is all saved (memory on, enough said).
           return controller.talk.learn(report.sessionId);
         });
@@ -192,6 +195,24 @@ const EMPTY: TalkSnapshot = {
 };
 const NO_VOICE_STATUS: VoiceStatus = { kind: "none" };
 const noop = () => () => undefined;
+
+/**
+ * A turn as shown. A reply the student cut off shows whole: what was said, where they cut in, and the rest, dimmed,
+ * which was written and shown but never said (owner, 2026-12-12: the rest must not disappear).
+ */
+function TurnText({ turn }: { turn: TalkTurn }) {
+  if (!turn.interrupted) return <>{turn.text}</>;
+  const at = Math.min(turn.said ?? turn.text.length, turn.text.length);
+  const said = turn.text.slice(0, at).trim();
+  const rest = turn.text.slice(at).trim();
+  return (
+    <>
+      {said}
+      <span className="talk__cut"> ({rest ? "you cut in here" : "you cut in"})</span>
+      {rest && <span className="talk__unsaid"> {rest}</span>}
+    </>
+  );
+}
 
 /** The microphone's level as a dot that grows with the student's voice (drawn per frame, never re-rendered). */
 function LevelDot({ conversation }: { conversation: ConversationController | null }) {
@@ -280,8 +301,7 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
             <li key={t.id} className={`talk__turn talk__turn--${t.role}`}>
               <span className="talk__who">{t.role === "student" ? "You" : "Rewise"}</span>
               <p className="talk__text">
-                {t.text}
-                {t.interrupted && <span className="talk__cut"> (you cut in)</span>}
+                <TurnText turn={t} />
               </p>
             </li>
           ))}

@@ -1116,7 +1116,10 @@ describe("Talk it through (engine)", () => {
     const h = setup({ tutor: async function* (r) { requests.push(r); yield { type: "done" as const }; } });
     await withSession(h);
     await h.controller.memory.add("Explain with cricket examples, please.");
-    const turns = [turn("tutor", "Shuru karein?", 1), turn("student", "Haan, chlorophyll kya karta hai?", 2, { language: { words: 5, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] } })];
+    const turns = [
+      turn("tutor", "Shuru karein? Ya doubt?", 1, { interrupted: true, said: 13 }),
+      turn("student", "Haan, chlorophyll kya karta hai?", 2, { language: { words: 5, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] } }),
+    ];
     const events = [];
     for await (const e of h.controller.talk.turn({ sessionId: sid, report: makeReport(sid), turns })) events.push(e);
     expect(events).toEqual([{ type: "done" }]);
@@ -1127,7 +1130,8 @@ describe("Talk it through (engine)", () => {
     expect(r.language?.words).toBeGreaterThan(0);
     expect(r.talkLanguage).toEqual({ words: 5, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] });
     expect(r.student?.memories.map((m) => m.text)).toContain("Explain with cricket examples, please.");
-    expect(r.turns).toEqual([{ role: "tutor", text: "Shuru karein?" }, { role: "student", text: "Haan, chlorophyll kya karta hai?" }]);
+    // A reply cut off goes whole, with how much of it was said.
+    expect(r.turns).toEqual([{ role: "tutor", text: "Shuru karein? Ya doubt?", interrupted: true, said: 13 }, { role: "student", text: "Haan, chlorophyll kya karta hai?" }]);
   });
 
   it("the sample never reaches the network; a failure becomes a plain sentence", async () => {
@@ -1189,6 +1193,28 @@ describe("Talk it through (engine)", () => {
     await listener.stop();
     expect(speech.stopped).toBe(true);
     expect(h.deps.wakeLock.release).toHaveBeenCalled();
+  });
+
+  it("listening hears the languages spoken in this session, and another tab in front is not an interruption", async () => {
+    const h = setup({ speechMode: "live" });
+    await withSession(h);
+    const none = { onInterim: () => undefined, onSegment: () => undefined, onInterrupted: () => undefined, onRecovered: () => undefined };
+    const listener = h.controller.talk.listen({ events: none, sessionId: sid });
+    expect(h.speeches.at(-1)?.kind).toBe("deepgram");
+    const languages = async () => (h.speechOptions.at(-1) as { languages: Promise<readonly string[]> }).languages;
+    // The session is all but entirely English: the English model.
+    expect(await languages()).toEqual(["en"]);
+    expect(h.captures.at(-1)!.options.hiddenInterrupts).toBe(false);
+    await listener.stop();
+    // A Hindi and English session: those two, whatever else the student has chosen.
+    const mixed = "talk-hinglish";
+    await h.repo.createSession({ id: mixed, startedAt: 1, endedAt: 2, durationMs: 1, level: "class-9", status: "analysed", gaps: [], material: null, doubtCount: 0, title: "Light", owner: DEVICE_OWNER });
+    await h.repo.appendSegment(mixed, seg(0, "Light ek energy hai jo straight lines mein travel karti hai aur hum isko dekh sakte hain kyunki ye reflect hoti hai"));
+    h.controller.talk.listen({ events: none, sessionId: mixed });
+    expect(await languages()).toEqual(["en", "hi"]);
+    // Without a session: the student's settings, as for a study session.
+    h.controller.talk.listen({ events: none });
+    expect(await (h.speechOptions.at(-1) as { languages: Promise<readonly string[]> }).languages).toEqual([]);
   });
 
   it("a microphone that will not open says why, in plain words", async () => {

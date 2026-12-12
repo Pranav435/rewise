@@ -42,6 +42,11 @@ export interface TutorVoice {
   use(lang: string): void;
   /** Queues the reply's next sentence. */
   say(sentence: SpokenSentence): void;
+  /**
+   * Makes a sentence's clip now, without saying it: a reply asked for before the student's turn was over can then
+   * start the moment it is. A later say() of the same sentence uses the clip.
+   */
+  warm(sentence: SpokenSentence): void;
   /** Stops at once and forgets what was queued; the next say() is sentence 0 of a new reply. */
   stop(): void;
   /** True while a sentence is being said or waiting to be. */
@@ -358,6 +363,13 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
     },
 
     stop,
+
+    warm(sentence) {
+      if (disposed) return;
+      const speaker = neuralFor(lang);
+      if (!speaker || modeFor("neural", sentence) !== "neural") return;
+      speaker.speak(sentence.speech).catch(() => undefined);
+    },
 
     busy: () => playing !== null || queue.length > 0,
 

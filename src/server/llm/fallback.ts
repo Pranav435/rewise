@@ -4,7 +4,9 @@
  * Any failure of the primary except the caller's own abort moves that call to the backup: the Studio asleep or
  * offline (the tunnel answers 502/530), busy (the gateway answers 503), timed out, or a reply that is not valid
  * JSON. A text stream moves only if it fails before its first word; after that the caller has shown text, so the
- * error is the caller's to handle.
+ * error is the caller's to handle. A text stream that asks for it (`firstWordMs`) also moves when the primary has not
+ * written its first word in time: the Studio is shared, and a conversation cannot wait 10 to 20 s on its queue
+ * (measured 2026-12-12).
  *
  * When the primary cannot be reached (LlmUnavailableError), it is skipped for `cooldownMs`, so a session does not
  * wait on a dead tunnel call after call. The state lives in the `breaker` the caller passes: one per Worker
@@ -66,14 +68,36 @@ export function createFallbackLlm(primary: LlmClient, backup: LlmClient, options
         return;
       }
       let started = false;
+      // A primary slow to write its first word is given up on, for a reply someone is waiting on.
+      const own = new AbortController();
+      const forward = () => own.abort();
+      if (signal?.aborted) own.abort();
+      else signal?.addEventListener("abort", forward, { once: true });
+      let slow = false;
+      const deadline = request.firstWordMs
+        ? setTimeout(() => {
+            if (started) return;
+            slow = true;
+            own.abort();
+          }, request.firstWordMs)
+        : null;
       try {
-        for await (const delta of primary.streamText(request, signal)) {
-          started = true;
+        for await (const delta of primary.streamText(request, own.signal)) {
+          if (!started) {
+            started = true;
+            if (deadline) clearTimeout(deadline);
+          }
           yield delta;
         }
         return;
       } catch (error) {
-        if (started || !moveOn(request.purpose, error, signal)) throw error;
+        if (started || signal?.aborted) throw error;
+        // Slow is not down: the primary is busy, not unreachable, so it is not skipped for the calls after this one.
+        if (slow) options.onFallback?.(request.purpose, "primary slow to start");
+        else if (!moveOn(request.purpose, error, signal)) throw error;
+      } finally {
+        if (deadline) clearTimeout(deadline);
+        signal?.removeEventListener("abort", forward);
       }
       yield* backup.streamText(request, signal);
     },

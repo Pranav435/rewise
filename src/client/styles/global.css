@@ -874,6 +874,8 @@ button.tool:active { background: var(--raised); }
 .talk__who { font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); }
 .talk__text { margin: 0; line-height: var(--leading-body); overflow-wrap: anywhere; white-space: pre-wrap; }
 .talk__cut { color: var(--text-muted); font-size: var(--text-sm); }
+/* What a cut-off reply had written but never said: still there to read, quieter than what was said. */
+.talk__unsaid { color: var(--text-muted); }
 .talk__empty { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); max-width: 70%; }
 .talk__controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .talk__controls .btn { flex: 1 1 9rem; gap: var(--space-2); }

@@ -36,6 +36,11 @@ export interface LlmTextRequest {
   content: LlmContent[];
   effort: LlmEffort;
   maxTokens: number;
+  /**
+   * For a reply someone is waiting on (Talk it through): when the primary model has not written its first word by
+   * then (busy with other work), the call goes to the backup instead. Only the fallback client reads it.
+   */
+  firstWordMs?: number;
 }
 
 export class LlmError extends Error {
