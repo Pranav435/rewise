@@ -2,7 +2,9 @@
  * npm run smoke:live
  * One real check per provider whose key is in .env (or the environment); others are skipped.
  *  - Deepgram: mint a short-lived token (/v1/auth/grant), stream fixtures/audio/fixture1.wav over the
- *    live WebSocket at real time, report the transcript and the % of key terms found (AC3 needs >= 90%).
+ *    live WebSocket at real time with the app's own URL (deepgramLiveUrl), report the transcript and the % of key
+ *    terms found (AC3 needs >= 90%). A formula said aloud counts in its spoken form: "C O two" is a faithful
+ *    transcript of CO2.
  *  - Workers AI: one tiny structured call over the REST API (AI_MODEL, else the default), with the wrangler login
  *    or CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN.
  *  - Local model: with LOCAL_LLM_URL and LOCAL_LLM_TOKEN, the same structured call (JSON grammar, as in production)
@@ -15,6 +17,10 @@ import { deepgramLiveUrl } from "../src/shared/speech";
 import { downsample, parseWav } from "./wav";
 
 const KEY_TERMS = ["photosynthesis", "sunlight", "CO2", "glucose", "oxygen", "roots", "stomata", "doubt"];
+/** Spoken forms a key term may take in a transcript; any other term must appear as written. */
+const SPOKEN_FORMS: Record<string, RegExp> = { CO2: /\bc\s?o\s?(?:2|two)\b|\bco₂/i };
+const hasKeyTerm = (transcript: string, term: string): boolean =>
+  SPOKEN_FORMS[term]?.test(transcript) ?? transcript.toLowerCase().includes(term.toLowerCase());
 const AC3_MIN_PERCENT = 90;
 
 function readDotEnv(): Record<string, string> {
@@ -81,8 +87,7 @@ async function checkDeepgram(apiKey: string): Promise<Result> {
   socket.close();
 
   const transcript = finals.join(" ");
-  const lower = transcript.toLowerCase();
-  const found = KEY_TERMS.filter((t) => lower.includes(t.toLowerCase()));
+  const found = KEY_TERMS.filter((t) => hasKeyTerm(transcript, t));
   const percent = Math.round((found.length / KEY_TERMS.length) * 100);
   const missing = KEY_TERMS.filter((t) => !found.includes(t));
   const detail = `transcript: "${transcript}"\n    key terms: ${found.length}/${KEY_TERMS.length} (${percent}%)${missing.length ? `, missing: ${missing.join(", ")}` : ""}${err ? `\n    note: ${err}` : ""}`;
