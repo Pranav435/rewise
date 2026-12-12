@@ -500,8 +500,12 @@ export const TopicKeyPointOutputSchema = z.object({
     .describe("The correct fact this key point checks, one short English sentence (at most 20 words), textbook style"),
   importance: z.enum(["core", "supporting"]),
   source: z.enum(["material", "general"]),
+  // Asked for (the JSON Schema lists it as required) but not insisted on: a model that leaves it out or writes a
+  // judgement outside NEED_STATES ("partially stated") keeps its own verdict (verdictFromNeeds) instead of failing the
+  // whole report.
   needs: z
     .array(NeedSchema)
+    .catch([])
     .describe("The 1 to 3 ideas a full-marks answer at their level must state for this key point, each judged against the transcript"),
   rationale: z
     .string()
@@ -758,8 +762,10 @@ const PRACTICE_TYPE_GUIDE: Record<PracticeType, { name: string; tag: string; rul
  * overall grade.
  */
 export const PracticeCheckOutputSchema = z.object({
+  // As for key points: without usable needs, the model's own verdict stands (practiceVerdict).
   needs: z
     .array(NeedSchema)
+    .catch([])
     .describe("The 1 to 4 ideas the question itself asks for at their level, the main one first, each judged against the student's answer"),
   verdict: PracticeCheckResponseSchema.shape.verdict,
   feedback: PracticeCheckResponseSchema.shape.feedback,

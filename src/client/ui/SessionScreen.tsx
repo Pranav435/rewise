@@ -85,6 +85,17 @@ export default function SessionScreen() {
     if (noVoice && !state.confirmStop) keepRef.current?.focus({ preventScroll: true });
   }, [noVoice, state.confirmStop]);
 
+  // Listening again: the paused banner's button had focus and is gone, so focus fell to the page and a screen reader
+  // would start again from the top. It goes back to Stop, unless the student has already moved it somewhere.
+  const wasPaused = useRef(interrupted);
+  useEffect(() => {
+    const resumed = wasPaused.current && !interrupted;
+    wasPaused.current = interrupted;
+    if (!resumed || stopping || state.confirmStop) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) stopRef.current?.focus({ preventScroll: true });
+  }, [interrupted, stopping, state.confirmStop]);
+
   const recent = state.segments.slice(-4);
 
   return (

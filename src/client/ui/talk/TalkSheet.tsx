@@ -50,6 +50,8 @@ const NO_VOICE = "Your browser can't speak, so Rewise's answers appear here to r
 
 /** Problems with the connection, shown while they last (plain text: read aloud over the open microphone, they would be heard as the student). */
 const OFFLINE = { title: "No internet", detail: "Rewise can't hear or answer you until you're back online." };
+/** Offline with listening paused: nothing is being missed, but neither Resume nor a typed message works until then. */
+const OFFLINE_PAUSED = { title: "No internet", detail: "Rewise can carry on when you're back online." };
 const RECONNECTING = { title: "Reconnecting…", detail: "Keep going: Rewise catches up on what you say when it's back." };
 
 function subscribeOnline(onChange: () => void): () => void {
@@ -268,7 +270,9 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
     voice ? voice.status : () => NO_VOICE_STATUS,
   );
   const online = useOnline();
-  const connection = !online ? OFFLINE : s.connectionLost && !s.pausedFor && s.phase !== "closed" ? RECONNECTING : null;
+  // Nothing once the conversation is closed; offline while paused, worded for a paused conversation.
+  const connection =
+    s.phase === "closed" ? null : !online ? (s.pausedFor ? OFFLINE_PAUSED : OFFLINE) : s.connectionLost && !s.pausedFor ? RECONNECTING : null;
   const [draft, setDraft] = useState("");
   const inputId = useId();
   const logRef = useRef<HTMLOListElement>(null);

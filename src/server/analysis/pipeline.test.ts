@@ -13,7 +13,17 @@ import {
   segmentsFromLines,
   type SegmentFixture,
 } from "./test-helpers";
-import { DOUBT_FALLBACK_ANSWER, analyseSession, countPdfPages, hasSplitPrefix, practiceVerdict, streamResourceText, verdictFromNeeds } from "./pipeline";
+import {
+  DOUBT_FALLBACK_ANSWER,
+  analyseSession,
+  checkPracticeAnswer,
+  countPdfPages,
+  hasSplitPrefix,
+  practiceFeedback,
+  practiceVerdict,
+  streamResourceText,
+  verdictFromNeeds,
+} from "./pipeline";
 import type { LlmClient } from "@shared/llm";
 import { EXAM_ANSWER_MAX_WORDS } from "@shared/config";
 
@@ -203,6 +213,19 @@ describe("pipeline rules", () => {
     // scriptedLlm wraps nothing: the throw propagates from structured()
     const events = await collect(analyseSession(requestFrom(segments), { llm, retryDelayMs: 0 }));
     expect(calls).toBe(2);
+    expect(events).toEqual([
+      { type: "error", error: expect.objectContaining({ error: "analysis_failed", retryable: true }) },
+    ]);
+  });
+
+  it("marks the second try as a retry, so the model is sampled afresh instead of repeating a bad output", async () => {
+    const retries: Array<boolean | undefined> = [];
+    const llm = scriptedLlm((req) => {
+      retries.push(req.retry);
+      throw new LlmError("failed schema validation", true);
+    });
+    const events = await collect(analyseSession(requestFrom(segments), { llm, retryDelayMs: 0 }));
+    expect(retries).toEqual([undefined, true]);
     expect(events).toEqual([
       { type: "error", error: expect.objectContaining({ error: "analysis_failed", retryable: true }) },
     ]);
@@ -597,6 +620,56 @@ describe("verdicts worked out from the needs (owner, 2026-12-12: flaky correct, 
     const report = doneReport(await collect(analyseSession(requestFrom(segments), { llm })));
     expect(report.topics[0]!.keyPoints.map((k) => k.verdict)).toEqual(["partial", "missed", "solid"]);
   });
+
+  it("a missed the needs would raise has no quote to show it by: it stays missed, not counted as changed or as a rejected quote", async () => {
+    const segments = segmentsFromLines([TEXT]);
+    const logged: Array<[string, Record<string, unknown>]> = [];
+    const llm = scriptedLlm((req) =>
+      req.purpose === "outline"
+        ? { topics: [{ id: "t1", title: "Photosynthesis", segmentIds: ["s0"] }], doubts: [] }
+        : {
+            keyPoints: [
+              { statement: "Plants make glucose from CO2 and water.", importance: "core", source: "general", needs: n("stated", "absent"), rationale: "r", verdict: "missed", evidence: null, correction: null },
+              { statement: "Sunlight is the energy source.", importance: "core", source: "general", needs: n("stated"), rationale: "r", verdict: "solid", evidence: "plant sunlight use karke CO2", correction: null },
+            ],
+          },
+    );
+    const report = doneReport(await collect(analyseSession(requestFrom(segments), { llm, log: (event, data) => logged.push([event, data]) })));
+    expect(report.topics[0]!.keyPoints.map((k) => k.verdict)).toEqual(["missed", "solid"]);
+    expect(logged.filter(([e]) => e === "topic.verdict_from_needs")).toEqual([]);
+    expect(logged.find(([e]) => e === "analysis.done")?.[1]).toMatchObject({ rejected: 0 });
+  });
+
+  it("needs left out, or judged in words outside the four, keep the model's own verdict instead of failing the report", async () => {
+    const segments = segmentsFromLines([TEXT]);
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return { topics: [{ id: "t1", title: "Photosynthesis", segmentIds: ["s0"] }], doubts: [] };
+      const noNeeds: Record<string, unknown> = kp("solid");
+      delete noNeeds.needs;
+      return {
+        keyPoints: [
+          noNeeds,
+          { ...kp("partial"), needs: [{ idea: "the idea", said: "partially stated" }] },
+          { ...kp("solid"), needs: null },
+        ],
+      };
+    });
+    const events = await collect(analyseSession(requestFrom(segments), { llm }));
+    expect(events.at(-1)?.type).toBe("done");
+    expect(doneReport(events).topics[0]!.keyPoints.map((k) => k.verdict)).toEqual(["solid", "partial", "solid"]);
+  });
+
+  /** A key point the model graded `verdict`, quoting the transcript. */
+  const kp = (verdict: string) => ({
+    statement: `A fact graded ${verdict}.`,
+    importance: "core",
+    source: "general",
+    needs: needsFor(verdict),
+    rationale: "r",
+    verdict,
+    evidence: "plant sunlight use karke CO2",
+    correction: null,
+  });
 });
 
 describe("practice verdicts worked out from the needs", () => {
@@ -609,5 +682,48 @@ describe("practice verdicts worked out from the needs", () => {
     expect(practiceVerdict(n("vague"), "correct")).toBe("partly");
     expect(practiceVerdict(n("absent", "absent"), "partly")).toBe("wrong");
     expect(practiceVerdict(undefined, "correct")).toBe("correct");
+  });
+
+  const check = {
+    level: "class-10",
+    topic: "Electricity",
+    type: "short",
+    question: "State Ohm's law.",
+    modelAnswer: "At constant temperature, the current through a conductor is proportional to the voltage across it.",
+    answer: "current is proportional to voltage",
+  } as const;
+  const ohm = [
+    { idea: "Current is proportional to voltage.", said: "stated" },
+    { idea: "at constant temperature", said: "absent" },
+  ] as const;
+
+  it("a verdict the needs changed gets feedback built from the needs, never the model's feedback for its own verdict", async () => {
+    const logged: string[] = [];
+    const llm = scriptedLlm(() => ({ needs: ohm, verdict: "correct", feedback: "Well done, you stated the whole law." }));
+    const out = await checkPracticeAnswer(check, { llm, log: (event) => logged.push(event) });
+    expect(out).toEqual({ verdict: "partly", feedback: "You got this right: Current is proportional to voltage. Still missing: at constant temperature." });
+    expect(logged).toContain("practice.verdict_from_needs");
+  });
+
+  it("the model's feedback stays when its verdict is the one the needs give, or when it gave no usable needs", async () => {
+    const same = scriptedLlm(() => ({ needs: ohm, verdict: "partly", feedback: "You have the main idea; add that it holds at constant temperature." }));
+    expect(await checkPracticeAnswer(check, { llm: same })).toEqual({ verdict: "partly", feedback: "You have the main idea; add that it holds at constant temperature." });
+    const none = scriptedLlm(() => ({ verdict: "correct", feedback: "Well done." }));
+    expect(await checkPracticeAnswer(check, { llm: none })).toEqual({ verdict: "correct", feedback: "Well done." });
+    const odd = scriptedLlm(() => ({ needs: [{ idea: "x", said: "mostly" }], verdict: "wrong", feedback: "Not quite." }));
+    expect(await checkPracticeAnswer(check, { llm: odd })).toEqual({ verdict: "wrong", feedback: "Not quite." });
+  });
+
+  it("feedback from the needs says what was right first, then what is wrong, unclear or missing", () => {
+    const needs = [
+      { idea: "Mass is the amount of matter", said: "stated" },
+      { idea: "Weight is a force", said: "contradicted" },
+      { idea: "weight depends on gravity", said: "vague" },
+      { idea: "mass stays the same everywhere.", said: "absent" },
+    ] as const;
+    expect(practiceFeedback(needs, "wrong")).toBe(
+      "You got this right: Mass is the amount of matter. The right idea: Weight is a force. Say this more clearly: weight depends on gravity. Still missing: mass stays the same everywhere.",
+    );
+    expect(practiceFeedback([{ idea: "A", said: "stated" }, { idea: "B", said: "stated" }], "correct")).toBe("You have every idea the question asks for: A; B.");
   });
 });

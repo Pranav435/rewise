@@ -137,15 +137,15 @@ export function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** One retry on a retryable LlmError, after a short jittered pause. */
-async function withRetry<T>(call: () => Promise<T>, delayMs: number, signal?: AbortSignal): Promise<T> {
+/** One retry on a retryable LlmError, after a short jittered pause. `call` is told whether it is the retry. */
+async function withRetry<T>(call: (retry: boolean) => Promise<T>, delayMs: number, signal?: AbortSignal): Promise<T> {
   try {
-    return await call();
+    return await call(false);
   } catch (error) {
     if (!(error instanceof LlmError) || !error.retryable || signal?.aborted) throw error;
     await pause(delayMs * (0.75 + Math.random() * 0.5), signal);
     if (signal?.aborted) throw error;
-    return call();
+    return call(true);
   }
 }
 
@@ -160,7 +160,7 @@ function structured<T>(
   extra: LlmContent[] = [],
 ): Promise<T> {
   return withRetry(
-    () =>
+    (retry) =>
       deps.llm.structured(
         {
           purpose,
@@ -170,6 +170,7 @@ function structured<T>(
           jsonSchema: toJsonSchema(schema),
           effort,
           maxTokens,
+          ...(retry ? { retry } : {}),
         },
         signal,
       ),
@@ -249,7 +250,11 @@ function toKeyPoints(output: TopicOutput, topicId: string, log?: (event: string,
   return ordered.slice(0, KEY_POINTS_MAX).map((k, i): KeyPoint => {
     const evidence = k.evidence && k.evidence.trim() ? k.evidence.trim() : null;
     const correction = k.correction && k.correction.trim() ? k.correction.trim() : null;
-    const derived = verdictFromNeeds(k.needs, k.verdict);
+    const fromNeeds = verdictFromNeeds(k.needs, k.verdict);
+    // A "missed" the needs would raise comes without a quote (the prompt asks for none), and a verdict above missed
+    // cannot be shown without one: the evidence check would only turn it back into missed and count a rejected quote.
+    // The model's own missed stands.
+    const derived = k.verdict === "missed" && evidence === null ? "missed" : fromNeeds;
     if (derived !== k.verdict) log?.("topic.verdict_from_needs", { model: k.verdict, needs: derived });
     // A "wrong" verdict without a correction cannot be shown honestly, and one that rests on a split-off prefix is a
     // recognition error; both become partial, as the prompt prefers when unsure.
@@ -1118,8 +1123,39 @@ function quotesThisSession(text: string, transcript: string, carried: string = "
 export async function checkPracticeAnswer(request: PracticeCheckRequest, deps: AnalysisDeps, signal?: AbortSignal): Promise<PracticeCheckResponse> {
   const out = await structured(deps, "practice-check", practiceCheckPrompt(request), PracticeCheckOutputSchema, "low", MAX_TOKENS.check, signal);
   const verdict = practiceVerdict(out.needs, out.verdict);
-  if (verdict !== out.verdict) deps.log?.("practice.verdict_from_needs", { model: out.verdict, needs: verdict });
-  return { verdict, feedback: out.feedback.trim().slice(0, 1200) || "Compare your answer with the model answer." };
+  const changed = verdict !== out.verdict;
+  if (changed) deps.log?.("practice.verdict_from_needs", { model: out.verdict, needs: verdict });
+  // The model's feedback was written for its own verdict, so it goes with it.
+  const feedback = changed ? practiceFeedback(out.needs, verdict) : out.feedback.trim();
+  return { verdict, feedback: feedback.slice(0, 1200) || "Compare your answer with the model answer." };
+}
+
+/**
+ * Feedback for a verdict the needs changed. The model's own feedback was written for the verdict it gave ("Well done,
+ * you stated the whole law" beside a partly, or "That's not right" beside a partly), so it is replaced by one built
+ * from the same needs, in the order the prompt asks for: what they got right, then what is wrong, unclear or missing.
+ */
+export function practiceFeedback(needs: readonly Need[], verdict: PracticeCheckResponse["verdict"]): string {
+  const ideas = (said: Need["said"]): string =>
+    needs
+      .filter((n) => n.said === said)
+      .map((n) => n.idea.trim().replace(/[\s.!?;:,]+$/, ""))
+      .filter(Boolean)
+      .join("; ");
+  if (verdict === "correct") {
+    const all = ideas("stated");
+    return all ? `You have every idea the question asks for: ${all}.` : "You have every idea the question asks for.";
+  }
+  const lines = [
+    ["You got this right", ideas("stated")],
+    ["The right idea", ideas("contradicted")],
+    ["Say this more clearly", ideas("vague")],
+    ["Still missing", ideas("absent")],
+  ] as const;
+  return lines
+    .filter(([, text]) => text)
+    .map(([lead, text]) => `${lead}: ${text}.`)
+    .join(" ");
 }
 
 /**

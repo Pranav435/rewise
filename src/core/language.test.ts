@@ -204,13 +204,23 @@ describe("a session's own languages (Talk it through, owner 2026-12-12)", () => 
   });
 
   test("an English session listens for English and the student's own languages, so they can switch partway (owner, 2026-12-12)", () => {
-    const chosen = ["hi", "gu", "ta"] as const;
-    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, chosen)).toEqual(["en", "hi", "gu", "ta"]);
+    const chosen = ["hi", "ta"] as const;
+    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, chosen)).toEqual(["en", "hi", "ta"]);
     // A sliver under 6% is a recognition slip, not a language of the session.
-    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 0.95 }, { lang: "mr", share: 0.05 }] }, chosen)).toEqual(["en", "hi", "gu", "ta"]);
+    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 0.95 }, { lang: "mr", share: 0.05 }] }, chosen)).toEqual(["en", "hi", "ta"]);
     // No languages chosen: English, which deepgramListen widens to Hindi as well.
     expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, [])).toEqual(["en"]);
     expect(deepgramListen(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, []))).toEqual({ language: "multi", hints: ["en", "hi"] });
+  });
+
+  test("an English session never listens for two languages the recogniser mistakes for each other (decision 33)", () => {
+    const english = { words: 300, mix: [{ lang: "en", share: 1 }] };
+    // Hindi and Gujarati together heard Hindi as Gujarati: Hindi alone is hinted, and Gujarati still comes through.
+    expect(sessionListenLanguages(english, ["hi", "gu", "ta", "kn"])).toEqual(["en", "hi", "ta"]);
+    expect(deepgramListen(sessionListenLanguages(english, ["hi", "gu"]))).toEqual({ language: "multi", hints: ["en", "hi"] });
+    // Gujarati on its own is hinted as before.
+    expect(sessionListenLanguages(english, ["gu"])).toEqual(["en", "gu"]);
+    expect(sessionListenLanguages({ words: 3, mix: [{ lang: "en", share: 1 }] }, ["mr", "gu"])).toEqual(["en", "mr"]);
   });
 
   test("a session too short to tell, or in no language Rewise listens in, uses the student's settings and English", () => {

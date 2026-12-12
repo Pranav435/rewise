@@ -17,12 +17,12 @@
  * Language (owner, 2026-12-12): the reply is written in the languages of this session: those the student spoke in the
  * session, in a balance that follows how they talk in the conversation, and above all how they said their newest
  * turn. When they switch partway ("if I start in English and switch partway to Hindi or whatever it should detect
- * that"), the reply switches with them. Never their usual mix from other sessions, and never a language the
- * conversation shows only for a moment (a recogniser's slip: Hindi heard as Gujarati).
+ * that"), the reply switches with them. Never their usual mix from other sessions, and never a language that looks
+ * like a recogniser's slip (Hindi heard as Gujarati) until it holds over their recent turns.
  */
 import type { TutorEvent, TutorRequest } from "@shared/api";
 import { TALK_MAX_REPLY_WORDS } from "@shared/config";
-import { MIN_PROFILE_WORDS, VOICE_SCRIPTS, isRecapVoiceLang, ownScriptVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
+import { MIN_PROFILE_WORDS, VOICE_SCRIPTS, isRecapVoiceLang, lookalike, ownScriptVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
 import { LlmError } from "@shared/llm";
 import { blendProfiles, languageProfileOfText, onlyLanguages } from "../../core/language";
 import { PlainTextFilter } from "../../core/plain-text";
@@ -48,12 +48,6 @@ export const LATEST_TURN_WEIGHT = 0.7;
  */
 export const LOOKALIKE_SWITCH_WORDS = 15;
 
-const LANGUAGE_FAMILIES: ReadonlyArray<readonly string[]> = [
-  ["hi", "mr", "gu", "bn", "pa", "ur"],
-  ["ta", "te", "kn", "ml"],
-];
-const lookalike = (a: string, b: string): boolean => a !== b && LANGUAGE_FAMILIES.some((f) => f.includes(a) && f.includes(b));
-
 /** Classified words of `lang` in a profile. */
 const wordsIn = (profile: LanguageProfile, lang: string): number => profile.words * (profile.mix.find((m) => m.lang === lang)?.share ?? 0);
 /** Model tokens for one reply (reasoning included; a reply is at most TALK_MAX_REPLY_WORDS words). */
@@ -74,11 +68,15 @@ const SPEECH_CONCURRENCY = 1;
 const now = (): number => Date.now();
 
 /**
- * The mix the reply is written in: the languages the student spoke in this session, never others (owner, 2026-12-12),
- * balanced the way they talk in this conversation, more so the more they have said (all of it from
- * TALK_LANGUAGE_FULL_WORDS words on). A language the conversation alone shows (a recogniser's slip: Hindi heard as
- * Gujarati) is left out. A session too short to tell: the conversation's own mix. Never the student's usual mix from
- * other sessions: a student may speak a different mix in each.
+ * The mix the reply is written in (owner, 2026-12-12): the languages the student spoke in this session, balanced the
+ * way they talk in this conversation, more so the more they have said (all of it from TALK_LANGUAGE_FULL_WORDS words
+ * on), and led by their newest turn (LATEST_TURN_WEIGHT) when it has at least SWITCH_MIN_WORDS words.
+ *  - A language the session did not have joins only when the newest turn has clearly switched into it
+ *    (switchesInto: SWITCH_MIN_SHARE of that turn). One close to the session's own Indian language must also hold
+ *    over their recent turns (LOOKALIKE_SWITCH_WORDS), since a recogniser's slip looks like that (Hindi heard as
+ *    Gujarati). Any other language the conversation shows is left out.
+ *  - A session too short to tell: the conversation's own mix, led by the newest turn.
+ * Never the student's usual mix from other sessions: a student may speak a different mix in each.
  */
 export function tutorLanguage(request: Pick<TutorRequest, "language" | "talkLanguage" | "latestLanguage" | "transcript" | "turns">): LanguageProfile {
   const session = request.language ?? languageProfileOfText(request.transcript);

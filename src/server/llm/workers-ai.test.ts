@@ -66,6 +66,18 @@ describe("workers ai adapter: structured", () => {
     expect(usage).toEqual([{ model: ANALYSIS_MODEL, neurons: 1.5, promptTokens: 10, completionTokens: 5 }]);
   });
 
+  it("a retry keeps the low temperature but a fresh seed, so an unusable output is not repeated", async () => {
+    const { bodies, transport } = fakeTransport({ complete: () => completion('{"answer":"hi","n":2}') });
+    const llm = createWorkersAiLlm({ transport });
+    await llm.structured({ ...ask, retry: true });
+    await llm.structured({ ...ask, retry: true });
+    for (const body of bodies) {
+      expect(body.temperature).toBe(STRUCTURED_TEMPERATURE);
+      expect(body.seed).toEqual(expect.any(Number));
+      expect(body.seed).not.toBe(STRUCTURED_SEED);
+    }
+  });
+
   it("reads JSON wrapped in a code fence or a sentence", async () => {
     for (const content of ['```json\n{"answer":"a","n":1}\n```', 'Here you go: {"answer":"a","n":1} Done.']) {
       const { transport } = fakeTransport({ complete: () => completion(content) });

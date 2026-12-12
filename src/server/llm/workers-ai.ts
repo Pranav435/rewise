@@ -30,6 +30,12 @@ export class LlmUnavailableError extends LlmError {
   }
 }
 
+/** A seed for a structured call's retry: any but STRUCTURED_SEED. */
+function retrySeed(): number {
+  const seed = 1 + Math.floor(Math.random() * 2 ** 30);
+  return seed === STRUCTURED_SEED ? seed + 1 : seed;
+}
+
 type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
 export interface ChatBody {
@@ -246,7 +252,11 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
   const kind = options.kind ?? "workers-ai";
   const name = kind === "local" ? "local model" : "Workers AI";
 
-  async function body(request: LlmTextRequest, signal: AbortSignal, jsonSchema: Record<string, unknown> | null): Promise<ChatBody> {
+  async function body(
+    request: LlmTextRequest & Pick<LlmStructuredRequest<unknown>, "retry">,
+    signal: AbortSignal,
+    jsonSchema: Record<string, unknown> | null,
+  ): Promise<ChatBody> {
     const parts: ContentPart[] = [];
     let hasImage = false;
     for (const c of request.content as readonly LlmContent[]) {
@@ -281,8 +291,9 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
       // gpt-oss reasons at low | medium | high and cannot turn it off; other Workers AI models get their defaults.
       // A local model (any name outside @cf/) gets it too: the Studio's Qwen server defaults to high, which is slow.
       ...(model.includes("gpt-oss") || !model.startsWith("@cf/") ? { reasoning_effort: request.effort } : {}),
-      // Structured calls mark and sort: the same input should give the same answer (src/shared/config.ts).
-      ...(jsonSchema ? { temperature: STRUCTURED_TEMPERATURE, seed: STRUCTURED_SEED } : {}),
+      // Structured calls mark and sort: the same input should give the same answer (src/shared/config.ts). A retry
+      // gets a fresh seed: the fixed one would give back the same unusable output that made it retry.
+      ...(jsonSchema ? { temperature: STRUCTURED_TEMPERATURE, seed: request.retry ? retrySeed() : STRUCTURED_SEED } : {}),
     };
   }
 

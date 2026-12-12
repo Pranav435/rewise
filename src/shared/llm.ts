@@ -28,6 +28,13 @@ export interface LlmStructuredRequest<T> {
   jsonSchema: Record<string, unknown>;
   effort: LlmEffort;
   maxTokens: number;
+  /**
+   * A second try after the first failed. Structured calls are seeded so the same input gives the same answer
+   * (src/shared/config.ts STRUCTURED_SEED); a retry is sampled with a fresh seed instead, or an output that came back
+   * unusable (broken JSON, a missing field, a reasoning loop cut off at maxTokens) would come back the same again,
+   * on this retry and on every later re-run of the analysis.
+   */
+  retry?: boolean;
 }
 
 export interface LlmTextRequest {

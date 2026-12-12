@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ReportSchema, type Report } from "@shared/report";
 import raw from "../../../../fixtures/reports/g01-photosynthesis.report.json?raw";
 import type { TutorEvent } from "@shared/api";
@@ -163,6 +163,24 @@ describe("Talk it through sheet", () => {
     await user.type(within(dialog).getByLabelText("Type instead"), "why green");
     await user.click(within(dialog).getByRole("button", { name: "Send" }));
     expect(c.calls.talkTurns.at(-1)?.turns.at(-1)?.text).toBe("why green");
+  });
+
+  test("offline: says Rewise can't hear while it listens; paused, says it can carry on once back online", async () => {
+    const c = createFakeController();
+    c.tutorEvents = reply("Hello.");
+    mountSheet(c);
+    const dialog = await screen.findByRole("dialog", { name: "Talk it through" });
+    await waitFor(() => expect(within(dialog).getByText("Hello.")).toBeInTheDocument());
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      act(() => void window.dispatchEvent(new Event("offline")));
+      expect(within(dialog).getByText("Rewise can't hear or answer you until you're back online.")).toBeInTheDocument();
+      act(() => c.talkEvents!.onInterrupted("track-muted"));
+      expect(within(dialog).queryByText(/can't hear or answer you/)).toBeNull();
+      expect(within(dialog).getByText("Rewise can carry on when you're back online.")).toBeInTheDocument();
+    } finally {
+      onLine.mockRestore();
+    }
   });
 
   test("a failed answer says so in an alert, and Try again asks again", async () => {

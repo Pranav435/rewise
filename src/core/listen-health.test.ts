@@ -73,6 +73,20 @@ describe("no voice at the start", () => {
     expect(run(h, 0, 20_000, silence, { online: false }).some((c) => c.noVoice)).toBe(false);
   });
 
+  test("past 15 s and waiting on a voice's words when the network drops: it does not ask until the connection is back", () => {
+    const h = connected();
+    // Talking, no words back yet: it waits past 15 s for them.
+    expect(run(h, 0, NO_VOICE_MS + 2000, loudSpeech).some((c) => c.noVoice)).toBe(false);
+    // Offline, then the connection drops too, and the student pauses: not a question about their voice.
+    const from = NO_VOICE_MS + 2000;
+    expect(run(h, from, 3000, silence, { online: false }).some((c) => c.noVoice)).toBe(false);
+    h.connection("reconnecting", from + 3000);
+    expect(run(h, from + 3000, 3000, silence).some((c) => c.noVoice)).toBe(false);
+    // Back: still nothing heard, so now it asks.
+    h.connection("open", from + 6000);
+    expect(run(h, from + 6000, 2000, silence).find((c) => c.noVoice)?.noVoice).toBe("no-words");
+  });
+
   test("after a resume it may ask again if still nothing is heard", () => {
     const h = connected();
     expect(run(h, 0, NO_VOICE_MS + 1000, silence).filter((c) => c.noVoice)).toHaveLength(1);

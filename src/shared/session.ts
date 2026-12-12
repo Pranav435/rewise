@@ -22,12 +22,16 @@
  * listening   TICK{nowMs} → elapsedMs = nowMs - startedAtMs; if elapsedMs >= MAX_SESSION_MS
  *               behave exactly as STOP_TAPPED
  * listening   INTERRUPTED{atMs, reason} → interrupted; interruptedAtMs = atMs
- * interrupted RESUMED{atMs} → listening; effects: acquireWakeLock
+ * listening   NO_VOICE{atMs, kind} → interrupted; interruptedAtMs = atMs, noVoice = kind, notice cleared;
+ *               effects: noVoicePause(kind) (nothing heard at the start: the engine pings, lets go of the
+ *               microphone, then asks whether they are speaking)
+ * listening|interrupted NOTICE{notice} → notice set (a listening problem shown while it lasts; no effects)
+ * interrupted RESUMED{atMs} → listening; noVoice cleared; effects: acquireWakeLock
  * interrupted SEGMENT / INTERIM / TICK → same as in listening
  * listening|interrupted GAP{gap} → gaps appended (sorted, merged if overlapping)
  * listening|interrupted BACK_PRESSED → confirmStop = true (the "stop session?" sheet; session keeps going)
  * listening|interrupted CONFIRM_DISMISSED → confirmStop = false
- * listening|interrupted STOP_TAPPED{nowMs} → stopping; confirmStop false; elapsedMs final;
+ * listening|interrupted STOP_TAPPED{nowMs} → stopping; confirmStop false, notice and noVoice cleared; elapsedMs final;
  *               effects: stopCapture, stopSpeech, releaseWakeLock,
  *               announce("Stopped. Preparing your report.")
  * stopping    SEGMENT{segment} → stopping; appended + persistSegment + doubtCount updated, never acknowledgeDoubt
@@ -49,7 +53,8 @@
  * idle        OPEN_REPORT{report} → report (reading a saved report; no effects)
  *
  * Invariant 2: between `listening` and `stopping` the only effects allowed are
- * persistSegment, acknowledgeDoubt, acquireWakeLock and the transitions above. Never announce.
+ * persistSegment, acknowledgeDoubt, acquireWakeLock, noVoicePause and the transitions above. Never announce: the
+ * one thing said in that time, noVoicePause's question, is said by the engine after the microphone is let go.
  */
 import type { Gap, Report } from "./report";
 import type { Segment } from "./segment";

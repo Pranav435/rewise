@@ -7,7 +7,7 @@
  * Without an account ("continue without signing in") nothing is kept: reports last for the visit only.
  */
 import { z } from "zod";
-import { MIN_LANGUAGE_SHARE, MIN_PROFILE_WORDS, type LanguageProfile } from "./language";
+import { MIN_LANGUAGE_SHARE, MIN_PROFILE_WORDS, lookalike, type LanguageProfile } from "./language";
 import { LevelSchema } from "./level";
 import { ReportSchema } from "./report";
 import { MemorySchema, type MemoryPrefs } from "./memory";
@@ -132,7 +132,11 @@ export function deepgramListen(languages: readonly SpeakingLanguage[]): { langua
  *  - a session with an Indian language: that language (or those) and English. Not the student's other languages: a
  *    Hindi and English session listening for Gujarati too heard Hindi as Gujarati (decision 33).
  *  - a session in English alone, or too short to tell: English and the student's own languages, since nothing in the
- *    session says which they would switch into (English alone then also expects Hindi, in deepgramListen).
+ *    session says which they would switch into (English alone then also expects Hindi, in deepgramListen). Only one
+ *    of any languages a recogniser mistakes for each other (src/shared/language.ts lookalike), the first in Rewise's
+ *    order (Hindi before Bengali, Marathi and Gujarati; Tamil before Telugu and Kannada): listening for Hindi and
+ *    Gujarati together is what heard Hindi as Gujarati. A hint only biases the model, so the other still comes
+ *    through.
  * What the reply is written in is decided on the server from what they actually say (src/server/analysis/tutor.ts
  * tutorLanguage), so hearing a language does not by itself change it.
  */
@@ -142,7 +146,8 @@ export function sessionListenLanguages(profile: LanguageProfile | undefined, cho
   const own = spoken.filter((l) => l !== "en");
   if (own.length > 0) return cleanLanguages([...own, "en"]);
   const all = cleanLanguages([...spoken, ...chosen]);
-  return all.length === 0 ? [] : cleanLanguages([...all, "en"]);
+  const apart = all.filter((l, i) => !all.slice(0, i).some((k) => lookalike(k, l)));
+  return apart.length === 0 ? [] : cleanLanguages([...apart, "en"]);
 }
 
 // ---------------------------------------------------------------- users and profiles

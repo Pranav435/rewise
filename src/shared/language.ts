@@ -63,6 +63,17 @@ export const INDIAN_LANGS = ["hi", "bn", "mr", "gu", "ta", "te", "kn"] as const;
 export type IndianLang = (typeof INDIAN_LANGS)[number];
 export const isIndianLang = (lang: string): lang is IndianLang => (INDIAN_LANGS as readonly string[]).includes(lang);
 
+/**
+ * Languages close enough that a recogniser listening for both mistakes one for the other: Hindi heard as Gujarati,
+ * Marathi or Bengali; Tamil as Telugu or Kannada (decision 33).
+ */
+const LOOKALIKE_FAMILIES: ReadonlyArray<readonly string[]> = [
+  ["hi", "mr", "gu", "bn", "pa", "ur"],
+  ["ta", "te", "kn", "ml"],
+];
+/** True when a recogniser listening for both `a` and `b` may write one as the other. */
+export const lookalike = (a: string, b: string): boolean => a !== b && LOOKALIKE_FAMILIES.some((f) => f.includes(a) && f.includes(b));
+
 /** Every language a session is recognised in: the speech provider's language hints (src/shared/speech.ts). */
 export const SPOKEN_LANGS = ["en", ...INDIAN_LANGS] as const;
 

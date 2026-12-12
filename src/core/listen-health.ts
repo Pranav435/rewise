@@ -158,7 +158,12 @@ export class ListenHealth {
     const connected = this.conn === "open";
     if (capturing && connected && online && !this.heardAnything) this.listenedMs += step;
 
-    return { notice: this.notice(atMs, online, connected, capturing), noVoice: capturing ? this.noVoiceNow(atMs) : null };
+    // Asked only while it can be answered by the voice itself: offline or reconnecting, the words have no way to
+    // arrive, so their absence says nothing about the microphone (and the notice already says what is wrong).
+    return {
+      notice: this.notice(atMs, online, connected, capturing),
+      noVoice: capturing && online && connected ? this.noVoiceNow(atMs) : null,
+    };
   }
 
   private notice(atMs: number, online: boolean, connected: boolean, capturing: boolean): ListenNotice | null {

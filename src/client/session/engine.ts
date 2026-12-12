@@ -1248,8 +1248,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
     let speechReady = false;
     const early: Array<{ frame: Int16Array; atMs: number }> = [];
     const cfg = config ?? deps.configCache.load();
-    // The languages spoken in this session, not every language the student has ever chosen: a Hindi and English
-    // session is not heard as Gujarati, and an English one gets the English model (owner, 2026-12-12).
+    // Always the code-switching model, listening for the languages of this session (src/shared/account.ts
+    // sessionListenLanguages): a Hindi and English session for those two, not every language the student has chosen,
+    // so Hindi is not heard as Gujarati; an English one for English and the student's own languages, so they can
+    // switch partway (owner, 2026-12-12).
     const chosen = settings.speakingLanguages;
     const languages: Promise<readonly SpeakingLanguage[]> = options.sessionId
       ? talkBase(options.sessionId).then(

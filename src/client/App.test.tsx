@@ -160,6 +160,16 @@ describe("session", () => {
     expect(c.calls.resume).toBe(1);
   });
 
+  test("once listening resumes, focus goes back to Stop instead of falling to the page", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController({ status: "interrupted", noVoice: "silent" });
+    setup(c);
+    await user.click(screen.getByRole("button", { name: "Yes, keep listening" }));
+    act(() => c.setState({ status: "listening", noVoice: null, interruptedAtMs: null }));
+    expect(screen.queryByRole("button", { name: "Yes, keep listening" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop session" })).toHaveFocus();
+  });
+
   test("the stop sheet open when listening pauses: Keep listening takes focus once it closes", () => {
     const c = createFakeController({ status: "interrupted", noVoice: "silent", confirmStop: true });
     setup(c);
