@@ -20,6 +20,8 @@ export interface Env {
   AUTH_RATE_LIMIT?: RateLimit;
   /** Per-IP limit on checking written practice answers, apart from the analysis routes' limit. */
   PRACTICE_RATE_LIMIT?: RateLimit;
+  /** Per-IP limit on Talk it through's tutor turns (POST /api/tutor), apart from the analysis routes' limit. */
+  TUTOR_RATE_LIMIT?: RateLimit;
   /** "1" forces mock mode for every provider. */
   FORCE_MOCK?: string;
   /** "1": reports in demo mode because this machine has no Cloudflare login (local dev only; scripts/sync-dev-vars.ts). */

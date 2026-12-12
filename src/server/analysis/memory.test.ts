@@ -6,7 +6,7 @@ import type { Report, Topic } from "@shared/report";
 import { languageProfileOfText } from "../../core/language";
 import { createFakeLlm, FIXTURE1_TEXT } from "../llm/fake";
 import { analyseSession, learnFromSession } from "./pipeline";
-import { doubtsPrompt, memoryPrompt, outlinePrompt, resourcePrompt, topicPrompt } from "./prompts";
+import { TALK_LEARN_HEADING, doubtsPrompt, memoryPrompt, outlinePrompt, resourcePrompt, topicPrompt } from "./prompts";
 import { collect, requestFrom, scriptedLlm, segmentsFromLines } from "./test-helpers";
 
 const text = (p: { system: string; content: Array<{ type: string; text?: string }> }) => [p.system, ...p.content.map((c) => c.text ?? "")].join("\n");
@@ -233,6 +233,47 @@ describe("learnFromSession", () => {
     ],
     kinds: [...LEARNED_MEMORY_KINDS],
     ...overrides,
+  });
+
+  it("a conversation is read as a conversation: only the student's lines are theirs, and a words note must quote them", async () => {
+    const conversation = [
+      { role: "tutor" as const, text: "Chlorophyll se shuru karein? Woh light ko absorb karta hai, basically." },
+      { role: "student" as const, text: "Arre haan, matlab green colour usi ki wajah se hai kya?" },
+      { role: "tutor" as const, text: "Haan, bilkul.", interrupted: true },
+      { role: "student" as const, text: "Toh plant ka kitchen chlorophyll hai, matlab cooking wahi karta hai?" },
+    ];
+    const studentTurns = conversation.filter((t) => t.role === "student").map((t) => t.text);
+    const llm = scriptedLlm(() => ({
+      notes: [
+        { kind: "words", text: 'You say "matlab" when you check your idea.', sameAs: null },
+        { kind: "words", text: 'You say "basically" before you explain.', sameAs: null },
+        { kind: "explaining", text: "You check an idea by putting it in your own analogy, like a kitchen.", sameAs: null },
+      ],
+      outdated: [],
+    }));
+    const out = await learnFromSession(learnRequest({ segments: segmentsFromLines(studentTurns), conversation, kinds: LEARNED_MEMORY_KINDS.filter((k) => k !== "hearing") }), {
+      llm,
+      retryDelayMs: 0,
+    });
+    const prompt = llm.calls[0]!.text;
+    expect(prompt).toContain(TALK_LEARN_HEADING);
+    expect(prompt).toContain("Student: Arre haan, matlab green colour usi ki wajah se hai kya?");
+    expect(prompt).toContain("Rewise: Haan, bilkul. [cut off here: the student started talking]");
+    expect(prompt).not.toContain("Transcript:");
+    // "basically" was only ever said by Rewise: no note may claim it as theirs.
+    expect(out.observations.map((o) => o.text)).toEqual([
+      'You say "matlab" when you check your idea.',
+      "You check an idea by putting it in your own analogy, like a kitchen.",
+    ]);
+  });
+
+  it("the conversation rules appear only when learning from a conversation", () => {
+    const known: Parameters<typeof memoryPrompt>[0]["known"] = [];
+    const session = text(memoryPrompt({ level: "class-10", segments, report, known }));
+    const talk = text(memoryPrompt({ level: "class-10", segments, report, known, conversation: [{ role: "student", text: "why green?" }] }));
+    expect(session).not.toContain("only the Student lines are theirs");
+    expect(talk).toContain("only the Student lines are theirs");
+    expect(talk).toContain("conversation they had out loud with Rewise");
   });
 
   it("maps prompt ids back, never lets the model touch the student's notes, and drops contact details and repeats", async () => {

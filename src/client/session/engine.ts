@@ -5,10 +5,11 @@
  * recovery and material attachment. Everything impure is injected (`EngineDeps`) so the whole
  * thing runs in node with fakes.
  */
-import type { AnalyseRequest, ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
-import { DOUBT_VIBRATE_MS } from "@shared/config";
+import type { AnalyseRequest, ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent, TutorRequest } from "@shared/api";
+import { DOUBT_VIBRATE_MS, TALK_MAX_TURNS_SENT, TALK_TRANSCRIPT_WORDS, TALK_TURN_MAX_CHARS } from "@shared/config";
 import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
-import type { MaterialAttachState, RecapVoice, SessionController } from "@shared/controller";
+import type { MaterialAttachState, RecapVoice, SessionController, TalkListener, TalkListenOptions, TalkTurnRequest } from "@shared/controller";
+import { keepNewestTurns, type Conversation } from "@shared/talk";
 import type { MaterialDigest } from "@shared/material";
 import type { Gap, Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
@@ -27,11 +28,12 @@ import {
   type SessionRecord,
   type Settings,
   type StudyRepository,
+  type TalkRepository,
 } from "@shared/storage";
 import { EMPTY_LIBRARY, type SessionLibrary } from "@shared/library";
-import { MIN_PROFILE_WORDS } from "@shared/language";
+import { MIN_PROFILE_WORDS, type LanguageProfile } from "@shared/language";
 import { joinTranscript } from "@shared/segment";
-import { languageProfile } from "../../core/language";
+import { languageProfile, languageProfileOfText, sumProfiles } from "../../core/language";
 import { overlapCheck } from "../../core/practice";
 import type { SpeechProvider } from "@shared/speech";
 import type { ApiClient } from "../api";
@@ -58,7 +60,10 @@ export interface EngineDeps {
   library?: LibraryRepository;
   api: ApiClient;
   createCapture(options: CaptureOptions): Capture;
-  createSpeech(kind: "deepgram" | "fake", options?: { languages: readonly SpeakingLanguage[] }): SpeechProvider;
+  /** `silent`: a fake that hears nothing (Talk it through in mock mode: the student types instead). */
+  createSpeech(kind: "deepgram" | "fake", options?: { languages: readonly SpeakingLanguage[]; silent?: boolean }): SpeechProvider;
+  /** Talk it through's conversations (the IndexedDB repository). Absent: kept in memory for this run only. */
+  talk?: TalkRepository;
   clock: {
     now(): number;
     every(fn: () => void, ms: number): () => void;
@@ -190,6 +195,32 @@ function runOnlyLibrary(): LibraryRepository {
 }
 
 const SETTINGS_MIRROR_KEY = "rewise:settings-mirror";
+/** Conversations kept for this run only (tests, and any setup without the IndexedDB repository). */
+function runOnlyTalk(repo: StudyRepository): TalkRepository {
+  const kept = new Map<string, Conversation>();
+  return {
+    getConversation: async (id) => kept.get(id) ?? null,
+    async saveConversation(conversation) {
+      if (await repo.getSession(conversation.sessionId).catch(() => null)) kept.set(conversation.sessionId, conversation);
+    },
+  };
+}
+
+/** Student turns whose language mix decides how Rewise answers in a conversation (the newest). */
+const TALK_LANGUAGE_TURNS = 8;
+/** Frames (100 ms each) held while the speech recogniser connects at the start of a conversation. */
+const TALK_EARLY_FRAMES = 300;
+
+/** A plain sentence for a microphone that would not open. */
+function micMessage(e: unknown): string {
+  const name = (e as { name?: unknown } | null)?.name;
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return "Rewise can't use the microphone: it's blocked for this site. You can still type your questions.";
+  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "No microphone was found. You can still type your questions.";
+  return "The microphone didn't start. You can still type your questions.";
+}
+
 function readSettingsMirror(): Partial<Settings> | null {
   try {
     const raw = globalThis.localStorage?.getItem(SETTINGS_MIRROR_KEY);
@@ -253,6 +284,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let loggedSpeechFailure = false;
   const backgroundInFlight = new Map<string, { abort: AbortController; done: Promise<void> }>();
   const unsubscribers: Array<() => void> = [];
+  const talkRepo: TalkRepository = deps.talk ?? runOnlyTalk(deps.repo);
   const memory = createMemoryEngine({
     repo: deps.repo,
     memories: deps.memories,
@@ -265,6 +297,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     isDeleted: (id) => deleted.has(id),
     owner: deps.account?.owner ?? DEVICE_OWNER,
     keepNothing: deps.account?.keepHistory === false,
+    talk: talkRepo,
   });
   const owner = deps.account?.owner ?? DEVICE_OWNER;
   const keepHistory = deps.account?.keepHistory !== false;
@@ -1047,6 +1080,175 @@ export function createSessionController(deps: EngineDeps): EngineController {
     }
   }
 
+  // ------------------------------------------------------------------ Talk it through
+
+  const isSampleId = (sessionId: string): boolean => sessionId.startsWith("sample-");
+
+  /** What a tutor request carries about its session that never changes between turns, read once per session. */
+  interface TalkBase {
+    level: Level;
+    transcript: string;
+    language?: LanguageProfile;
+    material: MaterialDigest | null;
+  }
+  const talkBases = new Map<string, Promise<TalkBase>>();
+  function talkBase(sessionId: string): Promise<TalkBase> {
+    let base = talkBases.get(sessionId);
+    if (!base) {
+      base = (async (): Promise<TalkBase> => {
+        const record = await deps.repo.getSession(sessionId).catch(() => null);
+        const segments =
+          state.sessionId === sessionId && state.segments.length > 0
+            ? state.segments
+            : await deps.repo.getSegments(sessionId).catch((): Segment[] => []);
+        const transcript = (joinTranscript(segments).match(/\S+/g) ?? []).slice(0, TALK_TRANSCRIPT_WORDS).join(" ");
+        const measured = segments.length > 0 ? languageProfile(segments) : undefined;
+        const language = measured && measured.words >= MIN_PROFILE_WORDS ? measured : (record?.language ?? measured);
+        return {
+          level: record?.level ?? settings.level ?? DEFAULT_LEVEL,
+          transcript,
+          ...(language ? { language } : {}),
+          material: record?.material ?? null,
+        };
+      })();
+      base.catch(() => talkBases.delete(sessionId));
+      talkBases.set(sessionId, base);
+    }
+    return base;
+  }
+
+  async function* talkTurn(request: TalkTurnRequest, signal?: AbortSignal): AsyncGenerator<TutorEvent> {
+    if (isSampleId(request.sessionId)) throw new Error("Talking it through works with your own sessions.");
+    const base = await talkBase(request.sessionId);
+    const student = await memory.studentContext(request.sessionId, request.report.topics).catch(() => undefined);
+    const spoken = request.turns.filter((t) => t.role === "student").slice(-TALK_LANGUAGE_TURNS);
+    const talkLanguage = sumProfiles(spoken.map((t) => t.language ?? languageProfileOfText(t.text)));
+    // Notes attached on the report (Check against my notes) are what the report now rests on.
+    const notes = material.status === "ready" && state.sessionId === request.sessionId ? material.digest : base.material;
+    const body: TutorRequest = {
+      level: base.level,
+      report: request.report,
+      transcript: base.transcript,
+      material: notes,
+      ...(base.language ? { language: base.language } : {}),
+      ...(talkLanguage.words > 0 ? { talkLanguage } : {}),
+      ...(student ? { student } : {}),
+      ...curriculum(),
+      turns: request.turns
+        .slice(-TALK_MAX_TURNS_SENT)
+        .filter((t) => t.text.trim())
+        .map((t) => ({ role: t.role, text: t.text.slice(0, TALK_TURN_MAX_CHARS), ...(t.interrupted ? { interrupted: true } : {}) })),
+    };
+    try {
+      yield* deps.api.tutor(body, signal);
+    } catch (e) {
+      if (signal?.aborted) return;
+      const error = toApiError(e);
+      deps.log("tutor turn failed", error.error);
+      throw new Error(
+        !deps.online.isOnline()
+          ? "You're offline. Rewise can talk it through again when you're back online."
+          : error.error === "rate_limited"
+            ? error.message
+            : "Rewise couldn't answer just now. Try again.",
+      );
+    }
+  }
+
+  function talkListen(options: TalkListenOptions): TalkListener {
+    let muted = false;
+    let stopped = false;
+    let speechReady = false;
+    const early: Array<{ frame: Int16Array; atMs: number }> = [];
+    const cfg = config ?? deps.configCache.load();
+    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages: settings.speakingLanguages, silent: true });
+    const live = () => !stopped && !muted;
+    const cap = deps.createCapture({
+      prepared: (options.prepared as PreparedAudio | null | undefined) ?? null,
+      onFrame(frame, atMs) {
+        if (!live()) return;
+        if (speechReady) provider.pushAudio(frame, atMs);
+        else if (early.length < TALK_EARLY_FRAMES) early.push({ frame, atMs });
+      },
+      onInterrupted: (reason) => {
+        if (!stopped) options.events.onInterrupted(reason);
+      },
+      onRecovered: () => {
+        if (!stopped) options.events.onRecovered();
+      },
+    });
+    // Started now, inside the caller's call stack: with the tap's prepared audio, or inside a tap (iOS).
+    const opened = cap.start();
+    void deps.wakeLock.acquire().catch(() => undefined);
+    void provider
+      .start({
+        sessionId: `talk-${deps.randomId()}`,
+        events: {
+          onSegment: (segment) => {
+            if (live()) options.events.onSegment(segment);
+          },
+          onInterim: (text) => {
+            if (live()) options.events.onInterim(text);
+          },
+          onConnectionState: () => undefined,
+          onGap: () => undefined,
+          onError: (e) => deps.log(`talk speech ${e.code}: ${e.message}`),
+        },
+      })
+      .then(
+        () => {
+          if (stopped) return;
+          speechReady = true;
+          for (const f of early.splice(0)) provider.pushAudio(f.frame, f.atMs);
+        },
+        (e: unknown) => deps.log("talk speech failed to start", e),
+      );
+    const ready = opened.catch((e: unknown) => {
+      deps.log("talk microphone failed", e);
+      throw new Error(micMessage(e));
+    });
+    ready.catch(() => undefined);
+    return {
+      ready,
+      setMuted(next) {
+        muted = next;
+        if (next) {
+          early.length = 0;
+          options.events.onInterim("");
+        }
+      },
+      getLevel: () => (live() ? cap.getLevel() : 0),
+      async stop() {
+        if (stopped) return;
+        stopped = true;
+        early.length = 0;
+        await Promise.allSettled([cap.stop(), provider.stop()]);
+        void deps.wakeLock.release().catch(() => undefined);
+      },
+    };
+  }
+
+  const talk: SessionController["talk"] = {
+    async load(sessionId) {
+      if (isSampleId(sessionId)) return null;
+      const conversation = await talkRepo.getConversation(sessionId);
+      return conversation && conversation.owner === owner ? conversation : null;
+    },
+    async save(conversation) {
+      if (isSampleId(conversation.sessionId) || deleted.has(conversation.sessionId)) return;
+      // Learning marks how far it has read on the stored copy; a save from the screen must not take that back.
+      const stored = await talkRepo.getConversation(conversation.sessionId).catch(() => null);
+      const learnedUntil = Math.max(stored?.learnedUntil ?? 0, conversation.learnedUntil ?? 0);
+      const next: Conversation = { ...conversation, owner, turns: keepNewestTurns(conversation.turns) };
+      if (learnedUntil > 0) next.learnedUntil = learnedUntil;
+      else delete next.learnedUntil;
+      await talkRepo.saveConversation(next);
+    },
+    turn: talkTurn,
+    listen: talkListen,
+    learn: (sessionId) => memory.learnFromTalk(sessionId),
+  };
+
   // ------------------------------------------------------------------ controller
 
   return {
@@ -1215,6 +1417,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     streamResource,
     checkPractice,
     prepareRecapVoice,
+    talk,
 
     memory: {
       get: memory.get,

@@ -5,6 +5,7 @@ import type { Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import { DEVICE_OWNER, type Memory } from "@shared/memory";
 import { EMPTY_LIBRARY, type SessionLibrary } from "@shared/library";
+import type { Conversation } from "@shared/talk";
 import { createIdbRepository } from "./idb";
 
 const record = (id: string, over: Partial<SessionRecord> = {}): SessionRecord => ({
@@ -14,6 +15,17 @@ const record = (id: string, over: Partial<SessionRecord> = {}): SessionRecord =>
 const report = (sessionId: string, title = "Photosynthesis"): Report => ({
   sessionId, status: "complete", durationMs: 1000, doubts: [], gaps: [],
   topics: [{ id: "t1", title, meter: 0.5, band: 1, keyPoints: [{ id: "k", statement: "s", importance: "core", verdict: "solid", evidence: "e", correction: null, source: "general" }] }],
+});
+
+const conversation = (sessionId: string): Conversation => ({
+  sessionId,
+  owner: DEVICE_OWNER,
+  startedAt: 1,
+  updatedAt: 2,
+  turns: [
+    { id: "t1", role: "tutor", text: "Chlorophyll se shuru karein?", at: 1 },
+    { id: "t2", role: "student", text: "Haan, green kyun hai?", at: 2, language: { words: 4, mix: [{ lang: "hi", share: 0.5 }, { lang: "en", share: 0.5 }] } },
+  ],
 });
 
 let repo: ReturnType<typeof createIdbRepository>;
@@ -225,6 +237,54 @@ describe("memory store", () => {
     const library: SessionLibrary = { ...EMPTY_LIBRARY, categories: [{ id: "c1", name: "Physics", createdAt: 1 }], placements: { kept: "c1" }, updatedAt: 2 };
     await upgraded.saveLibrary(DEVICE_OWNER, library);
     expect(await upgraded.getLibrary(DEVICE_OWNER)).toEqual(library);
+  });
+
+  it("upgrades a version 3 database in place: its sessions and library survive, and a conversation can be kept", async () => {
+    const factory = new IDBFactory();
+    await new Promise<void>((resolve, reject) => {
+      const req = factory.open("v3", 3);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        db.createObjectStore("sessions", { keyPath: "id" }).put(record("kept", { status: "analysed" }));
+        db.createObjectStore("segments", { keyPath: ["sessionId", "id"] }).createIndex("sessionId", "sessionId");
+        db.createObjectStore("reports", { keyPath: "sessionId" }).createIndex("savedAt", "savedAt");
+        db.createObjectStore("settings");
+        db.createObjectStore("memories", { keyPath: "id" }).createIndex("owner", "owner");
+        db.createObjectStore("memory-prefs");
+        db.createObjectStore("library").put({ ...EMPTY_LIBRARY, updatedAt: 9 }, DEVICE_OWNER);
+      };
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    const upgraded = createIdbRepository(factory, "v3");
+    expect((await upgraded.getSession("kept"))?.status).toBe("analysed");
+    expect((await upgraded.getLibrary(DEVICE_OWNER)).updatedAt).toBe(9);
+    await upgraded.saveConversation(conversation("kept"));
+    expect(await upgraded.getConversation("kept")).toEqual(conversation("kept"));
+  });
+
+  it("keeps one conversation per session, only beside its session, and deletes it with the session", async () => {
+    await repo.createSession(record("a"));
+    expect(await repo.getConversation("a")).toBeNull();
+    await repo.saveConversation(conversation("a"));
+    expect(await repo.getConversation("a")).toEqual(conversation("a"));
+    const longer = { ...conversation("a"), turns: [...conversation("a").turns, { id: "t3", role: "student" as const, text: "And why?", at: 3 }] };
+    await repo.saveConversation(longer);
+    expect((await repo.getConversation("a"))?.turns).toHaveLength(3);
+    // No session, no conversation: it could never be deleted.
+    await repo.saveConversation(conversation("gone"));
+    expect(await repo.getConversation("gone")).toBeNull();
+    await repo.deleteSession("a");
+    expect(await repo.getConversation("a")).toBeNull();
+  });
+
+  it("refuses to save a conversation that breaks the contract, and does not trust a stored one that does", async () => {
+    await repo.createSession(record("a"));
+    await expect(repo.saveConversation({ ...conversation("a"), turns: [{ id: "x", role: "student", text: "", at: 1 }] })).rejects.toThrow();
+    expect(await repo.getConversation("a")).toBeNull();
   });
 
   it("keeps one library per owner, and does not trust a stored copy that breaks the contract", async () => {

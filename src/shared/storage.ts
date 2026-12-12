@@ -11,6 +11,7 @@ import type { LanguageProfile } from "./language";
 import type { Memory, MemoryPrefs } from "./memory";
 import type { BoardId, SpeakingLanguage } from "./account";
 import type { SessionLibrary } from "./library";
+import type { Conversation } from "./talk";
 
 export type SessionRecordStatus =
   /** Capture in progress, or the app was killed mid-session (an orphan on relaunch). */
@@ -119,4 +120,15 @@ export interface LibraryRepository {
   /** The owner's library; EMPTY_LIBRARY when there is none yet. */
   getLibrary(owner: string): Promise<SessionLibrary>;
   saveLibrary(owner: string, library: SessionLibrary): Promise<void>;
+}
+
+/**
+ * Talk it through (src/shared/talk.ts): one conversation per session, kept only on the phone, deleted with its session
+ * (StudyRepository.deleteSession). Implementation: src/client/storage/idb.ts.
+ */
+export interface TalkRepository {
+  /** The session's conversation, or null when there is none (or the stored copy is unreadable). */
+  getConversation(sessionId: string): Promise<Conversation | null>;
+  /** Replaces the session's conversation. Does nothing when the session itself is gone. */
+  saveConversation(conversation: Conversation): Promise<void>;
 }

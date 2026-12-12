@@ -10,6 +10,7 @@ import {
   IconPen,
   IconPractice,
   IconShare,
+  IconTalk,
   VerdictIcon,
 } from "../icons";
 import { Sheet } from "../Sheet";
@@ -18,7 +19,7 @@ import { NOTES_FILE_INPUT_ID } from "./NotesPanel";
 import { PanelHead, useWorkspace } from "./Workspace";
 
 type ResourceSpec = import("../ResourceSheet").ResourceSpec;
-type ToolKey = "recap" | "exam" | "practice" | "gaps" | "notes" | "share";
+type ToolKey = "talk" | "recap" | "exam" | "practice" | "gaps" | "notes" | "share";
 
 interface Tool {
   key: ToolKey;
@@ -28,6 +29,7 @@ interface Tool {
   Icon: ComponentType<SVGProps<SVGSVGElement>>;
 }
 const TOOLS: Tool[] = [
+  { key: "talk", label: "Talk it through", desc: "Ask your doubts out loud; Rewise talks back", Icon: IconTalk },
   { key: "recap", label: "2-minute recap", desc: "Your session, read aloud", Icon: IconHeadphones },
   { key: "exam", label: "Exam-ready answer", desc: "Your explanation, written for the exam", Icon: IconAnswer },
   { key: "practice", label: "Practice questions", desc: "Questions on your gaps only", Icon: IconPractice },
@@ -41,8 +43,12 @@ interface Props {
   report: Report | null;
   canRecap?: boolean;
   canCheckNotes?: boolean;
+  /** Talk it through: a complete report of the student's own (never the sample). */
+  canTalk?: boolean;
   level?: Level;
   onOpen?: (spec: ResourceSpec, trigger: HTMLButtonElement) => void;
+  /** Opens Talk it through. Called inside the tap (iOS: the voice and microphone are primed there). */
+  onTalk?: (trigger: HTMLButtonElement) => void;
 }
 
 interface Choice {
@@ -58,7 +64,7 @@ interface Choice {
  * it lives here. Tools that work on one topic or one gap (exam answer, practice, gap fix) open straight
  * away when there is one choice, and ask otherwise.
  */
-export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, level, onOpen }: Props) {
+export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, canTalk = false, level, onOpen, onTalk }: Props) {
   const ws = useWorkspace();
   const id = useId();
   const [chooser, setChooser] = useState<{ title: string; choices: Choice[]; trigger: HTMLButtonElement } | null>(
@@ -87,6 +93,7 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, le
     }));
 
   const enabled: Record<ToolKey, boolean> = {
+    talk: !!report && canTalk && !!onTalk,
     recap: !!report && canRecap,
     exam: topics.length > 0,
     practice: gapTopics.length > 0,
@@ -106,6 +113,9 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, le
     // opened, and the sheet picked from it inherits that, so focus the tool first or it lands on the page.
     trigger.focus();
     switch (key) {
+      case "talk":
+        onTalk?.(trigger);
+        return;
       case "recap":
         onOpen?.({ kind: "recap", report }, trigger);
         return;

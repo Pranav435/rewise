@@ -80,6 +80,7 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
     repo,
     memories: options.wrapMemories ? options.wrapMemories(repo) : repo,
     library: options.wrapLibrary ? options.wrapLibrary(repo) : repo,
+    talk: repo,
     api,
     createCapture,
     prepareAudio,
@@ -91,7 +92,9 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
           })
         : lazySpeech("fake", async () => {
             const { FakeSpeechProvider, fakeOptionsFromSearch } = await loadFake();
-            return new FakeSpeechProvider(fakeOptionsFromSearch(location.search));
+            // Talk it through in mock mode hears nothing: replaying a session's fixture would put words in the
+            // student's mouth. They type instead.
+            return new FakeSpeechProvider({ ...fakeOptionsFromSearch(location.search), ...(options?.silent ? { load: async () => [] } : {}) });
           }),
     clock: {
       now: () => Date.now(),

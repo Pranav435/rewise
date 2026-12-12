@@ -14,6 +14,7 @@ import {
   RecapSpeechResponseSchema,
   ReportEventSchema,
   SpeechTokenResponseSchema,
+  TutorEventSchema,
   type AnalyseRequest,
   type ConfigResponse,
   type LearnMemoryRequest,
@@ -25,6 +26,8 @@ import {
   type ReportEvent,
   type ResourceRequest,
   type SpeechTokenResponse,
+  type TutorEvent,
+  type TutorRequest,
 } from "@shared/api";
 import type { Level } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
@@ -46,9 +49,12 @@ export interface ApiClient {
   checkPractice(request: PracticeCheckRequest, signal?: AbortSignal): Promise<PracticeCheckResponse>;
   /** What a finished session shows about the student (memory); the phone merges the answer into its notes. */
   learnMemory(request: LearnMemoryRequest, signal?: AbortSignal): Promise<LearnMemoryResponse>;
+  /** One tutor turn of Talk it through: `voice`, then each sentence as it is ready, then `done` (or `error`). */
+  tutor(request: TutorRequest, signal?: AbortSignal): AsyncIterable<TutorEvent>;
 }
 
 const OFFLINE_MESSAGE = "You seem to be offline. Your session is saved and will be analysed when you are back online.";
+const TUTOR_DROPPED = "The connection dropped while Rewise was answering. Try again.";
 
 export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a), base = ""): ApiClient {
   const call = async (path: string, init: RequestInit): Promise<Response> => {
@@ -128,6 +134,23 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
     checkPractice: (request, signal) => json(API_ROUTES.practiceCheck, post(request, signal), PracticeCheckResponseSchema),
     learnMemory: (request, signal) => json(API_ROUTES.memoryLearn, post(request, signal), LearnMemoryResponseSchema),
 
+    async *tutor(request, signal) {
+      const res = await call(API_ROUTES.tutor, post(request, signal));
+      let terminal = false;
+      for await (const line of readLines(res, signal, TUTOR_DROPPED)) {
+        let parsed: TutorEvent;
+        try {
+          parsed = TutorEventSchema.parse(JSON.parse(line));
+        } catch {
+          throw new ApiRequestError("analysis_failed", "Rewise's answer came back garbled. Try again.", true);
+        }
+        if (parsed.type === "done" || parsed.type === "error") terminal = true;
+        yield parsed;
+        if (terminal) return;
+      }
+      if (!terminal) throw new ApiRequestError("upstream_unavailable", TUTOR_DROPPED, true);
+    },
+
     async *streamResource(request, signal) {
       const res = await call(API_ROUTES.resource, post(request, signal));
       if (!res.body) {
@@ -173,7 +196,7 @@ async function errorFromResponse(res: Response): Promise<ApiRequestError> {
 }
 
 /** Yields non-empty NDJSON lines, correct across arbitrary chunk boundaries. */
-async function* readLines(res: Response, signal?: AbortSignal): AsyncGenerator<string> {
+async function* readLines(res: Response, signal?: AbortSignal, dropped: string = OFFLINE_MESSAGE): AsyncGenerator<string> {
   if (!res.body) throw new ApiRequestError("analysis_failed", "The report stream was empty.", true);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -182,7 +205,7 @@ async function* readLines(res: Response, signal?: AbortSignal): AsyncGenerator<s
     for (;;) {
       const { done, value } = await reader.read().catch((e: unknown) => {
         if (signal?.aborted) throw e;
-        throw new ApiRequestError("upstream_unavailable", OFFLINE_MESSAGE, true);
+        throw new ApiRequestError("upstream_unavailable", dropped, true);
       });
       if (done) break;
       buffer += decoder.decode(value, { stream: true });

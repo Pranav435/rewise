@@ -57,3 +57,23 @@ export const RECAP_MIN_WORDS = 260;
 export const RECAP_MAX_WORDS = 300;
 /** A two-minute recap is about 1,800 characters; anything far longer is not a recap. */
 export const RECAP_MAX_CHARS = 6000;
+
+/**
+ * Talk it through (decision 32): a spoken conversation with Rewise about a report. Kept on the phone with its session
+ * (src/shared/talk.ts); each tutor turn is one POST /api/tutor.
+ */
+/** One turn, student or tutor (about 300 words: a long spoken question, or a typed one). */
+export const TALK_TURN_MAX_CHARS = 2000;
+/** Turns kept per conversation on the phone; past this the oldest go first. */
+export const TALK_MAX_STORED_TURNS = 200;
+/** Turns sent with a tutor request (the newest), and at most this many words of them. */
+export const TALK_MAX_TURNS_SENT = 24;
+export const TALK_MAX_HISTORY_WORDS = 2500;
+/** A tutor reply is cut at the last whole sentence under this (the prompt asks for 25 to 110 words). */
+export const TALK_MAX_REPLY_WORDS = 140;
+/** Words of the session's transcript a tutor request carries (how they speak; the report carries what they said). */
+export const TALK_TRANSCRIPT_WORDS = 600;
+/** Listening with nothing said for this long pauses the microphone (the speech stream costs credit while open). */
+export const TALK_IDLE_PAUSE_MS = 2 * 60_000;
+/** Listening for this long in one go pauses the microphone, like the session cap. */
+export const TALK_MAX_LISTEN_MS = MAX_SESSION_MS;

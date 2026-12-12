@@ -86,7 +86,7 @@ export interface AnalysisDeps {
 }
 
 /** The syllabus lines for one pass, chosen by what that pass is about. */
-function curriculumFor(deps: AnalysisDeps, focus: string): CurriculumPrompt | undefined {
+export function curriculumFor(deps: AnalysisDeps, focus: string): CurriculumPrompt | undefined {
   return deps.syllabus ? curriculumPrompt(deps.syllabus, focus) : undefined;
 }
 
@@ -116,13 +116,13 @@ const analysisFailed = (): ReportEvent => ({
  * Loggable failure reason. LlmError messages are fixed adapter strings and status codes (never prompt or transcript
  * text); anything else is reduced to its class name.
  */
-function failureReason(error: unknown): string {
+export function failureReason(error: unknown): string {
   if (error instanceof LlmError) return error.message;
   return error instanceof Error ? error.name : typeof error;
 }
 
 /** Resolves after `ms`, or as soon as `signal` aborts. */
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
+export function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (ms <= 0 || signal?.aborted) return resolve();
     const done = () => {
@@ -1118,7 +1118,15 @@ export async function learnFromSession(
   const out = await structured(
     deps,
     "memory",
-    memoryPrompt({ level: request.level, segments, report: request.report, known, markers }),
+    memoryPrompt({
+      level: request.level,
+      segments,
+      report: request.report,
+      known,
+      markers,
+      // Talk it through: the turns to read; `segments` are then the student's own turns only.
+      ...(request.conversation?.length ? { conversation: request.conversation } : {}),
+    }),
     MemoryOutputSchema,
     "low",
     MAX_TOKENS.memory,
@@ -1178,6 +1186,7 @@ export async function learnFromSession(
     ),
   ];
   deps.log?.("memory.learned", {
+    conversation: !!request.conversation?.length,
     known: known.length,
     markers: markers.length,
     notes: observations.length,

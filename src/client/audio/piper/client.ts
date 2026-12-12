@@ -26,6 +26,9 @@ export interface NeuralVoices {
 /** The worker is stopped after this long unused, freeing the model's memory; the next load reads Cache Storage. */
 const IDLE_MS = 5 * 60_000;
 
+/** Clips kept per voice (each a few hundred KB of WAV): a recap's sentences, or a conversation's latest. */
+const MAX_CLIPS = 80;
+
 /**
  * A worker with work to do that sends nothing for this long is taken for dead (an out-of-memory kill on a phone often
  * fires no error event): what was waiting fails, so the phone's voice can read the recap. A download reports every
@@ -124,6 +127,8 @@ export function createPiperVoices(makeWorker: () => WorkerLike, idleMs = IDLE_MS
       speak(text) {
         let clip = clips.get(text);
         if (!clip) {
+          // A conversation makes clips without end: keep the newest (a recap has far fewer sentences than this).
+          if (clips.size >= MAX_CLIPS) clips.delete(clips.keys().next().value!);
           // load() first: after an idle stop the new worker has no voice yet (it reloads from Cache Storage).
           clip = load(lang)
             .then(() => request({ type: "speak", id: nextId++, voiceId: voice.id, text }))

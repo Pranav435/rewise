@@ -18,7 +18,8 @@ import { displayGaps, topicNamesLine } from "./gaps";
 import { NotesPanel } from "./workspace/NotesPanel";
 import { ToolsPanel } from "./workspace/ToolsPanel";
 import { Workspace } from "./workspace/Workspace";
-import { IconAnswer, VerdictIcon } from "./icons";
+import { IconAnswer, IconTalk, VerdictIcon } from "./icons";
+import { discardTalkPrimer, primeTalk } from "../talk/prime";
 import { currentPageOverScreen, subscribeHomeSubview } from "./navigation";
 import { AccountActions, BackButton } from "./TopBar";
 import { InstallOfferHost } from "./install/InstallOfferHost";
@@ -44,8 +45,24 @@ function preloadResourceSheet(): Promise<SheetModule> {
   );
   return sheetLoading;
 }
+/** Talk it through's sheet: its own chunk, loaded ahead of the tap the same way. */
+type TalkModule = typeof import("./talk/TalkSheet");
+let talkModule: TalkModule | null = null;
+let talkLoading: Promise<TalkModule> | null = null;
+function preloadTalkSheet(): Promise<TalkModule> {
+  if (talkModule) return Promise.resolve(talkModule);
+  talkLoading ??= import("./talk/TalkSheet").then(
+    (m) => (talkModule = m),
+    (e: unknown) => {
+      talkLoading = null;
+      throw e;
+    },
+  );
+  return talkLoading;
+}
 function hintSheet(): void {
   void preloadResourceSheet().catch(() => undefined);
+  void preloadTalkSheet().catch(() => undefined);
 }
 type ResourceSpec = import("./ResourceSheet").ResourceSpec;
 type OpenResource = (spec: ResourceSpec, trigger: HTMLButtonElement) => void;
@@ -278,6 +295,7 @@ export default function ReportScreen() {
   const material = useMaterialState();
   const [level, setLevel] = useState<Level>(DEFAULT_LEVEL);
   const [resource, setResource] = useState<ResourceSpec | null>(null);
+  const [talking, setTalking] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const slow = useAfter(state.status === "analysing", SLOW_ANALYSIS_MS);
   // A page opened from the top bar hides the report: nothing of its own should pop up over that page.
@@ -314,7 +332,7 @@ export default function ReportScreen() {
   const reportReady = state.status === "report" && report?.status === "complete";
   useEffect(() => {
     if (!reportReady) return;
-    const hint = () => void preloadResourceSheet().catch(() => undefined);
+    const hint = () => hintSheet();
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
@@ -393,6 +411,21 @@ export default function ReportScreen() {
   const complete = !analysing && report?.status === "complete";
   const canRecap = complete && !!report && report.topics.length > 0;
   const canCheckNotes = complete && !!report && !isSampleReport(report);
+  const canTalk = complete && !!report && !isSampleReport(report) && report.topics.length > 0;
+  /** Inside the tap: the microphone's audio and the voice are primed here (iOS), then the sheet opens. */
+  const openTalk = (trigger: HTMLButtonElement) => {
+    trigger.focus();
+    primeTalk();
+    if (talkModule) setTalking(true);
+    else
+      void preloadTalkSheet().then(
+        () => setTalking(true),
+        () => {
+          discardTalkPrimer();
+          announce("Couldn't open this. Check your connection and try again.");
+        },
+      );
+  };
   let main;
   let dock;
   if (failed) {
@@ -511,6 +544,12 @@ export default function ReportScreen() {
   if (!analysing) {
     dock = (
       <div className="report-actions">
+        {canTalk && (
+          <button type="button" className="btn btn--outline" onClick={(e) => openTalk(e.currentTarget)}>
+            <IconTalk />
+            Talk it through
+          </button>
+        )}
         <button type="button" className="btn btn--primary" onClick={done}>
           Done
         </button>
@@ -541,14 +580,20 @@ export default function ReportScreen() {
             report={complete ? (report ?? null) : null}
             canRecap={canRecap}
             canCheckNotes={canCheckNotes}
+            canTalk={canTalk}
             level={level}
             onOpen={openResource}
+            onTalk={openTalk}
           />
         }
         dock={dock}
         followMaterial="report"
       />
       {!covered && <InstallOfferHost />}
+
+      {talking && talkModule && report && (
+        <talkModule.default report={report} language={language} onClose={() => setTalking(false)} />
+      )}
 
       {resource && sheetModule && (
         <sheetModule.default

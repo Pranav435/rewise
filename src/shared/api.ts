@@ -9,8 +9,9 @@ import { SegmentSchema } from "./segment";
 import { LevelSchema } from "./level";
 import { MaterialDigestSchema } from "./material";
 import { LanguageProfileSchema } from "./language";
-import { RECAP_MAX_SENTENCE_CHARS } from "./config";
+import { RECAP_MAX_SENTENCE_CHARS, TALK_MAX_TURNS_SENT, TALK_TURN_MAX_CHARS } from "./config";
 import { CurriculumSchema } from "./syllabus";
+import { TalkRoleSchema } from "./talk";
 import {
   KnownMemorySchema,
   LEARNED_MEMORY_KINDS,
@@ -259,6 +260,54 @@ export const RecapSpeechResponseSchema = z.object({
 });
 export type RecapSpeechResponse = z.infer<typeof RecapSpeechResponseSchema>;
 
+// ---------------------------------------------------------------- POST /api/tutor (Talk it through, decision 32)
+
+/** One turn of a conversation as a tutor request carries it. */
+export const TutorTurnSchema = z.object({
+  role: TalkRoleSchema,
+  text: z.string().min(1).max(TALK_TURN_MAX_CHARS),
+  /** A tutor turn the student cut off: `text` is what was said before they did. */
+  interrupted: z.boolean().optional(),
+});
+export type TutorTurn = z.infer<typeof TutorTurnSchema>;
+
+/**
+ * One tutor turn of a spoken conversation about a report. `turns` is the conversation so far, oldest first: empty to
+ * open it (the tutor speaks first), else it ends with the student's turn to answer. The server stores nothing.
+ */
+export const TutorRequestSchema = z.object({
+  level: LevelSchema,
+  report: ReportSchema,
+  /** The start of the session's transcript (how they speak), ≤ TALK_TRANSCRIPT_WORDS words; may be empty. */
+  transcript: z.string(),
+  material: MaterialDigestSchema.nullable(),
+  /** The session's language mix (as for resources). */
+  language: LanguageProfileSchema.optional(),
+  /** The language mix of what the student has said in this conversation, measured on the phone. */
+  talkLanguage: LanguageProfileSchema.optional(),
+  /** What Rewise knows about the student (memory), when it is on: notes, and earlier results on these topics. */
+  student: StudentContextSchema.optional(),
+  curriculum: CurriculumSchema.optional(),
+  turns: z.array(TutorTurnSchema).max(TALK_MAX_TURNS_SENT),
+});
+export type TutorRequest = z.infer<typeof TutorRequestSchema>;
+
+/**
+ * Response: 200 `application/x-ndjson`, one TutorEvent per line: `voice` (before the first sentence), then each
+ * `sentence` of the reply in order as soon as it is written, then `done`; or `error` at any point (then the stream
+ * ends). A sentence carries what is shown (`text`, in the student's script: Hindi in Roman letters) and what the voice
+ * reads (`speech`, written in the voice's own script, as for the recap; the same as `text` when nothing needed it).
+ * Request-level validation failures return a plain JSON ApiError with 4xx instead.
+ */
+export const TutorEventSchema = z.discriminatedUnion("type", [
+  /** ISO 639-1 language of the voice that should read the reply, e.g. "hi" or "en". */
+  z.object({ type: z.literal("voice"), lang: z.string().regex(/^[a-z]{2,3}$/) }),
+  z.object({ type: z.literal("sentence"), text: z.string().min(1), speech: z.string().min(1) }),
+  z.object({ type: z.literal("done") }),
+  z.object({ type: z.literal("error"), error: ApiErrorSchema }),
+]);
+export type TutorEvent = z.infer<typeof TutorEventSchema>;
+
 // ---------------------------------------------------------------- POST /api/memory/learn
 
 /**
@@ -276,6 +325,11 @@ export const LearnMemoryRequestSchema = z.object({
   memories: z.array(KnownMemorySchema).max(MAX_MEMORIES),
   /** The kinds of note this phone can keep. Absent from phones older than "words": FIRST_LEARNED_KINDS. */
   kinds: z.array(LearnedMemoryKindSchema).max(LEARNED_MEMORY_KINDS.length).optional(),
+  /**
+   * Learning from a conversation (Talk it through) instead of the session itself: the turns to read, oldest first.
+   * `segments` then holds only the student's new turns (what notes may quote), and `report` the session's report.
+   */
+  conversation: z.array(TutorTurnSchema).max(TALK_MAX_TURNS_SENT * 2).optional(),
 });
 export type LearnMemoryRequest = z.infer<typeof LearnMemoryRequestSchema>;
 
@@ -300,4 +354,5 @@ export const API_ROUTES = {
   practiceCheck: "/api/practice/check",
   memoryLearn: "/api/memory/learn",
   syllabus: "/api/syllabus",
+  tutor: "/api/tutor",
 } as const;

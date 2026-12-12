@@ -65,6 +65,21 @@ export const IconHeadphones = (p: P) => (
     <rect x="16" y="14" width="4.5" height="6.5" rx="1.5" />
   </svg>
 );
+/** Talk it through: two speech bubbles, one answering the other. */
+export const IconTalk = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M14 9V5.5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2V10a2 2 0 0 0 2 2h1v2.5L9 12h1" />
+    <path d="M12 11a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-1v2.5L15 17h-1a2 2 0 0 1-2-2z" />
+  </svg>
+);
+/** The microphone, struck through: muted. */
+export const IconMicOff = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M15 10V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.6 2.5" />
+    <path d="M19 11a7 7 0 0 1-1.1 3.8M5 11a7 7 0 0 0 10.6 6M12 18v3" />
+    <path d="M3.5 3.5l17 17" />
+  </svg>
+);
 /** Exam-ready answer: a ruled answer sheet. */
 export const IconAnswer = (p: P) => (
   <svg {...base(p)}>

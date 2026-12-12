@@ -6,6 +6,7 @@ import {
   MaterialResponseSchema,
   ReportEventSchema,
   SpeechTokenResponseSchema,
+  TutorEventSchema,
 } from "@shared/api";
 import { MAX_SESSION_MS } from "@shared/config";
 import { SPEAKING_LANGUAGES } from "@shared/account";
@@ -347,6 +348,19 @@ describe("per-IP rate limits", () => {
     expect(shut.status).toBe(429);
   });
 
+  it("Talk it through has its own limit, apart from the analysis routes'", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const llm = limiter(false);
+    const tutor = limiter(true);
+    const env: Env = { ...live, LLM_RATE_LIMIT: llm.binding, TUTOR_RATE_LIMIT: tutor.binding };
+    const open = await app.request("/api/tutor", { method: "POST", headers: ip, body: "{}" }, env);
+    expect(open.status).toBe(400); // past the limit, refused by the contract
+    expect(tutor.keys).toEqual(["203.0.113.7"]);
+    expect(llm.keys).toEqual([]);
+    const shut = await app.request("/api/tutor", { method: "POST", headers: ip, body: "{}" }, { ...env, TUTOR_RATE_LIMIT: limiter(false).binding });
+    expect(shut.status).toBe(429);
+  });
+
   it("an allowed IP goes through to the route", async () => {
     const app = createApp({ fetch: noNetwork, log: () => undefined });
     const res = await app.request("/api/analyse", { method: "POST", headers: ip, body: "{" }, { FORCE_MOCK: "0", LLM_RATE_LIMIT: limiter(true).binding });
@@ -426,5 +440,46 @@ describe("practice", () => {
     expect(text).toMatch(/^1\. \[MCQ\]/);
     expect(text).toMatch(/^2\. \[FILL\]/m);
     expect(text).not.toMatch(/\[(SHORT|LONG|TRUE-FALSE)\]/);
+  });
+});
+
+describe("POST /api/tutor (Talk it through)", () => {
+  const app = createApp({ fetch: noNetwork, log: () => undefined });
+  const lines = async (res: Response) =>
+    (await res.text())
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => TutorEventSchema.parse(JSON.parse(l)));
+  const body = async (over: Record<string, unknown> = {}) => ({
+    level: "class-10",
+    report: await loadJson<Report>("fixtures/reports/g01-photosynthesis.report.json"),
+    transcript: "Photosynthesis mein plant sunlight use karke glucose banata hai.",
+    material: null,
+    turns: [],
+    ...over,
+  });
+
+  it("mock mode: the opening streams as NDJSON, voice first and done last", async () => {
+    const res = await post(app, "/api/tutor", await body());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/x-ndjson");
+    const events = await lines(res);
+    expect(events[0]?.type).toBe("voice");
+    expect(events.at(-1)).toEqual({ type: "done" });
+    expect(events.filter((e) => e.type === "sentence").length).toBeGreaterThan(0);
+  });
+
+  it("answers the student's last turn", async () => {
+    const events = await lines(await post(app, "/api/tutor", await body({ turns: [{ role: "tutor", text: "Hi." }, { role: "student", text: "Why green?" }] })));
+    const said = events.flatMap((e) => (e.type === "sentence" ? [e.text] : [])).join(" ");
+    expect(said).toContain("Why green?");
+  });
+
+  it("refuses a conversation that does not end on the student, a bad body and a non-JSON request", async () => {
+    expect((await post(app, "/api/tutor", await body({ turns: [{ role: "student", text: "a" }, { role: "tutor", text: "b" }] }))).status).toBe(400);
+    expect((await post(app, "/api/tutor", await body({ turns: [{ role: "student", text: "" }] }))).status).toBe(400);
+    expect((await post(app, "/api/tutor", { level: "class-10" })).status).toBe(400);
+    const text = await app.request("/api/tutor", { method: "POST", headers: { "content-type": "text/plain" }, body: "hi" }, { FORCE_MOCK: "1" });
+    expect(text.status).toBe(415);
   });
 });

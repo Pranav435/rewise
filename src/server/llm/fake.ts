@@ -20,7 +20,11 @@ import type { Segment } from "@shared/segment";
 import {
   KNOWN_NOTES_HEADING,
   RECAP_RESIZE_PURPOSE,
+  SPEECH_LINE_PURPOSE,
   SPEECH_SCRIPT_INPUT_HEADING,
+  TUTOR_OPEN_LINE,
+  TUTOR_PURPOSE,
+  TUTOR_TURNS_HEADING,
   type DoubtsOutput,
   type MaterialOutput,
   type MemoryOutput,
@@ -311,18 +315,22 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
     },
 
     async *streamText(request: LlmTextRequest, signal?: AbortSignal): AsyncIterable<string> {
-      // Mock resizing is instant: it hands the draft back, and demo timing should not change because of it.
-      if (request.purpose !== RECAP_RESIZE_PURPOSE) await sleep(delay("outline"), signal);
+      // Mock resizing and speech lines are instant: they hand their text back, and demo timing should not change.
+      const echo = request.purpose === RECAP_RESIZE_PURPOSE || request.purpose === SPEECH_LINE_PURPOSE;
+      if (!echo) await sleep(delay("outline"), signal);
       const prompt = textOf(request.content);
-      // Mock resizing hands the draft back as it was (the pipeline keeps the draft when nothing got closer).
+      // Mock resizing hands the draft back as it was (the pipeline keeps the draft when nothing got closer); a mock
+      // speech line is the sentence as it was (the voice then reads the shown text).
       const text =
-        request.purpose === RECAP_RESIZE_PURPOSE
+        echo
           ? prompt
           : request.purpose === "resource:exam-answer" && /^Topic: Photosynthesis$/m.test(prompt)
             ? FIXTURE1_EXAM_ANSWER
             : request.purpose === "resource:practice"
               ? demoPractice(request.system)
-              : "Demo mode: connect Workers AI to generate this. In live mode this text is written from your own explanation.";
+              : request.purpose === TUTOR_PURPOSE
+                ? demoTutor(prompt)
+                : "Demo mode: connect Workers AI to generate this. In live mode this text is written from your own explanation.";
       const chunkDelay = options.delayMs === 0 ? 0 : 25;
       for (let i = 0; i < text.length; i += 40) {
         await sleep(chunkDelay, signal);
@@ -330,6 +338,22 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmClient {
       }
     },
   };
+}
+
+/**
+ * Mock Talk it through: an opening (in Hinglish for fixture 1's report, as the sample session speaks), or an honest
+ * demo reply that names what the student asked. Several sentences, so the phone's sentence-by-sentence voice and the
+ * barge-in path have something to work on.
+ */
+function demoTutor(prompt: string): string {
+  if (prompt.includes(TUTOR_OPEN_LINE)) {
+    return /chlorophyll/i.test(prompt)
+      ? "Chalo, baat karte hain. Chlorophyll wala point reh gaya tha, wahan se shuru karein, ya tumhara koi aur doubt hai?"
+      : "Let's talk it through. Do you want to start with what you missed, or ask me a doubt?";
+  }
+  const turns = prompt.split(TUTOR_TURNS_HEADING)[1] ?? "";
+  const asked = [...turns.matchAll(/^Student: (.*)$/gm)].at(-1)?.[1]?.trim() ?? "";
+  return `Demo mode: in live mode Rewise answers you out loud, in your own words. You asked: ${asked || "nothing yet"}. Connect Workers AI to hear a real answer.`;
 }
 
 /** One demo question per type the practice prompt asks for (its "- [TAG] ..." rule lines), in the tagged format. */

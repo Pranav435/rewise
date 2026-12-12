@@ -1,6 +1,15 @@
 /** A fake SessionController for UI tests. State is set by the test; calls are recorded, not simulated. */
-import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest } from "@shared/api";
-import type { MaterialAttachState, MemorySnapshot, RecapVoice, SessionController } from "@shared/controller";
+import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent } from "@shared/api";
+import type {
+  MaterialAttachState,
+  MemorySnapshot,
+  RecapVoice,
+  SessionController,
+  TalkListenEvents,
+  TalkListener,
+  TalkTurnRequest,
+} from "@shared/controller";
+import type { Conversation } from "@shared/talk";
 import type { EarlierResult } from "@shared/memory";
 import { EMPTY_LIBRARY, type LibrarySnapshot, type SessionLibrary } from "@shared/library";
 import type { Report } from "@shared/report";
@@ -39,7 +48,21 @@ export interface FakeController extends SessionController {
     memoriesAdded: string[];
     forgotten: string[];
     forgotAll: number;
+    talkTurns: TalkTurnRequest[];
+    talkSaved: Conversation[];
+    talkLearned: string[];
+    talkListens: number;
   };
+  /** What talk.load resolves with. */
+  conversation: Conversation | null;
+  /** What each talk.turn yields, in order; an Error in the list is thrown there. */
+  tutorEvents: Array<TutorEvent | Error>;
+  /** When set, talk.turn waits for this before its first event. */
+  tutorGate: Promise<void> | null;
+  /** The events of the newest talk.listen call (tests speak through them); null before one. */
+  talkEvents: TalkListenEvents | null;
+  /** When an Error, the next talk.listen's `ready` rejects with it. */
+  micError: Error | null;
   /** Replaces the memory snapshot and notifies memory subscribers. */
   setMemory(patch: Partial<MemorySnapshot>): void;
   /** Replaces the library and notifies library subscribers. Changes made through controller.library apply for real. */
@@ -124,6 +147,46 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       memoriesAdded: [],
       forgotten: [],
       forgotAll: 0,
+      talkTurns: [],
+      talkSaved: [],
+      talkLearned: [],
+      talkListens: 0,
+    },
+    conversation: null,
+    tutorEvents: [
+      { type: "voice", lang: "en" },
+      { type: "sentence", text: "Chlorophyll absorbs the light.", speech: "Chlorophyll absorbs the light." },
+      { type: "sentence", text: "Want to try saying it back?", speech: "Want to try saying it back?" },
+      { type: "done" },
+    ],
+    tutorGate: null,
+    talkEvents: null,
+    micError: null,
+    talk: {
+      load: async () => c.conversation,
+      async save(conversation) {
+        c.calls.talkSaved.push(conversation);
+        c.conversation = conversation;
+      },
+      async *turn(request) {
+        c.calls.talkTurns.push({ ...request, turns: [...request.turns] });
+        if (c.tutorGate) await c.tutorGate;
+        for (const e of c.tutorEvents) {
+          if (e instanceof Error) throw e;
+          yield e;
+        }
+      },
+      listen(options): TalkListener {
+        c.calls.talkListens++;
+        c.talkEvents = options.events;
+        const error = c.micError;
+        const ready = error ? Promise.reject(error) : Promise.resolve();
+        ready.catch(() => undefined);
+        return { ready, setMuted: () => undefined, getLevel: () => 0, stop: async () => undefined };
+      },
+      async learn(sessionId) {
+        c.calls.talkLearned.push(sessionId);
+      },
     },
     earlier: {},
     memory: {

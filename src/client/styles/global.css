@@ -853,6 +853,48 @@ button.tool:active { background: var(--raised); }
 .recap__s { border-radius: var(--radius-xs); transition: background-color var(--dur-fast) var(--ease-out); }
 .recap__s[data-speaking="true"] { background: var(--brand-soft); box-shadow: 0 0 0 0.125rem var(--brand-soft); text-decoration: underline; text-decoration-color: var(--brand); text-decoration-thickness: 3px; text-underline-offset: 0.2em; }
 
+/* ---------- Talk it through ---------- */
+.talk { display: flex; flex-direction: column; gap: var(--space-4); }
+.talk__status { display: flex; align-items: center; gap: var(--space-3); min-height: var(--tap); margin: 0; padding: var(--space-2) var(--space-4); border-radius: var(--radius-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-weight: 600; }
+/* The dot grows with the student's voice (--level, set per frame) so they can see Rewise hears them. */
+.talk__dot { flex: none; width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--accent); transform: scale(calc(1 + var(--level, 0) * 1.4)); transition: transform 80ms linear, background-color var(--dur-fast) var(--ease-out); }
+.talk[data-phase="thinking"] .talk__dot { animation: talk-pulse 1.2s ease-in-out infinite; }
+.talk[data-phase="speaking"] .talk__dot { background: var(--solid); }
+.talk[data-muted="true"] .talk__dot, .talk[data-phase="paused"] .talk__dot { background: var(--line-strong); transform: none; }
+@keyframes talk-pulse { 50% { opacity: 0.3; } }
+.talk__notice { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--raised); }
+.talk__notice p { margin: 0; }
+.talk__notice .btn { align-self: flex-start; gap: var(--space-2); }
+.talk__note { margin: 0; font-size: var(--text-sm); color: var(--text-muted); }
+.talk__log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.talk__turn { display: flex; flex-direction: column; gap: var(--space-1); max-width: 92%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); }
+.talk__turn--tutor { align-self: flex-start; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.talk__turn--student { align-self: flex-end; background: var(--accent-soft); }
+.talk__turn[data-live="true"] .talk__text { color: var(--text-2); }
+.talk__who { font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); }
+.talk__text { margin: 0; line-height: var(--leading-body); overflow-wrap: anywhere; white-space: pre-wrap; }
+.talk__cut { color: var(--text-muted); font-size: var(--text-sm); }
+.talk__empty { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); max-width: 70%; }
+.talk__controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.talk__controls .btn { flex: 1 1 9rem; gap: var(--space-2); }
+.talk__controls .btn[aria-disabled="true"] { opacity: 0.45; }
+.talk__controls .btn[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--text); background: var(--raised); }
+.talk__type { display: flex; flex-direction: column; gap: var(--space-2); }
+.talk__type label { font-size: var(--text-sm); font-weight: 600; color: var(--text-2); }
+.talk__type-row { display: flex; gap: var(--space-2); }
+.talk__type-row .btn[aria-disabled="true"] { opacity: 0.45; }
+.talk__input { flex: 1; min-width: 0; min-height: var(--tap); padding: 0 var(--space-4); border: 1.5px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font: inherit; }
+.talk__input:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+@media (prefers-reduced-motion: reduce) {
+  .talk__dot { transform: none; transition: none; }
+  .talk[data-phase="thinking"] .talk__dot { animation: none; }
+}
+@media (forced-colors: active) {
+  .talk__dot { forced-color-adjust: none; background: CanvasText; }
+  .talk__turn, .talk__status, .talk__notice { border: 1px solid CanvasText; }
+  .talk__controls .btn[aria-pressed="true"] { border: 2px solid Highlight; }
+}
+
 /* ---------- history: "Your sessions" ---------- */
 .sessions { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .sessions > h2 { font-size: var(--text-lg); }

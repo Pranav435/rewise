@@ -11,12 +11,15 @@
  *   memories      keyPath id, index owner (v2): notes about the student, one owner per row (src/shared/memory.ts)
  *   memory-prefs  out-of-line key = owner (v2)
  *   library       out-of-line key = owner (v3): how the owner organises their sessions (src/shared/library.ts)
+ *   conversations keyPath sessionId (v4): Talk it through, one conversation per session, deleted with it
+ *                 (src/shared/talk.ts)
  */
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import { DEFAULT_MEMORY_PREFS, type Memory, type MemoryPrefs } from "@shared/memory";
 import { languagesFromLegacy } from "@shared/account";
 import { EMPTY_LIBRARY, SessionLibrarySchema } from "@shared/library";
+import { ConversationSchema } from "@shared/talk";
 import {
   DEFAULT_SETTINGS,
   type LibraryRepository,
@@ -24,13 +27,14 @@ import {
   type SessionRecord,
   type Settings,
   type StudyRepository,
+  type TalkRepository,
 } from "@shared/storage";
 
 const DB_NAME = "rewise";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 /** One repository for everything the phone keeps. */
-export type LocalRepository = StudyRepository & MemoryRepository & LibraryRepository;
+export type LocalRepository = StudyRepository & MemoryRepository & LibraryRepository & TalkRepository;
 
 interface StoredSegment extends Segment {
   sessionId: string;
@@ -75,7 +79,10 @@ function open(factory: IDBFactory, name: string, onClose: () => void): Promise<I
       if (ev.oldVersion < 3) {
         db.createObjectStore("library");
       }
-      // Future versions: add `if (ev.oldVersion < 4) { ... }` blocks here.
+      if (ev.oldVersion < 4) {
+        db.createObjectStore("conversations", { keyPath: "sessionId" });
+      }
+      // Future versions: add `if (ev.oldVersion < 5) { ... }` blocks here.
     };
     // Another tab is holding an older connection open; it closes on versionchange (below), so
     // the open simply stays pending until then.
@@ -213,9 +220,10 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
 
     async deleteSession(id) {
       const d = await db();
-      const tx = d.transaction(["sessions", "segments", "reports"], "readwrite");
+      const tx = d.transaction(["sessions", "segments", "reports", "conversations"], "readwrite");
       tx.objectStore("sessions").delete(id);
       tx.objectStore("reports").delete(id);
+      tx.objectStore("conversations").delete(id);
       const rows = (await wrap(tx.objectStore("segments").index("sessionId").getAll(id))) as StoredSegment[];
       for (const row of rows) tx.objectStore("segments").delete([row.sessionId, row.id]);
       await done(tx);
@@ -300,6 +308,29 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
       const d = await db();
       const tx = d.transaction("library", "readwrite", { durability: "strict" });
       tx.objectStore("library").put(library, owner);
+      await done(tx);
+    },
+
+    async getConversation(sessionId) {
+      const d = await db();
+      const stored: unknown = await wrap(d.transaction("conversations").objectStore("conversations").get(sessionId));
+      if (stored === undefined) return null;
+      // A copy that no longer matches the contract (a future version's, or damaged) is not trusted.
+      const parsed = ConversationSchema.safeParse(stored);
+      return parsed.success ? parsed.data : null;
+    },
+
+    async saveConversation(conversation) {
+      const d = await db();
+      const tx = d.transaction(["sessions", "conversations"], "readwrite");
+      // Only beside its session: a conversation saved after its session was deleted would never be deleted itself.
+      const session = await wrap(tx.objectStore("sessions").get(conversation.sessionId));
+      if (session === undefined) {
+        tx.abort();
+        await done(tx).catch(() => undefined);
+        return;
+      }
+      tx.objectStore("conversations").put(ConversationSchema.parse(conversation));
       await done(tx);
     },
   };

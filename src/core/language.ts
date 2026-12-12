@@ -203,6 +203,36 @@ export function mergeProfiles(profiles: readonly LanguageProfile[]): LanguagePro
   return merged;
 }
 
+/**
+ * The mix of many short stretches of speech, such as the turns of a conversation: every profile counts, however few
+ * words it has (mergeProfiles leaves thin ones out, which would drop every short spoken question).
+ */
+export function sumProfiles(profiles: readonly LanguageProfile[]): LanguageProfile {
+  const counts = new Map<string, number>();
+  for (const p of profiles) for (const m of p.mix) counts.set(m.lang, (counts.get(m.lang) ?? 0) + m.share * p.words);
+  const summed = profileOf(new Map([...counts].map(([lang, n]) => [lang, Math.round(n)])));
+  return summed;
+}
+
+/**
+ * `a` and `b` mixed: `weightA` (0 to 1) of `a`'s shares and the rest of `b`'s, languages under MIN_LANGUAGE_SHARE
+ * dropped. Talk it through mirrors how the student is talking now (their turns, `a`) over how they spoke in the
+ * session (`b`), more so the more they have said.
+ */
+export function blendProfiles(a: LanguageProfile, b: LanguageProfile, weightA: number): LanguageProfile {
+  const w = a.mix.length === 0 ? 0 : b.mix.length === 0 ? 1 : Math.min(1, Math.max(0, weightA));
+  const shares = new Map<string, number>();
+  for (const m of a.mix) shares.set(m.lang, (shares.get(m.lang) ?? 0) + w * m.share);
+  for (const m of b.mix) shares.set(m.lang, (shares.get(m.lang) ?? 0) + (1 - w) * m.share);
+  const kept = [...shares].filter(([, s]) => s >= MIN_LANGUAGE_SHARE);
+  const total = kept.reduce((n, [, s]) => n + s, 0);
+  if (total === 0) return { words: a.words + b.words, mix: [] };
+  const mix = kept
+    .map(([lang, s]) => ({ lang, share: Math.round((s / total) * 100) / 100 }))
+    .sort((x, y) => y.share - x.share || x.lang.localeCompare(y.lang));
+  return { words: a.words + b.words, mix };
+}
+
 /** This session's mix, or the student's usual one when this session has too little speech to tell. */
 export function pickLanguage(measured: LanguageProfile, usual: LanguageProfile | undefined): LanguageProfile {
   if (measured.words >= MIN_PROFILE_WORDS || !usual || usual.words < MIN_PROFILE_WORDS) return measured;

@@ -3,8 +3,9 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api";
 import { ApiRequestError } from "../api/errors";
-import type { ReportEvent } from "@shared/api";
-import { MAX_SESSION_MS } from "@shared/config";
+import type { ReportEvent, TutorRequest } from "@shared/api";
+import { MAX_SESSION_MS, TALK_TRANSCRIPT_WORDS } from "@shared/config";
+import type { Conversation, TalkTurn } from "@shared/talk";
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import type { MicPermission } from "@shared/session";
@@ -31,7 +32,7 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; recapSpeech?: ApiClient["recapSpeech"]; learn?: ApiClient["learnMemory"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; recapSpeech?: ApiClient["recapSpeech"]; learn?: ApiClient["learnMemory"]; tutor?: ApiClient["tutor"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
   const repo = opts.repo ?? createIdbRepository(new IDBFactory(), "t" + Math.random());
   const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
   const stream = { getTracks: () => [] } as unknown as MediaStream;
@@ -55,6 +56,11 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     streamResource: async function* () { yield "from-api"; },
     recapSpeech: opts.recapSpeech ?? (async (req) => ({ lang: "hi", paragraphs: req.paragraphs })),
     checkPractice: async () => ({ verdict: "correct", feedback: "Well done." }),
+    tutor: opts.tutor ?? (async function* () {
+      yield { type: "voice" as const, lang: "en" };
+      yield { type: "sentence" as const, text: "Hi.", speech: "Hi." };
+      yield { type: "done" as const };
+    }),
     learnMemory: async (req) => { learnCalls.push(req); return opts.learn ? opts.learn(req) : { observations: [], outdated: [] }; },
     analyse:
       opts.analyse ??
@@ -65,15 +71,17 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
         yield { type: "done", report: makeReport(req.sessionId, insufficient ? "insufficient" : "complete") } satisfies ReportEvent;
       }),
   };
+  const speechOptions: unknown[] = [];
   const deps: EngineDeps = {
-    repo, memories: repo, api,
+    repo, memories: repo, talk: repo, api,
     createCapture: (options) => {
       const start = vi.fn(async () => undefined);
       const rebase = vi.fn();
       captures.push({ options, start, rebase });
       return { start, stop: vi.fn(async () => undefined), getLevel: () => 0.3, rebase } satisfies Capture;
     },
-    createSpeech: (kind) => {
+    createSpeech: (kind, options) => {
+      speechOptions.push(options);
       const s = new FakeSpeech(kind);
       if (kind === "deepgram" && opts.tokenFails) s.start.mockRejectedValueOnce(new Error("503"));
       speeches.push(s);
@@ -95,7 +103,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   };
   const controller = createSessionController(deps);
   return {
-    controller, repo, deps, timers, stream, prepared,
+    controller, repo, deps, timers, stream, prepared, speechOptions,
     fire: (ms?: number) => { for (const t of timers.filter((x) => !x.cancelled && (ms === undefined || x.ms === ms))) { t.cancelled = true; t.fn(); } }, captures, speeches, announce, vibrate, tickers, analyseCalls, learnCalls,
     setNow: (v: number) => (nowMs = v),
     setOnline: (v: boolean) => { online = v; if (v) onlineListeners.forEach((l) => l()); },
@@ -1087,5 +1095,159 @@ describe("memory: learning about the student", () => {
     const sent = stream.mock.calls[0]![0];
     expect(sent.transcript).toBe(LONG);
     expect(sent.language?.words).toBeGreaterThan(8);
+  });
+});
+
+describe("Talk it through (engine)", () => {
+  const sid = "talk-session";
+  const words = (n: number, word = "photosynthesis") => Array.from({ length: n }, () => word).join(" ");
+  const conversation = (turns: TalkTurn[], over: Partial<Conversation> = {}): Conversation => ({ sessionId: sid, owner: DEVICE_OWNER, turns, startedAt: 1, updatedAt: 2, ...over });
+  const turn = (role: "student" | "tutor", text: string, at: number, over: Partial<TalkTurn> = {}): TalkTurn => ({ id: `t${at}`, role, text, at, ...over });
+
+  async function withSession(h: ReturnType<typeof setup>) {
+    await h.controller.ready;
+    await h.repo.createSession({ id: sid, startedAt: 1, endedAt: 2, durationMs: 1, level: "class-9", status: "analysed", gaps: [], material: null, doubtCount: 0, title: "Photosynthesis", owner: DEVICE_OWNER });
+    await h.repo.appendSegment(sid, seg(0, `Photosynthesis mein plant ${words(700, "glucose")}`));
+    await h.repo.saveReport(makeReport(sid));
+  }
+
+  it("a tutor turn carries the report, the start of the session's words, its language, the conversation's own mix and what Rewise knows", async () => {
+    const requests: TutorRequest[] = [];
+    const h = setup({ tutor: async function* (r) { requests.push(r); yield { type: "done" as const }; } });
+    await withSession(h);
+    await h.controller.memory.add("Explain with cricket examples, please.");
+    const turns = [turn("tutor", "Shuru karein?", 1), turn("student", "Haan, chlorophyll kya karta hai?", 2, { language: { words: 5, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] } })];
+    const events = [];
+    for await (const e of h.controller.talk.turn({ sessionId: sid, report: makeReport(sid), turns })) events.push(e);
+    expect(events).toEqual([{ type: "done" }]);
+    const r = requests[0]!;
+    expect(r.level).toBe("class-9");
+    expect(r.transcript.split(" ")).toHaveLength(TALK_TRANSCRIPT_WORDS);
+    expect(r.transcript.startsWith("Photosynthesis mein plant")).toBe(true);
+    expect(r.language?.words).toBeGreaterThan(0);
+    expect(r.talkLanguage).toEqual({ words: 5, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] });
+    expect(r.student?.memories.map((m) => m.text)).toContain("Explain with cricket examples, please.");
+    expect(r.turns).toEqual([{ role: "tutor", text: "Shuru karein?" }, { role: "student", text: "Haan, chlorophyll kya karta hai?" }]);
+  });
+
+  it("the sample never reaches the network; a failure becomes a plain sentence", async () => {
+    const h = setup({
+      // eslint-disable-next-line require-yield -- a stream that fails before its first event
+      tutor: async function* () {
+        throw new ApiRequestError("rate_limited", "Too many requests. Wait a minute and try again.", true);
+      },
+    });
+    await withSession(h);
+    const drain = async (sessionId: string) => {
+      for await (const e of h.controller.talk.turn({ sessionId, report: makeReport(sessionId), turns: [] })) void e;
+    };
+    await expect(drain("sample-photosynthesis")).rejects.toThrow("works with your own sessions");
+    await expect(drain(sid)).rejects.toThrow("Too many requests");
+    h.setOnline(false);
+    await expect(drain(sid)).rejects.toThrow("You're offline");
+  });
+
+  it("saving stamps the owner and never takes back how far memory has learned; another owner's conversation is not shown", async () => {
+    const h = setup();
+    await withSession(h);
+    await h.repo.saveConversation(conversation([turn("student", "a", 5)], { learnedUntil: 5 }));
+    await h.controller.talk.save(conversation([turn("student", "a", 5), turn("tutor", "b", 6)], { owner: "someone-else" }));
+    const saved = await h.controller.talk.load(sid);
+    expect(saved?.owner).toBe(DEVICE_OWNER);
+    expect(saved?.learnedUntil).toBe(5);
+    expect(saved?.turns).toHaveLength(2);
+    await h.repo.saveConversation(conversation([turn("student", "a", 5)], { owner: "user:other" }));
+    expect(await h.controller.talk.load(sid)).toBeNull();
+    expect(await h.controller.talk.load("sample-photosynthesis")).toBeNull();
+  });
+
+  it("listening opens the microphone at once with the tap's audio; mock speech hears nothing; muting holds back audio and words", async () => {
+    const h = setup({ speechMode: "mock" });
+    await withSession(h);
+    const heard: string[] = [];
+    const listener = h.controller.talk.listen({
+      prepared: h.prepared,
+      events: { onInterim: (t) => heard.push(`interim:${t}`), onSegment: (x) => heard.push(`final:${x.text}`), onInterrupted: () => undefined, onRecovered: () => undefined },
+    });
+    const capture = h.captures.at(-1)!;
+    expect(capture.start).toHaveBeenCalledTimes(1);
+    expect(capture.options.prepared).toBe(h.prepared);
+    await listener.ready;
+    expect(h.speeches.at(-1)?.kind).toBe("fake");
+    expect(h.speechOptions.at(-1)).toMatchObject({ silent: true });
+    await vi.waitFor(() => expect(h.speeches.at(-1)?.start).toHaveBeenCalled());
+    const speech = h.speeches.at(-1)!;
+    await flush();
+    capture.options.onFrame(new Int16Array(160), 0);
+    expect(speech.pushAudio).toHaveBeenCalledTimes(1);
+    speech.events.onSegment(seg(0, "why green"));
+    listener.setMuted(true);
+    capture.options.onFrame(new Int16Array(160), 100);
+    speech.events.onSegment(seg(1, "muted words"));
+    expect(speech.pushAudio).toHaveBeenCalledTimes(1);
+    expect(heard).toEqual(["final:why green", "interim:"]);
+    await listener.stop();
+    expect(speech.stopped).toBe(true);
+    expect(h.deps.wakeLock.release).toHaveBeenCalled();
+  });
+
+  it("a microphone that will not open says why, in plain words", async () => {
+    const h = setup();
+    await withSession(h);
+    const realCreate = h.deps.createCapture;
+    h.deps.createCapture = (options) => ({
+      ...realCreate(options),
+      start: async () => {
+        throw Object.assign(new Error("denied"), { name: "NotAllowedError" });
+      },
+    });
+    const none = { onInterim: () => undefined, onSegment: () => undefined, onInterrupted: () => undefined, onRecovered: () => undefined };
+    await expect(h.controller.talk.listen({ events: none }).ready).rejects.toThrow("blocked for this site. You can still type your questions.");
+    h.deps.createCapture = (options) => ({
+      ...realCreate(options),
+      start: async () => {
+        throw Object.assign(new Error("none"), { name: "NotFoundError" });
+      },
+    });
+    await expect(h.controller.talk.listen({ events: none }).ready).rejects.toThrow("No microphone was found");
+  });
+
+  it("learns from the new things the student said, once, with the conversation and without hearing notes", async () => {
+    const h = setup({ learn: async () => ({ observations: [{ kind: "words", text: 'You say "yaar" a lot.', sameAs: null }], outdated: [] }) });
+    await withSession(h);
+    const said = `Yaar ${words(25, "matlab")} samjha?`;
+    await h.repo.saveConversation(conversation([turn("tutor", "Shuru karein?", 1), turn("student", said, 2), turn("tutor", "Haan.", 3)]));
+    await h.controller.talk.learn(sid);
+    expect(h.learnCalls).toHaveLength(1);
+    const call = h.learnCalls[0]!;
+    expect(call.conversation?.map((t) => t.role)).toEqual(["tutor", "student", "tutor"]);
+    expect(call.segments.map((x) => x.text)).toEqual([said]);
+    expect(call.kinds).not.toContain("hearing");
+    expect(h.controller.memory.get().items.map((m) => m.text)).toContain('You say "yaar" a lot.');
+    expect(h.controller.memory.get().items.find((m) => m.text.includes("yaar"))?.sessionIds).toEqual([sid]);
+    expect((await h.repo.getConversation(sid))?.learnedUntil).toBe(2);
+    // Nothing new since: no second call.
+    await h.controller.talk.learn(sid);
+    expect(h.learnCalls).toHaveLength(1);
+  });
+
+  it("does not learn from a conversation with too little said, or with memory off", async () => {
+    const h = setup();
+    await withSession(h);
+    await h.repo.saveConversation(conversation([turn("student", "why green?", 2)]));
+    await h.controller.talk.learn(sid);
+    expect(h.learnCalls).toHaveLength(0);
+    await h.repo.saveConversation(conversation([turn("student", words(30), 2)]));
+    await h.controller.memory.setEnabled(false);
+    await h.controller.talk.learn(sid);
+    expect(h.learnCalls).toHaveLength(0);
+  });
+
+  it("deleting the session deletes its conversation", async () => {
+    const h = setup();
+    await withSession(h);
+    await h.controller.talk.save(conversation([turn("student", "hello", 1)]));
+    await h.controller.history.delete(sid);
+    expect(await h.repo.getConversation(sid)).toBeNull();
   });
 });

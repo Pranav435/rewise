@@ -5,7 +5,9 @@
  * `useSessionState()` in src/client/session/context.tsx (owned by the engine package).
  * UI component tests use a fake controller built against this interface.
  */
-import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest } from "./api";
+import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent } from "./api";
+import type { Segment } from "./segment";
+import type { Conversation, TalkTurn } from "./talk";
 import type { MaterialDigest } from "./material";
 import type { LanguageProfile } from "./language";
 import type { EarlierResult, Memory } from "./memory";
@@ -135,6 +137,30 @@ export interface SessionController {
   checkPractice(request: PracticeCheckRequest, signal?: AbortSignal): Promise<PracticeCheckResponse>;
 
   /**
+   * Talk it through (src/shared/talk.ts): a spoken conversation with Rewise about a report. The conversation itself
+   * (turn-taking, the voice) runs in the UI's talk module (src/client/talk); this is what it needs from the engine.
+   */
+  talk: {
+    /** The session's saved conversation (this owner's only), or null. The sample report has none. */
+    load(sessionId: string): Promise<Conversation | null>;
+    /** Saves the conversation with its session on this phone (never the sample's). Rejects when the write fails. */
+    save(conversation: Conversation): Promise<void>;
+    /**
+     * One tutor turn: the conversation so far (empty to open it) goes to Rewise with the report, the session's words
+     * and language mix, and what Rewise knows about the student. Yields the server's events; throws an Error with a
+     * plain-language message when the request fails (offline, server error).
+     */
+    turn(request: TalkTurnRequest, signal?: AbortSignal): AsyncIterable<TutorEvent>;
+    /**
+     * Opens the microphone and the speech recogniser for a conversation. Call inside a tap (iOS), or with audio
+     * prepared inside one. Mock speech mode listens but never hears anything (type instead).
+     */
+    listen(options: TalkListenOptions): TalkListener;
+    /** Learns from what the student said in the conversation, when memory is on. Never rejects. */
+    learn(sessionId: string): Promise<void>;
+  };
+
+  /**
    * Gets a finished recap ready to be read aloud: its speech script (one sentence for each displayed sentence, written
    * in the voice's own script: Hindi and the English terms in it in Devanagari, Tamil in Tamil script, ...) and the voice language. Never rejects
    * except on abort: with no network it resolves with the displayed text. The sample report never reaches the network.
@@ -177,4 +203,41 @@ export interface RecapVoice {
   lang: string;
   /** Same shape as the request's paragraphs. */
   paragraphs: string[][];
+}
+
+export interface TalkTurnRequest {
+  sessionId: string;
+  report: Report;
+  /** The conversation so far, oldest first; the last is the student's turn to answer, or none to open it. */
+  turns: readonly TalkTurn[];
+}
+
+export interface TalkListenEvents {
+  /** What the recogniser hears now, not final (empty clears it). */
+  onInterim(text: string): void;
+  /** A finished stretch of speech. */
+  onSegment(segment: Segment): void;
+  /** Listening stopped on its own (the page was hidden, the microphone was taken, the audio stalled). */
+  onInterrupted(reason: string): void;
+  /** Listening works again after an interruption. */
+  onRecovered(): void;
+}
+
+export interface TalkListenOptions {
+  events: TalkListenEvents;
+  /**
+   * Audio prepared inside the tap that opened the conversation (src/client/talk/prime.ts): a PreparedAudio from
+   * src/client/capture/capture.ts. Opaque here, since this contract is also compiled for the Worker, which has no DOM.
+   */
+  prepared?: unknown;
+}
+
+export interface TalkListener {
+  /** Resolves once the microphone is open; rejects (with a plain-language message) when it cannot be. */
+  ready: Promise<void>;
+  /** Muted: no audio leaves the phone and nothing is heard. */
+  setMuted(muted: boolean): void;
+  /** Smoothed input level 0..1 (0 when muted or stopped). */
+  getLevel(): number;
+  stop(): Promise<void>;
 }

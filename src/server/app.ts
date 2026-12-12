@@ -10,11 +10,13 @@ import {
   PracticeCheckRequestSchema,
   RecapSpeechRequestSchema,
   ResourceRequestSchema,
+  TutorRequestSchema,
   type ApiError,
   type ConfigResponse,
   type MaterialResponse,
   type ReportEvent,
   type SpeechTokenResponse,
+  type TutorEvent,
 } from "@shared/api";
 import {
   MAX_IMAGE_BYTES,
@@ -50,6 +52,7 @@ import { createD1Store, type AccountStore } from "./accounts/store";
 import { getSyllabus, type SyllabusDeps } from "./syllabus/service";
 import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText } from "./link";
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
+import { streamTutorTurn } from "./analysis/tutor";
 
 export interface AppOptions {
   /** Injected in tests (Deepgram grant, link reader). Defaults to the global fetch. */
@@ -70,6 +73,7 @@ const RESOURCE_BODY_LIMIT = 2 * 1024 * 1024;
 const RECAP_BODY_LIMIT = 64 * 1024;
 const MEMORY_BODY_LIMIT = 2 * 1024 * 1024;
 const PRACTICE_CHECK_BODY_LIMIT = 32 * 1024;
+const TUTOR_BODY_LIMIT = 512 * 1024;
 const MAX_RESOURCE_WORDS = 6000;
 /** Deepgram temporary token lifetime: it only has to be valid while the socket opens (reconnects fetch a new one). */
 const SPEECH_TOKEN_TTL_SECONDS = 120;
@@ -147,6 +151,7 @@ export function createApp(options: AppOptions = {}) {
   const llmLimit = rateLimit((env) => env.LLM_RATE_LIMIT);
   const speechLimit = rateLimit((env) => env.SPEECH_RATE_LIMIT);
   const practiceLimit = rateLimit((env) => env.PRACTICE_RATE_LIMIT);
+  const tutorLimit = rateLimit((env) => env.TUTOR_RATE_LIMIT);
 
   const tooLarge = (c: Context) => fail(c, 413, "too_large", "That request is too large.");
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
@@ -516,6 +521,49 @@ export function createApp(options: AppOptions = {}) {
       log("memory.failed", { mode, retryable });
       return fail(c, 502, "analysis_failed", "Could not learn from that session.", retryable);
     }
+  });
+
+  // ------------------------------------------------------------ Talk it through: one tutor turn (NDJSON)
+  // Stateless: the phone sends the conversation so far with the report and what Rewise knows about the student.
+  app.post(API_ROUTES.tutor, tutorLimit, requireJson, limit(TUTOR_BODY_LIMIT), async (c) => {
+    const parsed = TutorRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return fail(c, 400, "bad_request", "The request does not match the tutor contract.");
+    const request = parsed.data;
+    const last = request.turns.at(-1);
+    if (last && last.role !== "student") return fail(c, 400, "bad_request", "A tutor turn answers the student's last turn.");
+    if (request.transcript.split(/\s+/).filter(Boolean).length > MAX_RESOURCE_WORDS) {
+      return fail(c, 413, "too_large", "That transcript is too long.");
+    }
+    const { deps, mode } = analysisDeps(c.env);
+    if (request.curriculum) deps.syllabus = await sessionSyllabus(c, request.curriculum.board, request.level);
+    log("tutor.start", { mode, turns: request.turns.length, memory: !!request.student, syllabus: !!deps.syllabus });
+    const encoder = new TextEncoder();
+    const abort = new AbortController();
+    const events = streamTutorTurn(request, deps, AbortSignal.any([c.req.raw.signal, abort.signal]));
+    const line = (event: TutorEvent) => encoder.encode(`${JSON.stringify(event)}\n`);
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const next = await events.next();
+          if (next.done) controller.close();
+          else controller.enqueue(line(next.value));
+        } catch {
+          controller.enqueue(line({ type: "error", error: errorBody("internal", "Rewise stopped answering unexpectedly.", true) }));
+          controller.close();
+        }
+      },
+      async cancel() {
+        abort.abort();
+        await events.return(undefined);
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "content-type": "application/x-ndjson; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
   });
 
   // ------------------------------------------------------------ fallthrough

@@ -15,7 +15,10 @@
     { "name": "AUTH_RATE_LIMIT", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } },
     // Checking written practice answers (POST /api/practice/check): short and cheap, and a student answering
     // question after question should not run into the analysis routes' 10 a minute.
-    { "name": "PRACTICE_RATE_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } }
+    { "name": "PRACTICE_RATE_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } },
+    // Talk it through's tutor turns (POST /api/tutor): a conversation takes a turn every few seconds, so it has its
+    // own limit rather than the analysis routes' 10 a minute.
+    { "name": "TUTOR_RATE_LIMIT", "namespace_id": "1005", "simple": { "limit": 30, "period": 60 } }
   ],
   // Accounts, saved reports and cached syllabi (src/server/accounts/store.ts creates the tables on first use).
   // Local dev and preview use a local SQLite copy under .wrangler/state. Production: D1 "rewise" (APAC),

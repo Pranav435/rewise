@@ -6,7 +6,8 @@
  * Notes belong to one owner: DEVICE_OWNER. Sign-in (planned, optional) would switch `owner` to the account and
  * reload; nothing else here depends on who the owner is.
  */
-import type { LearnMemoryRequest } from "@shared/api";
+import type { LearnMemoryRequest, TutorTurn } from "@shared/api";
+import { MIN_WORDS_FOR_ANALYSIS } from "@shared/config";
 import type { LearningState, MemorySnapshot, SessionController, UsualMix } from "@shared/controller";
 import { MIN_PROFILE_WORDS, type LanguageProfile } from "@shared/language";
 import {
@@ -24,8 +25,10 @@ import {
   type StudentContext,
 } from "@shared/memory";
 import type { Report, Topic } from "@shared/report";
-import type { MemoryRepository, SessionRecord, StudyRepository } from "@shared/storage";
-import { mergeProfiles } from "../../core/language";
+import type { Segment } from "@shared/segment";
+import type { MemoryRepository, SessionRecord, StudyRepository, TalkRepository } from "@shared/storage";
+import type { TalkTurn } from "@shared/talk";
+import { languageProfileOfText, mergeProfiles, sumProfiles } from "../../core/language";
 import {
   applyLearning,
   earlierResults,
@@ -53,6 +56,8 @@ export interface MemoryDeps {
   owner?: string;
   /** Without an account nothing is kept, so memory stays off (and is never switched on). */
   keepNothing?: boolean;
+  /** Talk it through's conversations (src/shared/talk.ts), to learn from what the student said in them. */
+  talk?: TalkRepository;
 }
 
 /** The sample report is canned: it never teaches Rewise anything and never has earlier results. */
@@ -77,6 +82,14 @@ const USUAL_LANGUAGE_SESSIONS = 5;
 const EARLIER_SESSIONS = 30;
 /** Sessions left "pending" (offline, failed) retried at one launch or reconnect. */
 const RETRY_LEARNING = 3;
+/** Turns before the first new one that the conversation learning call also reads, for what the student answered. */
+const TALK_LEARN_LEAD_TURNS = 4;
+/** Turns a conversation learning call reads at most (the newest). */
+const TALK_LEARN_MAX_TURNS = 40;
+/** Kinds a conversation can teach: never "hearing" (no report reads the student's words back to confirm one). */
+const TALK_LEARNED_KINDS = LEARNED_MEMORY_KINDS.filter((k) => k !== "hearing");
+
+const wordCount = (text: string): number => (text.match(/\S+/g) ?? []).length;
 
 export type MemoryEngine = SessionController["memory"] & {
   /** Reads the owner's notes and preferences. */
@@ -87,6 +100,11 @@ export type MemoryEngine = SessionController["memory"] & {
   learningAtStop(): "pending" | "skipped";
   /** Learns from a session once its report is saved (no-op unless it is "pending"). Serialised, never rejects. */
   learnFrom(sessionId: string): Promise<void>;
+  /**
+   * Learns from the student's new turns in the session's conversation (Talk it through), when memory is on and they
+   * said enough since last time. Serialised with session learning, never rejects.
+   */
+  learnFromTalk(sessionId: string): Promise<void>;
   /** Retries a few analysed sessions still waiting to be learned from. */
   retryPending(): Promise<void>;
   /** A deleted session takes the notes learned only from it. */
@@ -197,6 +215,80 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
     return run;
   }
 
+  /** The conversation's student turns after `learnedUntil`, and the turns around them the learning call reads. */
+  function newTalk(turns: readonly TalkTurn[], learnedUntil: number | undefined): { fresh: TalkTurn[]; context: TutorTurn[] } {
+    const since = learnedUntil ?? -1;
+    const fresh = turns.filter((t) => t.role === "student" && t.at > since);
+    const first = fresh[0] ? turns.indexOf(fresh[0]) : turns.length;
+    const context = turns
+      .slice(Math.max(0, first - TALK_LEARN_LEAD_TURNS))
+      .slice(-TALK_LEARN_MAX_TURNS)
+      .map((t) => ({ role: t.role, text: t.text, ...(t.interrupted ? { interrupted: true } : {}) }));
+    return { fresh, context };
+  }
+
+  async function learnTalk(sessionId: string): Promise<void> {
+    const talk = deps.talk;
+    if (!talk || deps.keepNothing || isSample(sessionId) || deps.isDeleted(sessionId) || !snap.enabled) return;
+    const conversation = await talk.getConversation(sessionId).catch(() => null);
+    if (!conversation || conversation.owner !== owner) return;
+    const { fresh, context } = newTalk(conversation.turns, conversation.learnedUntil);
+    // Too little said since last time: wait for more (nothing is marked, so it is read with the next turns).
+    if (fresh.reduce((n, t) => n + wordCount(t.text), 0) < MIN_WORDS_FOR_ANALYSIS) return;
+    const record = await deps.repo.getSession(sessionId).catch(() => null);
+    const report = await deps.repo.getReport(sessionId).catch(() => null);
+    if (!record || !mine(record) || !report || report.status !== "complete") return;
+    if (!deps.isOnline()) return; // learned at the next close while online
+
+    const segments: Segment[] = firstWords(fresh, LEARN_MAX_WORDS).map((t, i) => ({ id: `c${i}`, seq: i, text: t.text, startMs: 0, endMs: 0 }));
+    const language = sumProfiles(fresh.map((t) => t.language ?? languageProfileOfText(t.text)));
+    const until = Math.max(...fresh.map((t) => t.at));
+    learningCalls++;
+    const epoch = forgetAllEpoch;
+    try {
+      const response = await deps.learn({
+        level: record.level,
+        segments,
+        report,
+        ...(language.words > 0 ? { language } : {}),
+        memories: snap.items
+          .slice(0, MAX_MEMORIES)
+          .map(({ id, kind, text, source, sessionIds }) =>
+            source === "learned" ? { id, kind, text, source, seen: Math.min(sessionIds.length, MAX_SEEN) } : { id, kind, text, source },
+          ),
+        kinds: [...TALK_LEARNED_KINDS],
+        conversation: context,
+      });
+      const kept = await withNotes(async (): Promise<boolean> => {
+        // Deleted, switched off, or Forget everything while the call was out: nothing from it is kept.
+        if (deps.isDeleted(sessionId) || !snap.enabled || epoch !== forgetAllEpoch) return false;
+        const answer = {
+          ...response,
+          observations: response.observations.filter(
+            (o) => o.kind !== "hearing" && !forgottenInFlight.some((f) => f.id === o.sameAs || sameNote(f, o)),
+          ),
+        };
+        // Notes from the conversation carry its session's id: deleting the session forgets them too.
+        await write(applyLearning(snap.items, answer, sessionId, deps.now(), deps.randomId));
+        return true;
+      });
+      if (!kept) return;
+      // Re-read before marking: the conversation may have grown while the call was out.
+      const latest = await talk.getConversation(sessionId).catch(() => null);
+      if (latest) await talk.saveConversation({ ...latest, learnedUntil: Math.max(latest.learnedUntil ?? 0, until) });
+    } catch (e) {
+      deps.log("learning from a conversation failed", e);
+    } finally {
+      if (--learningCalls === 0) forgottenInFlight.length = 0;
+    }
+  }
+
+  function learnFromTalk(sessionId: string): Promise<void> {
+    const run = learnChain.then(() => learnTalk(sessionId)).catch((e: unknown) => deps.log("learning from a conversation failed", e));
+    learnChain = run;
+    return run;
+  }
+
   /** The student's usual mix (their last few sessions with enough speech, `exclude` left out) and how many made it. */
   function usualMix(records: readonly SessionRecord[], exclude: string | null): { profile?: LanguageProfile; sessions: number } {
     const recent = records
@@ -259,6 +351,7 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
 
     learningAtStop: () => (snap.enabled ? "pending" : "skipped"),
     learnFrom,
+    learnFromTalk,
 
     async retryPending() {
       if (!snap.enabled || !deps.isOnline()) return;

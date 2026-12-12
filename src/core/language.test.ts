@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { classifyWord, languageProfile, languageProfileOfText, shareOf } from "./language";
+import { blendProfiles, classifyWord, languageProfile, languageProfileOfText, mergeProfiles, shareOf, sumProfiles } from "./language";
 import { likelyRecapLang } from "@shared/language";
 
 describe("classifyWord", () => {
@@ -155,5 +155,35 @@ describe("usual language", () => {
     expect(pickLanguage({ words: 2, mix: [{ lang: "en", share: 1 }] }, usual)).toBe(usual);
     expect(pickLanguage({ words: 2, mix: [] }, undefined)).toEqual({ words: 2, mix: [] });
     expect(pickLanguage({ words: 2, mix: [] }, { words: 5, mix: [{ lang: "hi", share: 1 }] })).toEqual({ words: 2, mix: [] });
+  });
+});
+
+describe("sumProfiles and blendProfiles (Talk it through)", () => {
+  const hinglish = { words: 6, mix: [{ lang: "hi", share: 0.5 }, { lang: "en", share: 0.5 }] };
+  const english = { words: 200, mix: [{ lang: "en", share: 1 }] };
+
+  test("sumProfiles counts every short turn, however few words it has", () => {
+    const short = [
+      { words: 3, mix: [{ lang: "hi", share: 1 }] },
+      { words: 3, mix: [{ lang: "en", share: 1 }] },
+    ];
+    expect(mergeProfiles(short).words).toBe(0); // the session merge leaves thin ones out
+    expect(sumProfiles(short)).toEqual({ words: 6, mix: [{ lang: "en", share: 0.5 }, { lang: "hi", share: 0.5 }] });
+    expect(sumProfiles([])).toEqual({ words: 0, mix: [] });
+  });
+
+  test("blendProfiles mixes the shares by weight and drops slivers", () => {
+    const half = blendProfiles(hinglish, english, 0.5);
+    expect(half.mix).toEqual([{ lang: "en", share: 0.75 }, { lang: "hi", share: 0.25 }]);
+    expect(blendProfiles(hinglish, english, 1).mix).toEqual([{ lang: "en", share: 0.5 }, { lang: "hi", share: 0.5 }]);
+    expect(blendProfiles(hinglish, english, 0).mix).toEqual([{ lang: "en", share: 1 }]);
+    // 0.1 × 0.5 = 5% Hindi: under the floor, so English alone.
+    expect(blendProfiles(hinglish, english, 0.1).mix).toEqual([{ lang: "en", share: 1 }]);
+  });
+
+  test("an empty side gives the other one whole; weights outside 0..1 are clamped", () => {
+    expect(blendProfiles({ words: 0, mix: [] }, english, 0.9).mix).toEqual(english.mix);
+    expect(blendProfiles(hinglish, { words: 0, mix: [] }, 0.1).mix).toEqual([{ lang: "en", share: 0.5 }, { lang: "hi", share: 0.5 }]);
+    expect(blendProfiles(hinglish, english, 7).mix).toEqual(blendProfiles(hinglish, english, 1).mix);
   });
 });

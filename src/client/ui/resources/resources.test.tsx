@@ -70,11 +70,14 @@ describe("study tools on a report", () => {
       expect(within(main).queryByRole("button", { name })).toBeNull();
     }
     const tools = screen.getByRole("list", { name: "Study tools" });
-    expect(within(tools).getAllByRole("button")).toHaveLength(6);
+    expect(within(tools).getAllByRole("button")).toHaveLength(7);
     for (const name of ["2-minute recap", "Exam-ready answer", "Practice questions", "Gap fixes", "Share report"]) {
       expect(within(tools).getByRole("button", { name })).toBeEnabled();
     }
     expect(tool("Practice questions")).toHaveAccessibleDescription("Questions on your gaps only");
+    // Talk it through is the student's own: the bundled sample never reaches the network.
+    expect(within(tools).getByRole("button", { name: "Talk it through" })).toBeDisabled();
+    expect(within(main).queryByRole("button", { name: "Talk it through" })).toBeNull();
   });
 
   test("Gap fixes lists every non-solid key point and nothing solid", async () => {

@@ -1,0 +1,599 @@
+import { describe, expect, test, vi } from "vitest";
+import type { TutorEvent } from "@shared/api";
+import { TALK_IDLE_PAUSE_MS, TALK_MAX_LISTEN_MS } from "@shared/config";
+import type { TalkListener, TalkListenEvents, TalkTurnRequest } from "@shared/controller";
+import type { Report } from "@shared/report";
+import type { Segment } from "@shared/segment";
+import type { Conversation, TalkTurn } from "@shared/talk";
+import { TURN_END_MS } from "../../core/turn-taking";
+import { ECHO_TAIL_MS, STUCK_INTERIM_MS, createConversation, type ConversationController } from "./conversation";
+import type { SpokenSentence, TutorVoice, TutorVoiceEvents } from "./voice";
+
+const report: Report = {
+  sessionId: "s1",
+  status: "complete",
+  durationMs: 1000,
+  gaps: [],
+  doubts: [],
+  topics: [
+    {
+      id: "t1",
+      title: "Photosynthesis",
+      meter: 0.5,
+      band: 1,
+      keyPoints: [{ id: "k", statement: "Chlorophyll absorbs light.", importance: "core", verdict: "missed", evidence: null, correction: null, source: "general" }],
+    },
+  ],
+};
+
+// ------------------------------------------------------------------ fakes
+
+/** A clock whose timers fire only when the test moves time on. */
+function fakeClock(start = 1_000_000) {
+  let now = start;
+  let timers: Array<{ at: number; fn: () => void; live: boolean }> = [];
+  return {
+    now: () => now,
+    after(fn: () => void, ms: number) {
+      const t = { at: now + ms, fn, live: true };
+      timers.push(t);
+      return () => {
+        t.live = false;
+      };
+    },
+    advance(ms: number) {
+      const until = now + ms;
+      for (;;) {
+        const due = timers.filter((t) => t.live && t.at <= until).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        now = due.at;
+        due.live = false;
+        due.fn();
+      }
+      now = until;
+      timers = timers.filter((t) => t.live);
+    },
+  };
+}
+
+/** A voice the test plays by hand: a sentence starts when it is its turn, and ends when the test says so. */
+function fakeVoice() {
+  let events: TutorVoiceEvents | null = null;
+  let queue: SpokenSentence[] = [];
+  let index = 0;
+  let playing = false;
+  const v = {
+    langs: [] as string[],
+    said: [] as string[],
+    chimes: 0,
+    stops: 0,
+    bind(e: TutorVoiceEvents) {
+      events = e;
+      return () => {
+        events = null;
+      };
+    },
+    use(lang: string) {
+      v.langs.push(lang);
+    },
+    say(s: SpokenSentence) {
+      queue.push(s);
+      if (!playing) start();
+    },
+    stop() {
+      v.stops++;
+      queue = [];
+      index = 0;
+      playing = false;
+    },
+    busy: () => playing || queue.length > 0,
+    chime() {
+      v.chimes++;
+    },
+    status: () => ({ kind: "none" as const }),
+    subscribe: () => () => undefined,
+    dispose: () => undefined,
+    /** The sentence being said ends; the next starts, or the voice drains. */
+    finish() {
+      queue.shift();
+      playing = false;
+      if (queue.length) start();
+      else events?.onDrain();
+    },
+    /** Says everything queued. */
+    finishAll() {
+      while (v.busy()) v.finish();
+    },
+  };
+  function start() {
+    playing = true;
+    v.said.push(queue[0]!.text);
+    events?.onStart(index++);
+  }
+  return v as typeof v & TutorVoice;
+}
+
+/** A tutor stream fed by the test. */
+function channel() {
+  const items: TutorEvent[] = [];
+  let wake: (() => void) | null = null;
+  let ended = false;
+  let error: unknown = null;
+  const poke = () => {
+    const w = wake;
+    wake = null;
+    w?.();
+  };
+  return {
+    push(...e: TutorEvent[]) {
+      items.push(...e);
+      poke();
+    },
+    reply(...texts: string[]) {
+      this.push({ type: "voice", lang: "en" }, ...texts.map((t): TutorEvent => ({ type: "sentence", text: t, speech: t })), { type: "done" });
+    },
+    end() {
+      ended = true;
+      poke();
+    },
+    fail(e: unknown) {
+      error = e;
+      poke();
+    },
+    async *iterate(signal?: AbortSignal): AsyncGenerator<TutorEvent> {
+      for (;;) {
+        if (items.length) {
+          yield items.shift()!;
+          continue;
+        }
+        if (error) throw error;
+        if (ended || signal?.aborted) return;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
+    },
+  };
+}
+
+function setup(options: { initial?: Conversation | null; micFails?: Error } = {}) {
+  const clock = fakeClock();
+  const voice = fakeVoice();
+  const requests: Array<{ request: TalkTurnRequest; turns: TalkTurn[]; signal: AbortSignal; stream: ReturnType<typeof channel> }> = [];
+  const saved: Conversation[] = [];
+  const listens: Array<{ events: TalkListenEvents; prepared: unknown; listener: TalkListener & { muted: boolean[]; stopped: number } }> = [];
+  let id = 0;
+  const talk = {
+    turn(request: TalkTurnRequest, signal?: AbortSignal) {
+      const stream = channel();
+      requests.push({ request, turns: [...request.turns], signal: signal!, stream });
+      return stream.iterate(signal);
+    },
+    async save(c: Conversation) {
+      saved.push(c);
+    },
+    listen({ events, prepared }: { events: TalkListenEvents; prepared?: unknown }) {
+      const ready = options.micFails ? Promise.reject(options.micFails) : Promise.resolve();
+      ready.catch(() => undefined);
+      const listener = {
+        ready,
+        muted: [] as boolean[],
+        stopped: 0,
+        setMuted(m: boolean) {
+          listener.muted.push(m);
+        },
+        getLevel: () => 0.5,
+        async stop() {
+          listener.stopped++;
+        },
+      };
+      listens.push({ events, prepared, listener });
+      return listener;
+    },
+  };
+  const c = createConversation({
+    sessionId: "s1",
+    report,
+    initial: options.initial ?? null,
+    talk,
+    voice,
+    now: clock.now,
+    after: clock.after,
+    randomId: () => `id${++id}`,
+    screenWords: ["Talk it through", "Interrupt", "Mute microphone"],
+  });
+  const ear = () => listens.at(-1)!.events;
+  const segment = (text: string, words?: Segment["words"]): Segment => ({ id: `s${++id}`, seq: id, text, startMs: 0, endMs: 0, ...(words ? { words } : {}) });
+  return {
+    c,
+    clock,
+    voice,
+    requests,
+    saved,
+    listens,
+    ear,
+    /** The student says `text` (an interim, then the final). */
+    say(text: string, words?: Segment["words"]) {
+      ear().onInterim(text);
+      ear().onInterim("");
+      ear().onSegment(segment(text, words));
+    },
+    last: () => requests.at(-1)!,
+  };
+}
+
+/** Lets the async tutor loop take in everything pushed so far (a macrotask: every pending microtask runs first). */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** Opens a new conversation and lets Rewise say its opening `lines` in full. */
+async function opened(t: ReturnType<typeof setup>, lines = ["Shall we start with chlorophyll?"]) {
+  t.c.start("prepared-audio");
+  await flush();
+  t.last().stream.reply(...lines);
+  await flush();
+  t.voice.finishAll();
+  await flush();
+}
+
+const roles = (c: ConversationController) => c.getSnapshot().turns.map((t) => `${t.role}${t.interrupted ? "*" : ""}: ${t.text}`);
+
+// ------------------------------------------------------------------ tests
+
+describe("opening", () => {
+  test("Rewise opens a new conversation; the microphone opens with the tap's audio", async () => {
+    const t = setup();
+    t.c.start("prepared-audio");
+    expect(t.listens).toHaveLength(1);
+    expect(t.listens[0]!.prepared).toBe("prepared-audio");
+    expect(t.c.getSnapshot().phase).toBe("thinking");
+    expect(t.requests[0]!.turns).toEqual([]);
+    t.last().stream.reply("Chalo, chlorophyll se shuru karein?", "Ya koi doubt?");
+    await flush();
+    expect(t.voice.langs).toEqual(["en"]);
+    expect(t.c.getSnapshot().phase).toBe("speaking");
+    expect(t.c.getSnapshot().reply).toEqual({ sentences: ["Chalo, chlorophyll se shuru karein?", "Ya koi doubt?"], current: 0 });
+    t.voice.finish();
+    expect(t.c.getSnapshot().reply?.current).toBe(1);
+    t.voice.finish();
+    await flush();
+    expect(roles(t.c)).toEqual(["tutor: Chalo, chlorophyll se shuru karein? Ya koi doubt?"]);
+    expect(t.c.getSnapshot().phase).toBe("listening");
+    expect(t.saved.at(-1)?.turns).toHaveLength(1);
+  });
+
+  test("a saved conversation carries on: no new opening; an unanswered question is answered", async () => {
+    const turn = (role: "student" | "tutor", text: string, at: number): TalkTurn => ({ id: `t${at}`, role, text, at });
+    const base = { sessionId: "s1", owner: "device", startedAt: 1, updatedAt: 2 };
+    const done = setup({ initial: { ...base, turns: [turn("tutor", "Hi.", 1)] } });
+    done.c.start(null);
+    await flush();
+    expect(done.requests).toHaveLength(0);
+    expect(done.c.getSnapshot().phase).toBe("listening");
+
+    const left = setup({ initial: { ...base, turns: [turn("tutor", "Hi.", 1), turn("student", "Why green?", 2)] } });
+    left.c.start(null);
+    expect(left.requests).toHaveLength(1);
+    expect(left.requests[0]!.turns.map((x) => x.text)).toEqual(["Hi.", "Why green?"]);
+  });
+});
+
+describe("the student's turn", () => {
+  test("ends after a short quiet stretch after a question; Rewise chimes and is asked", async () => {
+    const t = setup();
+    await opened(t);
+    t.ear().onInterim("why is chlorophyll");
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "hearing", live: "why is chlorophyll" });
+    t.ear().onInterim("");
+    t.ear().onSegment({ id: "x", seq: 0, text: "Why is chlorophyll green?", startMs: 0, endMs: 0, words: [{ text: "Why", startMs: 0, endMs: 1, lang: "en" }] });
+    t.clock.advance(TURN_END_MS.question - 1);
+    expect(t.requests).toHaveLength(1);
+    t.clock.advance(1);
+    expect(t.requests).toHaveLength(2);
+    expect(t.voice.chimes).toBe(1);
+    const asked = t.requests[1]!.turns.at(-1)!;
+    expect(asked).toMatchObject({ role: "student", text: "Why is chlorophyll green?" });
+    expect(asked.language?.mix[0]?.lang).toBe("en");
+    expect(t.c.getSnapshot().phase).toBe("thinking");
+  });
+
+  test("waits longer when the last word promises more, and joins what comes next", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("so the chlorophyll is basically");
+    t.clock.advance(TURN_END_MS.complete);
+    expect(t.requests).toHaveLength(1);
+    t.say("the green pigment, right?");
+    t.clock.advance(TURN_END_MS.question);
+    expect(t.requests[1]!.turns.at(-1)!.text).toBe("so the chlorophyll is basically the green pigment, right?");
+  });
+
+  test("an interim that never becomes final still ends the turn", async () => {
+    const t = setup();
+    await opened(t);
+    t.ear().onInterim("what about the roots");
+    t.clock.advance(STUCK_INTERIM_MS);
+    expect(t.requests[1]!.turns.at(-1)!.text).toBe("what about the roots");
+  });
+
+  test("fillers alone are not a turn, and words a screen reader read from the screen are not the student's", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("umm haan");
+    t.clock.advance(TURN_END_MS.short);
+    t.say("Interrupt button");
+    t.clock.advance(TURN_END_MS.short);
+    t.say("Mute microphone, toggle button, not pressed");
+    t.clock.advance(TURN_END_MS.short);
+    expect(t.requests).toHaveLength(1);
+    expect(t.c.getSnapshot().phase).toBe("listening");
+  });
+
+  test("speaking again while Rewise is still thinking takes the turn back and asks once, with all of it", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("Why is it green?");
+    t.clock.advance(TURN_END_MS.question);
+    expect(t.requests).toHaveLength(2);
+    t.say("and why not red");
+    expect(t.requests[1]!.signal.aborted).toBe(true);
+    t.clock.advance(TURN_END_MS.complete);
+    expect(t.requests).toHaveLength(3);
+    expect(t.requests[2]!.turns.filter((x) => x.role === "student").map((x) => x.text)).toEqual(["Why is it green? and why not red"]);
+  });
+});
+
+describe("barge-in", () => {
+  async function speaking() {
+    const t = setup();
+    await opened(t);
+    t.say("Why is it green?");
+    t.clock.advance(TURN_END_MS.question);
+    t.last().stream.reply("Chlorophyll reflects green light.", "It absorbs red and blue.", "That's why leaves look green.");
+    await flush();
+    expect(t.c.getSnapshot().phase).toBe("speaking");
+    return t;
+  }
+
+  test("Rewise's own voice heard back never stops it", async () => {
+    const t = await speaking();
+    const stops = t.voice.stops;
+    t.ear().onInterim("chlorophyll reflects green light");
+    t.ear().onSegment({ id: "e", seq: 0, text: "Chlorophyll reflects green light.", startMs: 0, endMs: 0 });
+    expect(t.voice.stops).toBe(stops);
+    expect(t.c.getSnapshot().phase).toBe("speaking");
+    expect(t.c.getSnapshot().live).toBe("");
+  });
+
+  test("the student's own words stop it at once; what it said is kept as cut off, and their question is answered", async () => {
+    const t = await speaking();
+    t.voice.finish(); // the first sentence is said; the second starts
+    const stops = t.voice.stops;
+    t.ear().onInterim("absorbs red wait what about stomata");
+    expect(t.voice.stops).toBe(stops + 1);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "hearing", live: "wait what about stomata" });
+    t.ear().onInterim("");
+    t.ear().onSegment({ id: "b", seq: 1, text: "absorbs red. Wait, what about stomata?", startMs: 0, endMs: 0 });
+    t.clock.advance(TURN_END_MS.question);
+    expect(roles(t.c).slice(-2)).toEqual([
+      "tutor*: Chlorophyll reflects green light. It absorbs red and blue.",
+      "student: Wait, what about stomata?",
+    ]);
+    expect(t.requests.at(-2)!.signal.aborted).toBe(true);
+    expect(t.last().turns.at(-1)!.text).toBe("Wait, what about stomata?");
+  });
+
+  test("a stop word on its own stops it", async () => {
+    const t = await speaking();
+    const stops = t.voice.stops;
+    t.ear().onInterim("ruko");
+    expect(t.voice.stops).toBe(stops + 1);
+  });
+
+  test("a false alarm: nothing real by the end of the turn, and Rewise carries on from the sentence it was saying", async () => {
+    const t = await speaking();
+    t.voice.finish(); // on to sentence 2
+    t.ear().onInterim("what about roots");
+    expect(t.c.getSnapshot().phase).toBe("hearing");
+    t.ear().onInterim(""); // the words faded without becoming final
+    t.clock.advance(TURN_END_MS.complete);
+    expect(t.c.getSnapshot().phase).toBe("speaking");
+    expect(t.voice.said.slice(-1)).toEqual(["It absorbs red and blue."]);
+    t.voice.finishAll();
+    await flush();
+    expect(roles(t.c).at(-1)).toBe("tutor: Chlorophyll reflects green light. It absorbs red and blue. That's why leaves look green.");
+    expect(t.requests).toHaveLength(2); // nothing new was asked
+  });
+
+  test("words Rewise is saying itself never count towards cutting in", async () => {
+    const t = await speaking();
+    const stops = t.voice.stops;
+    t.ear().onInterim("but why"); // "why" is in "That's why leaves look green": only one word of theirs
+    expect(t.voice.stops).toBe(stops);
+  });
+
+  test("after two false alarms it takes more words to cut in", async () => {
+    const t = await speaking();
+    for (let i = 0; i < 2; i++) {
+      const stops = t.voice.stops;
+      t.ear().onInterim("what about roots");
+      expect(t.voice.stops).toBe(stops + 1);
+      t.ear().onInterim("");
+      t.clock.advance(TURN_END_MS.complete);
+      expect(t.c.getSnapshot().phase).toBe("speaking");
+    }
+    const stops = t.voice.stops;
+    t.ear().onInterim("what about roots");
+    expect(t.voice.stops).toBe(stops);
+    t.ear().onInterim("what about the roots then");
+    expect(t.voice.stops).toBe(stops + 1);
+  });
+
+  test("Interrupt stops Rewise and keeps what it said; the echo of its last words is still ignored", async () => {
+    const t = await speaking();
+    t.c.interrupt();
+    expect(roles(t.c).at(-1)).toBe("tutor*: Chlorophyll reflects green light.");
+    expect(t.c.getSnapshot().phase).toBe("listening");
+    t.ear().onSegment({ id: "e", seq: 0, text: "reflects green light", startMs: 0, endMs: 0 });
+    t.clock.advance(TURN_END_MS.complete);
+    expect(t.requests).toHaveLength(2); // nothing new to answer
+    // Once the echo can no longer come back, the same words are the student's.
+    t.clock.advance(ECHO_TAIL_MS);
+    t.say("reflects green light, but why?");
+    t.clock.advance(TURN_END_MS.question);
+    expect(t.requests).toHaveLength(3);
+  });
+});
+
+describe("typing, muting and failures", () => {
+  test("a typed turn cuts Rewise off and is sent at once", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("why green?");
+    t.clock.advance(TURN_END_MS.question);
+    t.last().stream.reply("Because of chlorophyll.", "It reflects green.");
+    await flush();
+    t.c.send("  explain   in english please ");
+    expect(roles(t.c).slice(-2)).toEqual(["tutor*: Because of chlorophyll.", "student: explain in english please"]);
+    expect(t.c.getSnapshot().turns.at(-1)?.typed).toBe(true);
+    expect(t.last().turns.at(-1)!.text).toBe("explain in english please");
+  });
+
+  test("a failed reply says so and Try again asks again; one that broke off after a sentence keeps it", async () => {
+    const t = setup();
+    t.c.start(null);
+    await flush();
+    t.last().stream.push({ type: "error", error: { error: "analysis_failed", message: "Rewise couldn't answer just now. Try again.", retryable: true } });
+    await flush();
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "listening", error: "Rewise couldn't answer just now. Try again." });
+    t.c.retry();
+    expect(t.requests).toHaveLength(2);
+    expect(t.c.getSnapshot().error).toBeNull();
+    t.last().stream.push({ type: "voice", lang: "en" }, { type: "sentence", text: "Half an answer.", speech: "Half an answer." });
+    await flush();
+    t.last().stream.fail(new Error("dropped"));
+    await flush();
+    t.voice.finishAll();
+    await flush();
+    expect(roles(t.c)).toEqual(["tutor: Half an answer."]);
+    expect(t.c.getSnapshot().error).toBeNull();
+  });
+
+  test("a blocked microphone: typing only, and Rewise still answers", async () => {
+    const t = setup({ micFails: new Error("Rewise can't use the microphone: it's blocked for this site. You can still type your questions.") });
+    t.c.start(null);
+    await flush();
+    expect(t.c.getSnapshot().micError).toContain("blocked");
+    t.last().stream.reply("Hello.");
+    await flush();
+    t.voice.finishAll();
+    await flush();
+    t.c.send("why green");
+    expect(t.requests).toHaveLength(2);
+  });
+
+  test("muting tells the microphone, and what was said so far becomes the turn", async () => {
+    const t = setup();
+    await opened(t);
+    t.ear().onSegment({ id: "m", seq: 0, text: "what is ATP", startMs: 0, endMs: 0 });
+    t.c.setMuted(true);
+    expect(t.listens[0]!.listener.muted.at(-1)).toBe(true);
+    expect(t.requests.at(-1)!.turns.at(-1)!.text).toBe("what is ATP");
+    expect(t.c.getSnapshot().muted).toBe(true);
+    t.c.setMuted(false);
+    expect(t.listens[0]!.listener.muted.at(-1)).toBe(false);
+  });
+});
+
+describe("pauses and closing", () => {
+  test("two quiet minutes pause listening (the microphone closes); Resume opens it again inside the tap", async () => {
+    const t = setup();
+    await opened(t);
+    t.clock.advance(TALK_IDLE_PAUSE_MS);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "paused", pausedFor: "idle" });
+    expect(t.listens[0]!.listener.stopped).toBe(1);
+    t.say("hello?");
+    t.clock.advance(TURN_END_MS.short);
+    expect(t.requests).toHaveLength(1);
+    const prepare = vi.fn(() => "new-audio");
+    t.c.resume(prepare);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(t.listens).toHaveLength(2);
+    expect(t.listens[1]!.prepared).toBe("new-audio");
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "listening", pausedFor: null });
+  });
+
+  test("a typed turn while paused is answered, and listening stays paused", async () => {
+    const t = setup();
+    await opened(t);
+    t.clock.advance(TALK_IDLE_PAUSE_MS);
+    t.c.send("one more thing");
+    t.last().stream.reply("Sure.");
+    await flush();
+    t.voice.finishAll();
+    await flush();
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "paused", pausedFor: "idle" });
+  });
+
+  test("after the listening limit, it pauses when Rewise next waits for the student", async () => {
+    const t = setup();
+    await opened(t);
+    for (let i = 0; i < 20; i++) {
+      t.say(`question number ${i}?`);
+      t.clock.advance(TURN_END_MS.question);
+      t.last().stream.reply("Answer.");
+      await flush();
+      t.voice.finishAll();
+      await flush();
+      t.clock.advance(TALK_MAX_LISTEN_MS / 20);
+    }
+    t.say("last one?");
+    t.clock.advance(TURN_END_MS.question);
+    t.last().stream.reply("Done.");
+    await flush();
+    t.voice.finishAll();
+    await flush();
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "paused", pausedFor: "limit" });
+  });
+
+  test("an interruption stops Rewise and keeps the microphone, which carries on when it recovers", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("why green?");
+    t.clock.advance(TURN_END_MS.question);
+    t.last().stream.reply("Because of chlorophyll.", "More.");
+    await flush();
+    t.ear().onInterrupted("page-hidden");
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "paused", pausedFor: "interrupted" });
+    expect(roles(t.c).at(-1)).toBe("tutor*: Because of chlorophyll.");
+    expect(t.listens[0]!.listener.stopped).toBe(0);
+    t.ear().onRecovered();
+    expect(t.c.getSnapshot().phase).toBe("listening");
+  });
+
+  test("closing keeps what Rewise had said, stops the microphone, saves, and ignores anything after", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("why green?");
+    t.clock.advance(TURN_END_MS.question);
+    t.last().stream.reply("Because of chlorophyll.", "More.");
+    await flush();
+    await t.c.close();
+    expect(t.c.getSnapshot().phase).toBe("closed");
+    expect(t.listens[0]!.listener.stopped).toBe(1);
+    expect(t.saved.at(-1)!.turns.map((x) => x.text).at(-1)).toBe("Because of chlorophyll.");
+    t.say("are you there?");
+    t.clock.advance(TURN_END_MS.question);
+    expect(t.c.getSnapshot().turns.at(-1)?.text).toBe("Because of chlorophyll.");
+  });
+
+  test("turn times always increase, even within one millisecond", async () => {
+    const t = setup();
+    await opened(t);
+    t.c.send("a");
+    t.c.send("b");
+    const times = t.c.getSnapshot().turns.map((x) => x.at);
+    expect([...times].sort((a, b) => a - b)).toEqual(times);
+    expect(new Set(times).size).toBe(times.length);
+  });
+});
