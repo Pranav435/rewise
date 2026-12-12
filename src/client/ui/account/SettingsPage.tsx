@@ -5,9 +5,9 @@ import type { Settings } from "@shared/storage";
 import { useAccount, useAccountStore } from "../../account/store";
 import { useSessionController } from "../../session/context";
 import { announce } from "../announce";
-import { IconBack, IconChevron } from "../icons";
+import { IconChevron } from "../icons";
 import { MemorySummaryCard } from "../memory/MemoryCards";
-import { closeHomePage, openHomePage } from "../navigation";
+import { openHomePage } from "../navigation";
 import { ThemeOptions } from "../ThemeButton";
 import { Avatar } from "./ProfilePage";
 import { StudyFields, SyllabusStatus, type StudyValues } from "./StudyFields";
@@ -52,12 +52,6 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
 
   return (
     <div className="ws-main settings-page">
-      <div className="subview-head">
-        <button type="button" className="btn btn--quiet" onClick={closeHomePage}>
-          <IconBack />
-          Back
-        </button>
-      </div>
       <h1 ref={headingRef} tabIndex={-1} className="settings-page__title">
         Settings
       </h1>

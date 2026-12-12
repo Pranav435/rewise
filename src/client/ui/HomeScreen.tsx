@@ -4,10 +4,10 @@ import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings } from "@shared/storage";
 import { useAccount, useAccountStore } from "../account/store";
 import { useMaterialState, useOrphan, useSessionController } from "../session/context";
-import { Avatar, ProfilePage } from "./account/ProfilePage";
+import { ProfilePage } from "./account/ProfilePage";
 import { SettingsPage } from "./account/SettingsPage";
 import { MemoryPage } from "./memory/MemoryPage";
-import { IconBack, IconChevron, IconMarked, IconMic, IconPractice, IconSettings } from "./icons";
+import { IconChevron, IconMarked, IconMic, IconPractice } from "./icons";
 import {
   closeHomePage,
   closeNewSession,
@@ -22,15 +22,17 @@ import {
 } from "./navigation";
 import { LibraryPage } from "./library/LibraryPage";
 import { PageShell } from "./PageShell";
+import { AccountActions, BackButton, TopBar } from "./TopBar";
 import { NotesPanel } from "./workspace/NotesPanel";
 import { ToolsPanel } from "./workspace/ToolsPanel";
-import { LogoMark, Workspace, useWorkspace } from "./workspace/Workspace";
+import { Workspace, useWorkspace } from "./workspace/Workspace";
 
 /**
  * Home: where the app opens. Three places, one at a time (src/client/ui/navigation.ts):
  *  - the student's sessions (the library: LibraryPage), where the app opens;
  *  - a new session being set up (the workspace: Start, notes, study tools), opened with New session;
- *  - an account page over either (profile, settings, what Rewise knows).
+ *  - an account page over either (profile, settings, what Rewise knows, the class picker).
+ * App also draws an account page here over a report or the microphone screen, when its top bar opened one.
  * index.html paints a static copy of the sessions page's first frame (#shell-note is its privacy note, hidden by an
  * inline script once the student has dismissed it). Anything that waits on IndexedDB renders where it cannot push the
  * shell's content down.
@@ -64,7 +66,16 @@ function formatStart(ms: number): string {
   });
 }
 
-function ClassPicker({ current, onDone }: { current: Level | null; onDone: (saved: Level | null) => void }) {
+function ClassPicker({
+  current,
+  onDone,
+  headingRef,
+}: {
+  current: Level | null;
+  onDone: (saved: Level) => void;
+  /** As a page (changing class), its heading takes focus. */
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
+}) {
   const controller = useSessionController();
   const account = useAccount();
   const accounts = useAccountStore();
@@ -88,8 +99,9 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
     <>
       <div className="screen__body">
         <div className="onboard-head">
-          <LogoMark />
-          <h1 className="picker-title">Which class are you in?</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="picker-title">
+            Which class are you in?
+          </h1>
           <p className="muted">Rewise checks your explanations at this level. You can change it later.</p>
         </div>
         <fieldset className="radio-list" aria-label="Class">
@@ -106,11 +118,6 @@ function ClassPicker({ current, onDone }: { current: Level | null; onDone: (save
         <button type="button" className="btn btn--primary" disabled={!value || saving} onClick={save}>
           Save
         </button>
-        {current && (
-          <button type="button" className="btn btn--quiet" onClick={() => onDone(null)}>
-            Cancel
-          </button>
-        )}
       </div>
     </>
   );
@@ -187,7 +194,6 @@ export default function HomeScreen() {
   const orphan = useOrphan();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [config, setConfig] = useState<ConfigResponse | null>(() => controller.getConfig());
-  const [editingLevel, setEditingLevel] = useState(false);
   // True only when the static shell showed its privacy note; false in tests and after React has taken over.
   // The shell's note exists in the DOM even for returning users (index.html hides it with .note-seen), so
   // existence alone would make React render the note and then remove it: a layout shift (CLS 0.144).
@@ -208,6 +214,7 @@ export default function HomeScreen() {
   const startRef = useRef<HTMLButtonElement>(null);
   const [startIntent] = useState(readStartIntent);
 
+  // Read again on every page change: the class may have been changed in Settings or the profile.
   useEffect(() => {
     let live = true;
     void controller.settings.get().then((s) => {
@@ -218,7 +225,7 @@ export default function HomeScreen() {
     return () => {
       live = false;
     };
-  }, [controller]);
+  }, [controller, page]);
 
   useEffect(() => {
     if (config) return;
@@ -264,7 +271,12 @@ export default function HomeScreen() {
 
   const kept: Kept = session ? "account" : guest ? "nothing" : "phone";
   const level = settings?.level ?? null;
-  const pickingLevel = settings !== null && (level === null || editingLevel);
+  // First launch: the class comes before anything else, though the top bar's pages can be opened over it.
+  const pickingLevel = settings !== null && level === null && page === null;
+
+  function saved(next: Level) {
+    setSettings((s) => (s ? { ...s, level: next } : s));
+  }
 
   async function dismissNote() {
     setShellNote(false);
@@ -275,49 +287,35 @@ export default function HomeScreen() {
 
   if (pickingLevel) {
     return (
-      <main className="screen screen--onboard">
-        {showNote && <PrivacyNote onDismiss={dismissNote} kept={kept} />}
-        <ClassPicker
-          current={level}
-          onDone={(saved) => {
-            if (saved) setSettings((s) => (s ? { ...s, level: saved } : s));
-            setEditingLevel(false);
-          }}
-        />
-      </main>
+      <div className="page">
+        <TopBar />
+        <main className="screen screen--onboard">
+          {showNote && <PrivacyNote onDismiss={dismissNote} kept={kept} />}
+          <ClassPicker current={null} onDone={saved} />
+        </main>
+      </div>
     );
   }
 
-  // Accounts wired (the app, not component tests): Settings and the profile or Sign in sit in the top bar, and
-  // the theme moves into Settings so the bar fits a phone.
-  const accountActions = account && (
-    <>
-      {session ? (
-        <button
-          type="button"
-          className="btn btn--icon avatar-btn"
-          data-opens="profile"
-          aria-label="Your profile"
-          onClick={() => openHomePage("profile")}
-        >
-          <Avatar user={session.user} size="sm" />
-        </button>
-      ) : (
-        <button type="button" className="btn btn--quiet topbar-signin" onClick={() => accounts?.leaveGuest()}>
-          Sign in
-        </button>
-      )}
-      <button
-        type="button"
-        className="btn btn--icon"
-        data-opens="settings"
-        aria-label="Settings"
-        onClick={() => openHomePage("settings")}
-      >
-        <IconSettings />
-      </button>
-    </>
-  );
+  if (page === "class") {
+    return (
+      <div className="page">
+        <TopBar onBack={closeHomePage} />
+        <main className="screen screen--onboard">
+          {/* Keyed so the saved class is chosen once settings have loaded. */}
+          <ClassPicker
+            key={level ?? "none"}
+            current={level}
+            headingRef={headingRef}
+            onDone={(next) => {
+              saved(next);
+              closeHomePage();
+            }}
+          />
+        </main>
+      </div>
+    );
+  }
 
   const accountPage =
     page === "settings" ? (
@@ -329,16 +327,12 @@ export default function HomeScreen() {
     ) : null;
 
   if (accountPage) {
-    return (
-      <PageShell actions={accountActions} themeButton={!account}>
-        {accountPage}
-      </PageShell>
-    );
+    return <PageShell onBack={closeHomePage}>{accountPage}</PageShell>;
   }
 
   if (view === "new") {
     const classChip = level && (
-      <button type="button" className="btn class-chip" onClick={() => setEditingLevel(true)}>
+      <button type="button" className="btn class-chip" data-opens="class" onClick={() => openHomePage("class")}>
         <span className="class-chip__face">
           {LEVEL_LABELS[level]}
           <span className="visually-hidden">. Change class</span>
@@ -349,19 +343,13 @@ export default function HomeScreen() {
     return (
       <Workspace
         className="ws--home"
-        brand={
-          <button type="button" className="btn btn--quiet back-btn" aria-label="Back to your sessions" onClick={closeNewSession}>
-            <IconBack />
-            Sessions
-          </button>
-        }
+        brand={<BackButton text="Sessions" label="Back to your sessions" onClick={closeNewSession} />}
         actions={
           <>
             {classChip}
-            {accountActions}
+            <AccountActions />
           </>
         }
-        themeButton={!account}
         main={
           <div className="ws-main">
             <section className="hero-card" aria-labelledby="hero-h">
@@ -416,7 +404,7 @@ export default function HomeScreen() {
   );
 
   return (
-    <PageShell actions={accountActions} themeButton={!account} wide>
+    <PageShell wide>
       <LibraryPage headingRef={headingRef} notices={notices} organise={!guest} guest={guest} onNew={openNewSession} />
     </PageShell>
   );

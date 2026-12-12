@@ -4,6 +4,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; }
 html {
+  scroll-padding-top: calc(4rem + env(safe-area-inset-top));
   scroll-padding-bottom: 12rem;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -80,6 +81,8 @@ h3 { font-size: var(--text-base); line-height: 1.35; font-weight: 600; }
     max(1.25rem, env(safe-area-inset-left));
 }
 .screen > .card + .screen__body { margin-top: var(--space-7); }
+/* Under a top bar (the microphone screen, the class picker) the screen takes what is left of the height. */
+.page > .screen { flex: 1; min-height: 0; padding-top: var(--space-5); animation: none; }
 .screen__body { flex: 1; display: flex; flex-direction: column; gap: var(--space-7); }
 .screen__actions {
   position: sticky;
@@ -188,25 +191,6 @@ h3 { font-size: var(--text-base); line-height: 1.35; font-weight: 600; }
 .logo-mark { width: 1.75rem; height: 1.75rem; flex: none; }
 .logo-mark__bubble { fill: var(--brand); }
 .logo-mark__bars { fill: none; stroke: var(--on-brand); stroke-width: 2.2; stroke-linecap: round; }
-.crumbs { gap: var(--space-2); }
-.crumbs__sep { width: 1rem; height: 1rem; color: var(--text-muted); flex: none; }
-.crumbs__here { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-weight: 600; }
-.crumbs .brand__name { font-size: var(--text-lg); }
-.time-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--raised);
-  color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.time-chip svg { width: 1rem; height: 1rem; color: var(--text-muted); }
 .class-chip { padding: 0 var(--space-1); background: transparent; color: var(--text); gap: 0; }
 .class-chip__face {
   display: inline-flex;
@@ -247,6 +231,10 @@ h3 { font-size: var(--text-base); line-height: 1.35; font-weight: 600; }
   background: linear-gradient(to bottom, transparent, var(--bg) var(--space-4));
 }
 .ws-dock[data-shown="false"] { display: none; }
+
+/* The top bar is sticky, so always in view. Without this, the html scroll padding above (which keeps focused content
+   clear of the bar) would count the bar's own controls as hidden and scroll the page to its top to "show" them. */
+.ws-top *, .page-top * { scroll-margin-top: calc(-4rem - env(safe-area-inset-top)); }
 
 /* Phone tab bar: Notes | Session | Tools, the open one in blue on a light blue pill. */
 .ws-tabs {
@@ -540,7 +528,7 @@ button.tool:active { background: var(--raised); }
   padding: max(var(--space-5), env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right))
     max(var(--space-4), env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
 }
-.session__top { display: flex; flex-direction: column; align-items: center; gap: var(--space-5); flex: 1; justify-content: center; text-align: center; }
+.session__top { display: flex; flex-direction: column; align-items: center; gap: var(--space-5); flex: 1; justify-content: center; justify-content: safe center; text-align: center; }
 .session__label {
   display: inline-flex;
   align-items: center;
@@ -596,10 +584,29 @@ button.tool:active { background: var(--raised); }
   .session .btn--resume:hover { background: var(--session-accent); }
 }
 .session__banner { width: 100%; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-lg); background: var(--session-raised); box-shadow: inset 0 0 0 1px var(--session-line); text-align: left; }
-/* The recorder dock: the reminder and Stop on one raised panel, its corners concentric with Stop's. */
-.session__bottom { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-5); padding: var(--space-3); border-radius: calc(var(--radius-md) + var(--space-3)); background: var(--session-raised); box-shadow: inset 0 0 0 1px var(--session-line); }
+/* The recorder dock: the reminder and Stop on one raised panel, its corners concentric with Stop's. It stays on
+   screen if the transcript peek makes the page longer than the phone. */
+.session__bottom { position: sticky; bottom: max(var(--space-4), env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-5); padding: var(--space-3); border-radius: calc(var(--radius-md) + var(--space-3)); background: var(--session-raised); box-shadow: inset 0 0 0 1px var(--session-line); }
 .session__hint { text-align: center; color: var(--session-dim); font-size: var(--text-sm); padding-top: var(--space-1); }
 .session__hint q { color: var(--session-muted); font-weight: 600; quotes: "“" "”"; }
+
+/* Short phones: a smaller ring and closer spacing, so the timer and Stop fit without scrolling. */
+@media (max-height: 42rem) {
+  .session__top { gap: var(--space-3); }
+  .level { width: 6.5rem; height: 6.5rem; margin-block: 0; }
+  .level__core { width: 3rem; height: 3rem; }
+  .session__time { font-size: 3rem; }
+}
+/* A phone on its side: the recorder on the left, Stop beside it. */
+@media (orientation: landscape) and (max-height: 32rem) {
+  .session__inner { max-width: 52rem; flex-direction: row; align-items: stretch; gap: var(--space-5); padding-top: max(var(--space-3), env(safe-area-inset-top)); }
+  .session__top { min-width: 0; gap: var(--space-2); }
+  .level { width: 4.5rem; height: 4.5rem; }
+  .level__core { width: 2.25rem; height: 2.25rem; }
+  .session__time { font-size: 2.5rem; }
+  .session__panel { max-height: 6rem; }
+  .session__bottom { flex: 0 0 min(42%, 18rem); align-self: flex-end; margin-top: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   /* Static "mic live" indicator: steady ring, no scaling (SessionScreen sets data-level 0..3). */
@@ -849,8 +856,6 @@ button.tool:active { background: var(--raised); }
 /* ---------- history: "Your sessions" ---------- */
 .sessions { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .sessions > h2 { font-size: var(--text-lg); }
-.subview-head { display: flex; align-items: center; margin-left: calc(-1 * var(--space-3)); }
-.subview-head .btn { gap: var(--space-2); }
 .session-list { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--space-2); min-width: 0; }
 .session-row {
   display: flex;
@@ -897,6 +902,9 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 /* ---------- pages: the student's sessions and the account pages (PageShell) ---------- */
 .page { min-height: 100dvh; display: flex; flex-direction: column; }
 .page-top {
+  position: sticky;
+  top: 0;
+  z-index: 15;
   display: flex;
   flex-wrap: wrap; /* at large text sizes the controls drop under the name instead of running off-screen */
   align-items: center;
@@ -936,10 +944,16 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 /* Last 7 days: three quiet figures, a label over a value each. */
 .week { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .week__title { font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); }
+/* Narrow phones: the middle figure ("Under 1 min") gets more of the row, so it never breaks inside a word. */
+@media (max-width: 24rem) {
+  .week__tiles { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); }
+  .week__tiles .stat { padding: var(--space-3); }
+  .week__tiles .stat__value { font-size: var(--text-lg); }
+}
 .week__tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
 .stat { display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
-.stat__label { font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); overflow-wrap: anywhere; }
-.stat__value { margin: 0; font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat__label { font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); overflow-wrap: break-word; }
+.stat__value { margin: 0; font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
 
 /* Pick up where you left off: the latest session and what its report says to go over, marked as the report marks. */
 .pickup { gap: var(--space-3); }
@@ -995,6 +1009,12 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 .library-group__empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); font-size: var(--text-sm); color: var(--text-muted); }
 .library-group__empty .btn { margin-left: calc(-1 * var(--space-3)); }
 .back-btn { gap: var(--space-2); margin-left: calc(-1 * var(--space-3)); }
+/* The narrowest phones: Back keeps its arrow and its name for screen readers, so the bar stays one row. */
+@media (max-width: 22.49rem) {
+  .back-btn { padding: 0; }
+  .back-btn__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .ws-top__actions, .page-top__actions { gap: 0; }
+}
 
 /* A row's or a category's ⋯ menu (Menu.tsx): a small floating list under its button. */
 .menu {
@@ -1119,10 +1139,22 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 /* ---------- phones and small tablets: a plain app bar over a hairline ---------- */
 @media (max-width: 63.99rem) {
   .ws-top {
+    position: sticky;
+    top: 0;
+    z-index: 15;
     background: var(--surface);
     box-shadow: inset 0 -1px 0 var(--line);
   }
-  .ws-top .crumbs .brand__name, .ws-top .crumbs .crumbs__sep { display: none; }
+}
+/* A phone on its side has little height: the bars slim down so the page keeps most of it. */
+@media (max-height: 32rem) and (max-width: 63.99rem) {
+  :root { --tabbar: 3.25rem; }
+  .ws-top, .page-top { min-height: 3rem; padding-top: env(safe-area-inset-top); padding-bottom: 0; }
+  .ws-tab { flex-direction: row; gap: var(--space-2); }
+  .ws-tab__icon { flex: none; width: 2.25rem; }
+  .ws-dock { padding: var(--space-2) 0; }
+  .ws-dock .btn--primary { min-height: var(--tap); }
+  .ws-panel { padding-top: var(--space-3); }
 }
 
 /* ---------- wide screens: ink rail | main | tools column ---------- */

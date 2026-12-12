@@ -172,12 +172,6 @@ export const IconTurn = (p: P) => (
     <path d="M5 5v6a4 4 0 0 0 4 4h10M15 11l4 4-4 4" />
   </svg>
 );
-export const IconClock = (p: P) => (
-  <svg {...base(p)}>
-    <circle cx="12" cy="13" r="7.5" />
-    <path d="M12 9.5V13l2.5 1.5M10 2.5h4" />
-  </svg>
-);
 /** Notes tab: a spiral notebook. */
 export const IconNotes = (p: P) => (
   <svg {...base(p)}>
