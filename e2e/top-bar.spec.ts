@@ -62,9 +62,11 @@ test("top bar: Settings, the profile and memory open over a report, and Back ret
     else window.scrollTo(0, 250);
   });
   await expect.poll(() => reportScroll(page)).toBe(250);
-  // Scrolled down, the top bar is still there.
+  // Scrolled down, the top bar is still there. Tapped where it is: Playwright's click() first scrolls its target
+  // into view, and WebKit scrolls the page for a control in the sticky bar, which a finger on a phone never does.
   await expect(profile(page)).toBeInViewport();
-  await profile(page).click();
+  const box = (await profile(page).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(heading(page, "Your profile")).toBeFocused();
   await page.getByRole("button", { name: "See what Rewise knows" }).click();
   await expect(heading(page, "What Rewise knows about you")).toBeFocused();
@@ -73,6 +75,9 @@ test("top bar: Settings, the profile and memory open over a report, and Back ret
   await page.goBack();
   await expect(reportHeading(page)).toBeVisible();
   await expect.poll(() => reportScroll(page)).toBe(250);
+  // And stays there: WebKit moved it a few hundred ms later when focus went back to the profile button.
+  await page.waitForTimeout(600);
+  expect(await reportScroll(page)).toBe(250);
 
   // Nothing left over in history: one back closes the report, the next leaves the app.
   await page.goBack();

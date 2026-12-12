@@ -150,8 +150,26 @@ function Underneath({ covered, children }: { covered: boolean; children: ReactNo
     ref.current.querySelectorAll<HTMLElement>(".ws-panel").forEach((p, i) => {
       p.scrollTop = was.panels[i] ?? 0;
     });
-    if (document.scrollingElement) document.scrollingElement.scrollTop = was.scroll;
+    const root = document.scrollingElement;
+    if (root) root.scrollTop = was.scroll;
     ref.current.querySelector<HTMLElement>(`[data-opens="${was.opener}"]`)?.focus({ preventScroll: true });
+    if (!root) return;
+    // WebKit can still move the page a few frames later to "reveal" the refocused top-bar button, preventScroll or
+    // not: Playwright's iPhone WebKit put the report 56 px up (250 to 194) in 3 of 3 runs. Until the student scrolls,
+    // taps or types, or a second has passed, a scroll the page makes on its own is put back.
+    const INPUT = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const hold = () => {
+      if (Math.abs(root.scrollTop - was.scroll) > 1) root.scrollTop = was.scroll;
+    };
+    const release = () => {
+      clearTimeout(timer);
+      window.removeEventListener("scroll", hold);
+      for (const type of INPUT) window.removeEventListener(type, release, true);
+    };
+    window.addEventListener("scroll", hold, { passive: true });
+    for (const type of INPUT) window.addEventListener(type, release, { capture: true, passive: true });
+    const timer = setTimeout(release, 1000);
+    return release;
   }, [covered]);
   return (
     <div ref={ref} hidden={covered}>
