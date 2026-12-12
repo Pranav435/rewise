@@ -3,8 +3,6 @@ import { MAX_TOLD_MEMORIES, MEMORY_KIND_LABELS, MEMORY_KIND_ORDER, MEMORY_TEXT_M
 import { useAccount } from "../../account/store";
 import { useMemory, useSessionController } from "../../session/context";
 import { announce } from "../announce";
-import { IconBack } from "../icons";
-import { closeHomePage } from "../navigation";
 import { MemoryList, memoriesCount } from "./MemoryList";
 import { knowsHowTheyTalk, mixPercents, mixSentence, sessionsBehind } from "./how-you-speak";
 
@@ -282,12 +280,6 @@ export function MemoryPage({ headingRef }: { headingRef: RefObject<HTMLHeadingEl
   const kept = useKeptWith();
   return (
     <div className="ws-main settings-page">
-      <div className="subview-head">
-        <button type="button" className="btn btn--quiet" onClick={closeHomePage}>
-          <IconBack />
-          Back
-        </button>
-      </div>
       <h1 ref={headingRef} tabIndex={-1} className="settings-page__title">
         What Rewise knows about you
       </h1>

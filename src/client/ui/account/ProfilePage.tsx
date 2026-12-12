@@ -4,9 +4,7 @@ import { AccountError } from "../../account/api";
 import { useAccountStore, type AccountStore } from "../../account/store";
 import { useSessionController } from "../../session/context";
 import { announce } from "../announce";
-import { IconBack } from "../icons";
 import { MemorySummaryCard } from "../memory/MemoryCards";
-import { closeHomePage } from "../navigation";
 import { StudyFields, SyllabusStatus, type StudyValues } from "./StudyFields";
 
 const METHOD_LABELS: Record<AccountUser["methods"][number], string> = {
@@ -333,12 +331,6 @@ export function ProfilePage({ session, headingRef }: { session: AccountSession; 
   const { user, profile } = session;
   return (
     <div className="ws-main settings-page">
-      <div className="subview-head">
-        <button type="button" className="btn btn--quiet" onClick={closeHomePage}>
-          <IconBack />
-          Back
-        </button>
-      </div>
       <h1 ref={headingRef} tabIndex={-1} className="settings-page__title">
         Your profile
       </h1>

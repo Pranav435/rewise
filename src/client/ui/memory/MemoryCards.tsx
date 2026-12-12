@@ -1,8 +1,8 @@
 import { useId, useRef } from "react";
 import type { Memory } from "@shared/memory";
-import { useMemory, useSessionController } from "../../session/context";
+import { useMemory } from "../../session/context";
 import { IconBulb } from "../icons";
-import { openHomePage, openHomePageFromScreen } from "../navigation";
+import { openHomePage } from "../navigation";
 import { MemoryList, memoriesCount } from "./MemoryList";
 
 /**
@@ -80,7 +80,6 @@ export function MemorySummaryCard({ title }: { title: string }) {
  * user meets it in reading order. Hidden for the sample, for old reports with nothing learned, and when memory is off.
  */
 export function LearnedCard({ sessionId }: { sessionId: string }) {
-  const controller = useSessionController();
   const memory = useMemory();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const state = memory.learning[sessionId];
@@ -106,12 +105,8 @@ export function LearnedCard({ sessionId }: { sessionId: string }) {
         </h2>
       </div>
       {body}
-      {/* Leaves the report for the memory page; Back from there goes where Done would have. */}
-      <button
-        type="button"
-        className="btn btn--outline"
-        onClick={() => openHomePageFromScreen("memory", () => controller.dispatch({ type: "CLOSE" }))}
-      >
+      {/* The memory page opens over the report; Back from there returns to it. */}
+      <button type="button" className="btn btn--outline" data-opens="memory" onClick={() => openHomePage("memory")}>
         See everything Rewise knows
       </button>
     </section>

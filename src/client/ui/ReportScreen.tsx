@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { BAND_NAMES } from "@shared/meter";
 import { DEFAULT_LEVEL, type Level } from "@shared/level";
 import type { Doubt, Gap, KeyPoint, Topic, Verdict } from "@shared/report";
@@ -17,8 +17,10 @@ import { announce } from "./announce";
 import { displayGaps, topicNamesLine } from "./gaps";
 import { NotesPanel } from "./workspace/NotesPanel";
 import { ToolsPanel } from "./workspace/ToolsPanel";
-import { LogoMark, Workspace } from "./workspace/Workspace";
-import { IconAnswer, IconChevron, IconClock, VerdictIcon } from "./icons";
+import { Workspace } from "./workspace/Workspace";
+import { IconAnswer, VerdictIcon } from "./icons";
+import { currentPageOverScreen, subscribeHomeSubview } from "./navigation";
+import { AccountActions, BackButton } from "./TopBar";
 import { InstallOfferHost } from "./install/InstallOfferHost";
 import { LearnedCard } from "./memory/MemoryCards";
 import type { EarlierResult } from "@shared/memory";
@@ -278,6 +280,8 @@ export default function ReportScreen() {
   const [resource, setResource] = useState<ResourceSpec | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const slow = useAfter(state.status === "analysing", SLOW_ANALYSIS_MS);
+  // A page opened from the top bar hides the report: nothing of its own should pop up over that page.
+  const covered = useSyncExternalStore(subscribeHomeSubview, currentPageOverScreen, () => null) !== null;
 
   useEffect(() => {
     let live = true;
@@ -389,9 +393,6 @@ export default function ReportScreen() {
   const complete = !analysing && report?.status === "complete";
   const canRecap = complete && !!report && report.topics.length > 0;
   const canCheckNotes = complete && !!report && !isSampleReport(report);
-  const duration = durationText(report?.durationMs ?? state.elapsedMs);
-  const crumb = topics.map((t) => t.title).join(", ") || "Report";
-
   let main;
   let dock;
   if (failed) {
@@ -529,20 +530,8 @@ export default function ReportScreen() {
     <div className="ws-root" onPointerDownCapture={hintSheet} onFocusCapture={hintSheet}>
       <Workspace
         className="ws--report"
-        brand={
-          <span className="brand crumbs">
-            <LogoMark />
-            <span className="brand__name">Rewise</span>
-            <IconChevron className="crumbs__sep" />
-            <span className="crumbs__here">{crumb}</span>
-          </span>
-        }
-        actions={
-          <span className="time-chip">
-            <IconClock />
-            {duration}
-          </span>
-        }
+        brand={<BackButton text="Sessions" label="Back to your sessions" onClick={done} />}
+        actions={<AccountActions />}
         main={main}
         mainLabel="Report"
         mainIcon={<IconAnswer />}
@@ -559,7 +548,7 @@ export default function ReportScreen() {
         dock={dock}
         followMaterial="report"
       />
-      <InstallOfferHost />
+      {!covered && <InstallOfferHost />}
 
       {resource && sheetModule && (
         <sheetModule.default

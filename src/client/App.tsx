@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { SessionControllerContext, useSessionController, useSessionState } from "./session/context";
 import { markFreshSession } from "./pwa/fresh-report";
 import { hasUnsavedText, isSafeToRestart } from "./pwa/auto-update";
@@ -7,7 +7,18 @@ import { createHeldState, withHeldState } from "./ui/screen-transition";
 import HomeScreen, { readStartIntent } from "./ui/HomeScreen";
 import PrimingScreen from "./ui/PrimingScreen";
 import SessionScreen from "./ui/SessionScreen";
-import { currentHomePage, currentHomeView, hasOpenSheet, installNavigation, openNewSession, screenOf } from "./ui/navigation";
+import {
+  currentHomePage,
+  currentHomeView,
+  currentPageOverScreen,
+  hasOpenSheet,
+  installNavigation,
+  openNewSession,
+  screenOf,
+  subscribeHomeSubview,
+  type HomePage,
+} from "./ui/navigation";
+import { TopBar } from "./ui/TopBar";
 import type { SessionStatus } from "@shared/session";
 
 /** A session is recording: no update checks or downloads. */
@@ -84,37 +95,88 @@ function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
   }, [controller, startNew]);
 
   const screen = screenOf(state.status);
+  const pageOver = useSyncExternalStore(subscribeHomeSubview, currentPageOverScreen, () => null);
+  const covered = pageOver !== null && (screen === "priming" || screen === "report");
 
-  switch (screen) {
-    case "priming":
-      return <PrimingScreen />;
-    case "session":
-      return <SessionScreen />;
-    case "report":
-      return (
-        <Suspense fallback={<ReportFallback />}>
-          <ReportScreen />
-        </Suspense>
-      );
-    default:
-      return <HomeScreen />;
-  }
+  // A new screen starts at its top: the scroll position left by the last one is not its own.
+  useLayoutEffect(() => {
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+  }, [screen]);
+
+  if (screen === "home") return <HomeScreen />;
+  if (screen === "session") return <SessionScreen />;
+  return (
+    <>
+      <Underneath covered={covered}>
+        {screen === "priming" ? (
+          <PrimingScreen />
+        ) : (
+          <Suspense fallback={<ReportFallback onBack={() => controller.dispatch({ type: "CLOSE" })} />}>
+            <ReportScreen />
+          </Suspense>
+        )}
+      </Underneath>
+      {/* The page opened from the screen's top bar: HomeScreen draws whichever one is current. */}
+      {covered && <HomeScreen />}
+    </>
+  );
+}
+
+/**
+ * A screen that can have a page (Settings, the profile, what Rewise knows) opened over it. It stays mounted, hidden,
+ * so Back finds it as it was: the same tab, the same place on the page, focus on what opened the page.
+ */
+function Underneath({ covered, children }: { covered: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const kept = useRef<{ scroll: number; panels: number[]; opener: HomePage } | null>(null);
+  // Noted as the page opens, before React hides the screen: hidden, it has no scroll position left to read.
+  useEffect(
+    () =>
+      subscribeHomeSubview(() => {
+        const opener = currentPageOverScreen();
+        if (!opener || kept.current || !ref.current) return;
+        kept.current = {
+          scroll: document.scrollingElement?.scrollTop ?? 0,
+          panels: Array.from(ref.current.querySelectorAll<HTMLElement>(".ws-panel"), (p) => p.scrollTop),
+          opener,
+        };
+      }),
+    [],
+  );
+  useLayoutEffect(() => {
+    const was = kept.current;
+    if (covered || !was || !ref.current) return;
+    kept.current = null;
+    ref.current.querySelectorAll<HTMLElement>(".ws-panel").forEach((p, i) => {
+      p.scrollTop = was.panels[i] ?? 0;
+    });
+    if (document.scrollingElement) document.scrollingElement.scrollTop = was.scroll;
+    ref.current.querySelector<HTMLElement>(`[data-opens="${was.opener}"]`)?.focus({ preventScroll: true });
+  }, [covered]);
+  return (
+    <div ref={ref} hidden={covered}>
+      {children}
+    </div>
+  );
 }
 
 /** Shown while the report chunk loads, so the screen is never blank. */
-function ReportFallback() {
+function ReportFallback({ onBack }: { onBack: () => void }) {
   return (
-    <main className="screen">
-      <div className="screen__body">
-        <h1>Your report</h1>
-        <span className="visually-hidden">Preparing your report</span>
-        <div className="topic" aria-hidden="true">
-          <span className="skel skel--title" />
-          <span className="skel skel--bar" />
-          <span className="skel" />
+    <div className="page">
+      <TopBar onBack={onBack} backText="Sessions" backLabel="Back to your sessions" />
+      <main className="screen">
+        <div className="screen__body">
+          <h1>Your report</h1>
+          <span className="visually-hidden">Preparing your report</span>
+          <div className="topic" aria-hidden="true">
+            <span className="skel skel--title" />
+            <span className="skel skel--bar" />
+            <span className="skel" />
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }
 

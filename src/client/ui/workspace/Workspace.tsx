@@ -1,7 +1,6 @@
-import { createContext, useContext, useId, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMaterialState } from "../../session/context";
 import { IconNotes, IconTools } from "../icons";
-import { ThemeButton } from "../ThemeButton";
 
 /**
  * The workspace shell: Notes | main | Study tools.
@@ -20,9 +19,9 @@ const WorkspaceContext = createContext<WorkspaceApi>({ show: () => undefined });
 export const useWorkspace = () => useContext(WorkspaceContext);
 
 interface Props {
-  /** The rail's head: the wordmark (h1 on home) or a breadcrumb. */
+  /** The rail's head (the top bar's left on phones): the way back. */
   brand: ReactNode;
-  /** Top right of the main area: class, session length, theme. */
+  /** Top right: the class, the profile and Settings. */
   actions?: ReactNode;
   main: ReactNode;
   /** Label of the main tab on phones: "Session" on home, "Report" on a report. */
@@ -39,8 +38,6 @@ interface Props {
   /** Phones: show the Notes tab while notes upload; on a report, return to the report once they are read. */
   followMaterial: "home" | "report";
   className?: string;
-  /** The top bar's Light/Dark switch. Off where Settings offers it instead (home, with accounts). */
-  themeButton?: boolean;
 }
 
 export function Workspace({
@@ -56,7 +53,6 @@ export function Workspace({
   dockOnAllTabs = false,
   followMaterial,
   className,
-  themeButton = true,
 }: Props) {
   const [active, setActive] = useState<PanelId>("main");
   const id = useId();
@@ -70,6 +66,20 @@ export function Workspace({
     else if (material.status === "ready") setActive(followMaterial === "home" ? "notes" : "main");
   }
 
+  // Phones scroll the page, not the panel: each tab keeps its own place, so a look at the tools and back does not
+  // lose where you were in the report.
+  const places = useRef<Partial<Record<PanelId, number>>>({});
+  const shownTab = useRef(active);
+  useLayoutEffect(() => {
+    if (shownTab.current === active) return;
+    shownTab.current = active;
+    if (document.scrollingElement) document.scrollingElement.scrollTop = places.current[active] ?? 0;
+  }, [active]);
+  const show = (next: PanelId) => {
+    if (next !== active) places.current[active] = document.scrollingElement?.scrollTop ?? 0;
+    setActive(next);
+  };
+
   const tabs: Array<{ id: PanelId; label: string; icon: ReactNode }> = [
     { id: "notes", label: "Notes", icon: <IconNotes /> },
     { id: "main", label: mainLabel, icon: mainIcon },
@@ -79,14 +89,11 @@ export function Workspace({
   const showDock = dock && (dockOnAllTabs || active === "main");
 
   return (
-    <WorkspaceContext.Provider value={{ show: setActive }}>
+    <WorkspaceContext.Provider value={{ show }}>
       <div className={`ws${className ? ` ${className}` : ""}`} data-active={active}>
         <header className="ws-top">
           <div className="ws-top__brand">{brand}</div>
-          <div className="ws-top__actions">
-            {actions}
-            {themeButton && <ThemeButton />}
-          </div>
+          <div className="ws-top__actions">{actions}</div>
         </header>
         <main className="ws-grid">
           <div id={panelId("main")} className="ws-panel ws-panel--main" data-active={active === "main"}>
@@ -125,8 +132,9 @@ export function Workspace({
               aria-selected={active === t.id}
               aria-controls={panelId(t.id)}
               onClick={() => {
-                setActive(t.id);
-                window.scrollTo({ top: 0 });
+                // Tapping the tab you are on goes to its top, as apps do.
+                if (t.id === active && document.scrollingElement) document.scrollingElement.scrollTop = 0;
+                show(t.id);
               }}
             >
               <span className="ws-tab__icon" aria-hidden="true">

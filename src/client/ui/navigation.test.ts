@@ -6,10 +6,10 @@ import {
   closeNewSession,
   currentHomePage,
   currentHomeView,
+  currentPageOverScreen,
   homePageArrival,
   installNavigation,
   openHomePage,
-  openHomePageFromScreen,
   openNewSession,
   registerSheet,
   screenOf,
@@ -278,36 +278,109 @@ describe("navigation", () => {
       back.mockRestore();
     });
 
-    test("the report hands its entry to a page: no pop, and back from the page lands where Done would", () => {
-      const back = vi.spyOn(window.history, "back");
-      const replace = vi.spyOn(window.history, "replaceState");
-      openHomePage("settings");
-      status = "report";
-      nav.sync();
-      openHomePageFromScreen("memory", () => {
-        status = "idle";
-        nav.sync();
-      });
-      expect(back).not.toHaveBeenCalled();
-      expect(replace).toHaveBeenLastCalledWith({ rewise: "memory" }, "");
-      expect(currentHomePage()).toBe("memory");
-      pop();
-      expect(dispatch).not.toHaveBeenCalled();
-      expect(currentHomePage()).toBe("settings"); // the page the report was opened from
-      pop();
-      expect(currentHomePage()).toBeNull();
-      back.mockRestore();
-      replace.mockRestore();
-    });
+  });
+});
 
-    test("a hand-off the screen never takes is dropped", () => {
-      status = "report";
-      nav.sync();
-      openHomePageFromScreen("memory", () => undefined); // the screen stayed open
-      expect(currentHomePage()).toBeNull();
-      status = "idle";
-      nav.sync(); // closing it later goes home as usual
-      expect(currentHomePage()).toBeNull();
-    });
+describe("pages over a screen (its top bar)", () => {
+  test("Settings opens over a report; Back closes it and the report is untouched", () => {
+    status = "report";
+    nav.sync();
+    const push = vi.spyOn(window.history, "pushState");
+    openHomePage("settings");
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(currentPageOverScreen()).toBe("settings");
+    expect(currentHomePage()).toBe("settings");
+    pop();
+    expect(currentPageOverScreen()).toBeNull();
+    expect(homePageArrival()).toBe("back");
+    expect(dispatch).not.toHaveBeenCalled();
+    pop(); // the report's own entry: now it closes
+    expect(dispatch).toHaveBeenCalledWith({ type: "CLOSE" });
+    push.mockRestore();
+  });
+
+  test("a page stacked on another over a screen goes back one at a time", () => {
+    status = "report";
+    nav.sync();
+    openHomePage("settings");
+    openHomePage("profile", { returnHere: true });
+    pop();
+    expect(currentPageOverScreen()).toBe("settings");
+    pop();
+    expect(currentPageOverScreen()).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  test("the top bar swaps one page over a screen for another in the same entry", () => {
+    const push = vi.spyOn(window.history, "pushState");
+    const replace = vi.spyOn(window.history, "replaceState");
+    status = "priming";
+    nav.sync();
+    openHomePage("settings");
+    openHomePage("profile");
+    expect(push).toHaveBeenCalledTimes(2); // the screen's entry and one for the pages
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(currentPageOverScreen()).toBe("profile");
+    pop();
+    expect(currentPageOverScreen()).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    push.mockRestore();
+    replace.mockRestore();
+  });
+
+  test("the top bar over a stack over a screen rewinds to the first entry and swaps it", () => {
+    const go = vi.spyOn(window.history, "go").mockImplementation(() => pop());
+    status = "report";
+    nav.sync();
+    openHomePage("settings");
+    openHomePage("profile", { returnHere: true });
+    openHomePage("settings");
+    expect(go).toHaveBeenCalledWith(-1);
+    expect(currentPageOverScreen()).toBe("settings");
+    pop();
+    expect(currentPageOverScreen()).toBeNull();
+    go.mockRestore();
+  });
+
+  test("an open sheet closes before the page over the screen", () => {
+    status = "report";
+    nav.sync();
+    openHomePage("memory");
+    const close = vi.fn();
+    const off = registerSheet(close);
+    pop();
+    expect(close).toHaveBeenCalled();
+    expect(currentPageOverScreen()).toBe("memory");
+    off();
+  });
+
+  test("a page goes when the screen under it changes: the mic is allowed while Settings is open", () => {
+    const go = vi.spyOn(window.history, "go").mockImplementation(() => pop());
+    status = "priming";
+    nav.sync();
+    openHomePage("settings");
+    status = "listening";
+    nav.sync();
+    expect(go).toHaveBeenCalledWith(-1);
+    expect(currentHomePage()).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    pop(); // the screen kept its entry
+    expect(dispatch).toHaveBeenCalledWith({ type: "BACK_PRESSED" });
+    go.mockRestore();
+  });
+
+  test("closing the screen under a page takes both entries, to the library", () => {
+    const go = vi.spyOn(window.history, "go").mockImplementation(() => pop());
+    openNewSession();
+    status = "report";
+    nav.sync();
+    openHomePage("settings");
+    status = "idle";
+    nav.sync();
+    expect(go).toHaveBeenCalledWith(-3); // the page, the report, the new session
+    expect(currentHomePage()).toBeNull();
+    expect(currentHomeView()).toBe("library");
+    expect(dispatch).not.toHaveBeenCalled();
+    go.mockRestore();
   });
 });

@@ -251,12 +251,12 @@ describe("LearnedCard (end of a report)", () => {
 });
 
 describe("from the report", () => {
-  test("See everything Rewise knows closes the report onto the memory page", async () => {
+  test("See everything Rewise knows opens the memory page, leaving the report open under it", async () => {
     const user = userEvent.setup();
     c.setMemory({ items: [note("a", { sessionIds: ["s-now"] })], learning: { "s-now": "done" } });
     mount(<LearnedCard sessionId="s-now" />);
     await user.click(screen.getByRole("button", { name: "See everything Rewise knows" }));
-    expect(c.calls.dispatch).toEqual([{ type: "CLOSE" }]);
+    expect(c.calls.dispatch).toEqual([]);
     expect(currentHomePage()).toBe("memory");
   });
 });
