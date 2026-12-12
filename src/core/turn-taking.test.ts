@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { EchoGuard, TURN_END_MS, isBargeIn, isFillerOnly, normWord, talkWords, turnEndDelay } from "./turn-taking";
+import { EchoGuard, TURN_END_MS, isBargeIn, isFillerOnly, isNoiseOnly, normWord, numberWords, talkWords, turnEndDelay } from "./turn-taking";
 
 describe("EchoGuard", () => {
   const reply = new EchoGuard([
@@ -114,5 +114,31 @@ describe("turnEndDelay", () => {
     expect(TURN_END_MS.question).toBeLessThan(TURN_END_MS.complete);
     expect(TURN_END_MS.complete).toBeLessThan(TURN_END_MS.short);
     expect(TURN_END_MS.short).toBeLessThan(TURN_END_MS.trailing);
+  });
+});
+
+describe("numbers and letters read aloud", () => {
+  test("numberWords says a number the way an English voice does", () => {
+    expect(numberWords("0")).toBe("zero");
+    expect(numberWords("7")).toBe("seven");
+    expect(numberWords("25")).toBe("twenty five");
+    expect(numberWords("100")).toBe("one hundred");
+    expect(numberWords("1200")).toBe("one thousand two hundred");
+    expect(numberWords("9.8")).toBe("nine point eight");
+  });
+
+  test("Rewise reading its own numbers and letters back never cuts it off", () => {
+    const guard = new EchoGuard(["Water boils at 100 degrees, and pure water has a pH of 7."]);
+    expect(guard.isEcho("hundred")).toBe(true);
+    expect(isBargeIn("water boils at one hundred degrees and pure water has a p h of seven", guard)).toBe(false);
+    expect(isBargeIn("c o two", new EchoGuard(["It needs carbon dioxide."]))).toBe(false);
+    expect(isBargeIn("but why 100", guard)).toBe(true); // the student's own words still count
+  });
+
+  test("isNoiseOnly: hesitation only; an affirmation is more than noise", () => {
+    expect(isNoiseOnly("umm")).toBe(true);
+    expect(isNoiseOnly("hmm uh")).toBe(true);
+    expect(isNoiseOnly("haan")).toBe(false);
+    expect(isNoiseOnly("okay")).toBe(false);
   });
 });

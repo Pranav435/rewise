@@ -1212,6 +1212,29 @@ describe("Talk it through (engine)", () => {
     await expect(h.controller.talk.listen({ events: none }).ready).rejects.toThrow("No microphone was found");
   });
 
+  it("a microphone that fails takes its speech stream and wake lock with it; wake locks are counted across listeners", async () => {
+    const h = setup();
+    await withSession(h);
+    const none = { onInterim: () => undefined, onSegment: () => undefined, onInterrupted: () => undefined, onRecovered: () => undefined };
+    const realCreate = h.deps.createCapture;
+    h.deps.createCapture = (options) => ({ ...realCreate(options), start: async () => { throw Object.assign(new Error("x"), { name: "NotAllowedError" }); } });
+    const failing = h.controller.talk.listen({ events: none });
+    await expect(failing.ready).rejects.toThrow();
+    await vi.waitFor(() => expect(h.speeches.at(-1)?.stopped).toBe(true));
+    expect(h.deps.wakeLock.release).toHaveBeenCalledTimes(1);
+
+    h.deps.createCapture = realCreate;
+    const release = h.deps.wakeLock.release as ReturnType<typeof vi.fn>;
+    release.mockClear();
+    const first = h.controller.talk.listen({ events: none });
+    const second = h.controller.talk.listen({ events: none }); // a quick Resume while the first is still closing
+    await first.stop();
+    expect(release).not.toHaveBeenCalled();
+    await second.stop();
+    await second.stop();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
   it("learns from the new things the student said, once, with the conversation and without hearing notes", async () => {
     const h = setup({ learn: async () => ({ observations: [{ kind: "words", text: 'You say "yaar" a lot.', sameAs: null }], outdated: [] }) });
     await withSession(h);

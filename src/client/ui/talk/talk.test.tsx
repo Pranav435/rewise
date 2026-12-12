@@ -134,6 +134,22 @@ describe("Talk it through sheet", () => {
     expect(within(dialog).getByText("Microphone off. Type below, or turn it back on.")).toBeInTheDocument();
   });
 
+  test("asking to hear it again is the student's, though the sheet has a Try again button", async () => {
+    const c = createFakeController();
+    c.tutorEvents = reply("Shuru karein?");
+    mountSheet(c);
+    await screen.findByRole("dialog", { name: "Talk it through" });
+    await waitFor(() => expect(c.calls.talkSaved.length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByText("Listening. Ask anything about this session.")).toBeInTheDocument());
+    act(() => {
+      c.talkEvents!.onInterim("try again");
+      c.talkEvents!.onInterim("");
+      c.talkEvents!.onSegment({ id: "a", seq: 0, text: "Try again?", startMs: 0, endMs: 0 });
+    });
+    await waitFor(() => expect(c.calls.talkTurns).toHaveLength(2), { timeout: 3000 });
+    expect(c.calls.talkTurns[1]?.turns.at(-1)?.text).toBe("Try again?");
+  });
+
   test("a blocked microphone says so, and typing still works", async () => {
     const user = userEvent.setup();
     const c = createFakeController();

@@ -182,6 +182,8 @@ function setup(options: { initial?: Conversation | null; micFails?: Error } = {}
         stopped: 0,
         setMuted(m: boolean) {
           listener.muted.push(m);
+          // As the engine does: muting clears what the recogniser held.
+          if (m) events.onInterim("");
         },
         getLevel: () => 0.5,
         async stop() {
@@ -316,10 +318,10 @@ describe("the student's turn", () => {
     expect(t.requests[1]!.turns.at(-1)!.text).toBe("what about the roots");
   });
 
-  test("fillers alone are not a turn, and words a screen reader read from the screen are not the student's", async () => {
+  test("hesitation alone is not a turn, nor the screen's labels read aloud; an affirmation is an answer", async () => {
     const t = setup();
     await opened(t);
-    t.say("umm haan");
+    t.say("umm");
     t.clock.advance(TURN_END_MS.short);
     t.say("Interrupt button");
     t.clock.advance(TURN_END_MS.short);
@@ -327,6 +329,21 @@ describe("the student's turn", () => {
     t.clock.advance(TURN_END_MS.short);
     expect(t.requests).toHaveLength(1);
     expect(t.c.getSnapshot().phase).toBe("listening");
+    // Rewise offered a choice and waits: "haan" is the answer.
+    t.say("haan");
+    t.clock.advance(TURN_END_MS.short);
+    expect(t.requests).toHaveLength(2);
+    expect(t.last().turns.at(-1)?.text).toBe("haan");
+  });
+
+  test("bare answers like yes, okay and sure each get a reply", async () => {
+    for (const answer of ["yes", "okay", "sure", "haan ji"]) {
+      const t = setup();
+      await opened(t);
+      t.say(answer);
+      t.clock.advance(TURN_END_MS.short);
+      expect(t.requests, answer).toHaveLength(2);
+    }
   });
 
   test("speaking again while Rewise is still thinking takes the turn back and asks once, with all of it", async () => {
@@ -429,6 +446,34 @@ describe("barge-in", () => {
     expect(t.voice.stops).toBe(stops + 1);
   });
 
+  test("a real cut-in after false alarms brings back the usual two words", async () => {
+    const t = await speaking();
+    for (let i = 0; i < 2; i++) {
+      t.ear().onInterim("what about roots");
+      t.ear().onInterim("");
+      t.clock.advance(TURN_END_MS.complete);
+    }
+    t.ear().onInterim("wait"); // a stop word always cuts in
+    t.ear().onInterim("");
+    t.ear().onSegment({ id: "w", seq: 0, text: "Wait, what about the roots then?", startMs: 0, endMs: 0 });
+    t.clock.advance(TURN_END_MS.question);
+    t.last().stream.reply("Roots take in water.", "They do not make food.");
+    await flush();
+    const stops = t.voice.stops;
+    t.ear().onInterim("what about");
+    expect(t.voice.stops).toBe(stops + 1);
+  });
+
+  test("listening noises said over Rewise, even as a whole turn, let it carry on", async () => {
+    const t = await speaking();
+    t.ear().onInterim("wait");
+    t.ear().onInterim("");
+    t.ear().onSegment({ id: "h", seq: 0, text: "haan okay", startMs: 0, endMs: 0 });
+    t.clock.advance(TURN_END_MS.short);
+    expect(t.c.getSnapshot().phase).toBe("speaking");
+    expect(t.requests).toHaveLength(2);
+  });
+
   test("Interrupt stops Rewise and keeps what it said; the echo of its last words is still ignored", async () => {
     const t = await speaking();
     t.c.interrupt();
@@ -492,10 +537,11 @@ describe("typing, muting and failures", () => {
     expect(t.requests).toHaveLength(2);
   });
 
-  test("muting tells the microphone, and what was said so far becomes the turn", async () => {
+  test("muting tells the microphone, and what was said so far, final or not, becomes the turn", async () => {
     const t = setup();
     await opened(t);
-    t.ear().onSegment({ id: "m", seq: 0, text: "what is ATP", startMs: 0, endMs: 0 });
+    t.ear().onSegment({ id: "m", seq: 0, text: "what is", startMs: 0, endMs: 0 });
+    t.ear().onInterim("ATP");
     t.c.setMuted(true);
     expect(t.listens[0]!.listener.muted.at(-1)).toBe(true);
     expect(t.requests.at(-1)!.turns.at(-1)!.text).toBe("what is ATP");
@@ -506,6 +552,44 @@ describe("typing, muting and failures", () => {
 });
 
 describe("pauses and closing", () => {
+  test("an interruption while Rewise is still opening: the opening is made once it recovers", async () => {
+    const t = setup();
+    t.c.start(null);
+    await flush();
+    t.ear().onInterrupted("page-hidden");
+    expect(t.requests[0]!.signal.aborted).toBe(true);
+    t.ear().onRecovered();
+    expect(t.requests).toHaveLength(2);
+    expect(t.requests[1]!.turns).toEqual([]);
+  });
+
+  test("a question taken back to be added to is never lost: a pause keeps it and asks it when listening comes back", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("Why is it green?");
+    t.clock.advance(TURN_END_MS.question);
+    t.say("and why not red"); // while Rewise thinks: the question comes back to be joined
+    t.ear().onInterrupted("page-hidden");
+    expect(roles(t.c).at(-1)).toBe("student: Why is it green? and why not red");
+    t.ear().onRecovered();
+    expect(t.last().turns.at(-1)?.text).toBe("Why is it green? and why not red");
+  });
+
+  test("closing mid-sentence keeps what the student had said, to be answered next time", async () => {
+    const t = setup();
+    await opened(t);
+    t.ear().onSegment({ id: "c", seq: 0, text: "one more doubt about", startMs: 0, endMs: 0 });
+    await t.c.close();
+    expect(t.saved.at(-1)!.turns.at(-1)).toMatchObject({ role: "student", text: "one more doubt about" });
+  });
+
+  test("a microphone that will not open is let go (its speech stream and wake lock with it)", async () => {
+    const t = setup({ micFails: new Error("blocked") });
+    t.c.start(null);
+    await flush();
+    expect(t.listens[0]!.listener.stopped).toBe(1);
+  });
+
   test("two quiet minutes pause listening (the microphone closes); Resume opens it again inside the tap", async () => {
     const t = setup();
     await opened(t);

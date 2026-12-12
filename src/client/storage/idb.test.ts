@@ -281,6 +281,23 @@ describe("memory store", () => {
     expect(await repo.getConversation("a")).toBeNull();
   });
 
+  it("how far memory has learned only ever moves forward, and marking it leaves the turns alone", async () => {
+    await repo.createSession(record("a"));
+    await repo.saveConversation({ ...conversation("a"), learnedUntil: 2 });
+    await repo.saveConversation(conversation("a")); // a save from the screen, from before it was marked
+    expect((await repo.getConversation("a"))?.learnedUntil).toBe(2);
+    const longer = { ...conversation("a"), turns: [...conversation("a").turns, { id: "t3", role: "student" as const, text: "More?", at: 3 }] };
+    await repo.saveConversation(longer);
+    await repo.markLearned("a", 1); // older than what it has: no change
+    expect((await repo.getConversation("a"))?.learnedUntil).toBe(2);
+    await repo.markLearned("a", 3);
+    const now = await repo.getConversation("a");
+    expect(now?.learnedUntil).toBe(3);
+    expect(now?.turns).toHaveLength(3);
+    await repo.markLearned("missing", 5); // no conversation: nothing to mark
+    expect(await repo.getConversation("missing")).toBeNull();
+  });
+
   it("refuses to save a conversation that breaks the contract, and does not trust a stored one that does", async () => {
     await repo.createSession(record("a"));
     await expect(repo.saveConversation({ ...conversation("a"), turns: [{ id: "x", role: "student", text: "", at: 1 }] })).rejects.toThrow();

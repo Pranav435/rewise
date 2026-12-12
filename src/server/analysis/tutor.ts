@@ -184,12 +184,15 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
         const split = new SentenceStream();
         const plain = new PlainTextFilter();
         try {
+          // Once a sentence would go past the limit, nothing after it is said either: never a short one after a long one
+          // that was dropped.
+          const take = (sentences: string[]): boolean => sentences.every((s) => add(s));
           let open = true;
           for await (const raw of deps.llm.streamText(llmRequest, internal.signal)) {
-            for (const s of split.push(plain.push(raw))) if (!add(s)) open = false;
+            open = take(split.push(plain.push(raw)));
             if (!open) break; // long enough: stop reading the model
           }
-          if (open) for (const s of [...split.push(plain.flush()), ...split.flush()]) if (!add(s)) break;
+          if (open) take([...split.push(plain.flush()), ...split.flush()]);
           return;
         } catch (error) {
           const again = attempt === 0 && ready.length === 0 && !internal.signal.aborted && error instanceof LlmError && error.retryable;

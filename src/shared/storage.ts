@@ -129,6 +129,11 @@ export interface LibraryRepository {
 export interface TalkRepository {
   /** The session's conversation, or null when there is none (or the stored copy is unreadable). */
   getConversation(sessionId: string): Promise<Conversation | null>;
-  /** Replaces the session's conversation. Does nothing when the session itself is gone. */
+  /**
+   * Replaces the session's conversation, in one transaction that keeps the larger `learnedUntil` of the stored copy and
+   * this one (learning marks it while the screen saves). Does nothing when the session itself is gone.
+   */
   saveConversation(conversation: Conversation): Promise<void>;
+  /** Memory has learned from the student's turns up to `until` (a turn's time): one transaction, turns untouched. */
+  markLearned(sessionId: string, until: number): Promise<void>;
 }

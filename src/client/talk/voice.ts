@@ -84,12 +84,25 @@ interface Item {
   index: number;
   sentence: SpokenSentence;
   mode: Mode;
-  /** The neural clip, started as soon as the sentence is queued. */
+  /** The neural voice for it (mode "neural"). */
+  speaker?: NeuralSpeaker;
+  /** Its clip, made when it is one of the next CLIPS_AHEAD to play (never the whole reply at once). */
   clip?: Promise<Blob>;
 }
 
-/** iOS does not always fire `end` for an utterance: past this the next sentence starts anyway. */
-const phoneWatchdogMs = (text: string): number => 4000 + text.length * 120;
+/**
+ * Clips made ahead of the one playing. The voice makes clips one at a time and cannot drop one it has started, so a
+ * reply the student cuts off must not leave a long queue in front of the next reply's first sentence.
+ */
+const CLIPS_AHEAD = 2;
+/** A clip not made in this long (a reloading or stuck voice) is said by the phone's voice instead. */
+export const CLIP_TIMEOUT_MS = 8000;
+
+/**
+ * iOS does not always fire `end` for an utterance, nor an audio element its `ended` when the system pauses it: past
+ * this the next sentence starts anyway.
+ */
+const watchdogMs = (text: string): number => 4000 + text.length * 120;
 
 const LATIN = /\p{Script=Latin}/u;
 
@@ -128,6 +141,8 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
   let url: string | null = null;
   let chiming = false;
   let watchdog: unknown = null;
+  /** Holds the utterance being spoken: Chrome drops `end` for one that nothing refers to. */
+  const held: { utterance: UtteranceLike | null } = { utterance: null };
   let disposed = false;
   let events: TutorVoiceEvents | null = null;
   const listeners = new Set<() => void>();
@@ -186,12 +201,35 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
     return "neural";
   }
 
-  function finish(item: Item, gen: number): void {
-    if (gen !== generation || playing !== item) return;
+  const clearWatchdog = () => {
     if (watchdog) o.clearTimeout(watchdog);
     watchdog = null;
+  };
+
+  function finish(item: Item, gen: number): void {
+    if (gen !== generation || playing !== item) return;
+    clearWatchdog();
+    held.utterance = null;
     playing = null;
     pump();
+  }
+
+  /** The sentence playing goes to the phone's voice (its clip failed, timed out or was refused). */
+  function toPhone(item: Item, gen: number): void {
+    if (gen !== generation || playing !== item) return;
+    clearWatchdog();
+    const next: Item = { ...item, mode: "phone" };
+    playing = next;
+    playPhone(next, gen);
+  }
+
+  /** Starts the clip of each of the next CLIPS_AHEAD sentences that has none yet. */
+  function makeClips(): void {
+    for (const item of queue.slice(0, CLIPS_AHEAD)) {
+      if (item.mode !== "neural" || item.clip || !item.speaker) continue;
+      item.clip = item.speaker.speak(item.sentence.speech);
+      item.clip.catch(() => undefined);
+    }
   }
 
   function playPhone(item: Item, gen: number): void {
@@ -203,7 +241,8 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
     u.rate = 1;
     u.onend = () => finish(item, gen);
     u.onerror = () => finish(item, gen);
-    watchdog = o.setTimeout(() => finish(item, gen), phoneWatchdogMs(item.sentence.text));
+    held.utterance = u;
+    watchdog = o.setTimeout(() => finish(item, gen), watchdogMs(item.sentence.text));
     try {
       o.phone.synth.speak(u);
     } catch {
@@ -216,10 +255,15 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
 
   function playNeural(item: Item, gen: number): void {
     const audio = o.audio;
-    if (!audio || !item.clip) return playPhone({ ...item, mode: "phone" }, gen);
+    if (!audio || !item.speaker) return toPhone(item, gen);
+    item.clip ??= item.speaker.speak(item.sentence.speech);
+    item.clip.catch(() => undefined);
+    // A clip that does not come (the voice reloading after an idle stop, or stuck) is said by the phone's voice.
+    watchdog = o.setTimeout(() => toPhone(item, gen), CLIP_TIMEOUT_MS);
     item.clip.then(
       (blob) => {
         if (gen !== generation || playing !== item) return;
+        clearWatchdog();
         // A chime still sounding is cut: its `ended` never comes, and this clip's must not be taken for it.
         chiming = false;
         if (url) o.revokeUrl(url);
@@ -227,22 +271,15 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
         audio.src = url;
         safePlay(audio).then(
           () => {
-            if (gen === generation && playing === item) events?.onStart(item.index);
+            if (gen !== generation || playing !== item) return;
+            watchdog = o.setTimeout(() => finish(item, gen), watchdogMs(item.sentence.text));
+            events?.onStart(item.index);
           },
-          () => {
-            // Refused (no longer unlocked) or no clip: the phone's voice says it instead.
-            if (gen === generation && playing === item) {
-              playing = { ...item, mode: "phone" };
-              playPhone(playing, gen);
-            }
-          },
+          // Refused (no longer unlocked): the phone's voice says it instead.
+          () => toPhone(item, gen),
         );
       },
-      () => {
-        if (gen !== generation || playing !== item) return;
-        playing = { ...item, mode: "phone" };
-        playPhone(playing, gen);
-      },
+      () => toPhone(item, gen),
     );
   }
 
@@ -254,6 +291,7 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
       return;
     }
     playing = item;
+    makeClips();
     const gen = generation;
     if (item.mode === "neural") playNeural(item, gen);
     else if (item.mode === "phone") playPhone(item, gen);
@@ -272,11 +310,7 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
     if (playing?.mode === "neural" && o.audio?.ended) finish(playing, generation);
   };
   const onError = () => {
-    if (playing?.mode === "neural") {
-      const item = playing;
-      playing = { ...item, mode: "phone" };
-      playPhone(playing, generation);
-    }
+    if (playing?.mode === "neural" && !chiming) toPhone(playing, generation);
   };
   o.audio?.addEventListener("ended", onEnded);
   o.audio?.addEventListener("error", onError);
@@ -290,10 +324,11 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
     replyMode = null;
     const was = playing;
     playing = null;
-    if (watchdog) o.clearTimeout(watchdog);
-    watchdog = null;
-    if (was?.mode === "neural" || chiming) o.audio?.pause();
-    chiming = false;
+    held.utterance = null;
+    clearWatchdog();
+    // The "heard you" chime is left to finish (it is a fraction of a second): stop() comes right after it, as Rewise
+    // starts thinking, and would otherwise silence it every time.
+    if (was?.mode === "neural") o.audio?.pause();
     if (was?.mode === "phone") o.phone?.synth.cancel();
   }
 
@@ -316,12 +351,9 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
       if (replyMode === null) replyMode = neuralFor(lang) ? "neural" : o.phone ? "phone" : "none";
       const mode = modeFor(replyMode, sentence);
       const speaker = mode === "neural" ? neuralFor(lang) : null;
-      const item: Item = { index: nextIndex++, sentence, mode };
-      if (speaker) {
-        item.clip = speaker.speak(sentence.speech);
-        item.clip.catch(() => undefined);
-      }
+      const item: Item = { index: nextIndex++, sentence, mode, ...(speaker ? { speaker } : {}) };
       queue.push(item);
+      makeClips();
       pump();
     },
 

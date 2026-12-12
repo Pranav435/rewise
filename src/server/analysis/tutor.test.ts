@@ -270,6 +270,16 @@ describe("streamTutorTurn", () => {
     expect(events.at(-1)).toEqual({ type: "done" });
   });
 
+  test("once a sentence would pass the limit, a shorter one after it is not said either", async () => {
+    // Each under the 220 characters a spoken sentence may have, so the cap meets them whole: 100 + 100 words is over it.
+    const a = `${Array.from({ length: 100 }, () => "a").join(" ")}.`;
+    const b = `${Array.from({ length: 100 }, () => "b").join(" ")}.`;
+    expect(100 + 100).toBeGreaterThan(TALK_MAX_REPLY_WORDS);
+    const model = llm({ chunks: [`${a} ${b} Short one. `] });
+    const said = sentences(await collect(streamTutorTurn(request(), { llm: model, retryDelayMs: 0 })));
+    expect(said.map((e) => e.text)).toEqual([a]);
+  });
+
   test("a failure before anything was said is retried once", async () => {
     const model = llm({ failBefore: (n) => (n === 0 ? new LlmError("busy", true) : null), chunks: ["Okay. "] });
     const events = await collect(streamTutorTurn(request(), { llm: model, retryDelayMs: 0 }));

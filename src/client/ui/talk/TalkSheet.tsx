@@ -48,10 +48,9 @@ const NO_VOICE = "Your browser can't speak, so Rewise's answers appear here to r
 const HEADPHONES = "Headphones help: then Rewise hears only you.";
 
 /**
- * What a screen reader may read aloud from this sheet on its own: its title, its controls, the one-word states and
- * the error it announces. Heard back through the open microphone, a turn made only of these is not the student's.
- * Longer lines stay out: they are full of everyday words ("is", "it", "this"), and a short question made of them
- * ("is it on?") must still get through.
+ * What a screen reader may read aloud from this sheet on its own: its title, its controls and the one-word states.
+ * Heard back through the open microphone, a turn made only of these is not the student's. Longer lines, and labels
+ * made of everyday words ("Try again"), stay out: a short turn made of them ("again", "is it on?") is the student's.
  */
 const SCREEN_WORDS: readonly string[] = [
   TITLE,
@@ -65,9 +64,7 @@ const SCREEN_WORDS: readonly string[] = [
   "Send",
   "End conversation",
   "Close",
-  "Try again",
   "Your conversation",
-  "Rewise couldn't answer just now. Try again.",
 ];
 
 function phaseLine(s: TalkSnapshot): string {

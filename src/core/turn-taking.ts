@@ -22,6 +22,33 @@ export function talkWords(text: string): string[] {
   return text.split(/\s+/).map(normWord).filter(Boolean);
 }
 
+
+const ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+
+/** A number as an English voice says it: "25" → "twenty five", "9.8" → "nine point eight", "1200" → "one thousand two hundred". */
+export function numberWords(digits: string): string {
+  const [whole = "", fraction] = digits.split(".");
+  const under1000 = (n: number): string[] => {
+    const out: string[] = [];
+    if (n >= 100) out.push(ONES[Math.floor(n / 100)]!, "hundred");
+    const rest = n % 100;
+    if (rest >= 20) out.push(TENS[Math.floor(rest / 10)]!, ...(rest % 10 ? [ONES[rest % 10]!] : []));
+    else if (rest > 0 || out.length === 0) out.push(ONES[rest]!);
+    return out;
+  };
+  const n = Number(whole);
+  let words: string[];
+  if (!Number.isFinite(n) || whole.length > 9) words = [...whole].map((d) => ONES[Number(d)]!);
+  else if (n >= 1000) words = [...under1000(Math.floor(n / 1000)), "thousand", ...(n % 1000 ? under1000(n % 1000) : [])];
+  else words = under1000(n);
+  return [...words, ...(fraction ? ["point", ...[...fraction].map((d) => ONES[Number(d)]!)] : [])].join(" ");
+}
+
+/** Words that say a number, digits, and single Latin letters (a voice spelling "CO2" as "C O two"). */
+const NUMBER_WORDS: ReadonlySet<string> = new Set([...ONES, ...TENS.filter((t) => t !== "_"), "hundred", "thousand", "lakh", "crore", "point"]);
+const notCounted = (w: string): boolean => NUMBER_WORDS.has(w) || /\d/.test(w) || /^\p{Script=Latin}$/u.test(w);
+
 /** Levenshtein distance, giving up (returning max + 1) once it is past `max`. */
 function distance(a: string, b: string, max: number): number {
   if (Math.abs(a.length - b.length) > max) return max + 1;
@@ -53,7 +80,9 @@ export class EchoGuard {
   }
 
   add(text: string): void {
-    for (const w of talkWords(text)) {
+    // A voice says "25" as "twenty five" and "9.8" as "nine point eight": those words come back too.
+    const spoken = (text.match(/\d+(?:\.\d+)?/g) ?? []).map(numberWords).join(" ");
+    for (const w of talkWords(`${text} ${spoken}`)) {
       if (this.exact.has(w)) continue;
       this.exact.add(w);
       const bucket = this.byLength.get(w.length) ?? new Set<string>();
@@ -135,8 +164,9 @@ export const STOP_WORDS: ReadonlySet<string> = new Set(
 );
 
 /**
- * Listening noises and fillers: said while someone else talks, they mean "go on", not "my turn". They never count
- * towards cutting in, and a turn made only of them is not a turn.
+ * Listening noises, fillers and affirmations: said while someone else talks, they mean "go on", not "my turn". They
+ * never count towards cutting in. Said when Rewise is waiting, an affirmation ("haan", "okay") is an answer; only the
+ * noises (NOISE) are never a turn.
  */
 export const BACKCHANNEL: ReadonlySet<string> = new Set(
   `hmm hm mm mmm mhm mmhmm uh uhh um umm erm ah aah oh ooh huh okay ok k yes yeah ya yah yup yep right sure alright
@@ -152,24 +182,35 @@ haan han haa haanji hanji ji accha acha achha achcha theek thik sahi
     .filter(Boolean),
 );
 
+/** Sounds that are never a turn on their own, whenever they come: hesitation, not an answer. */
+export const NOISE: ReadonlySet<string> = new Set(
+  "hmm hm mm mmm mhm mmhmm uh uhh um umm erm ah aah oh ooh huh हम्म ம்ம்".split(" ").map(normWord).filter(Boolean),
+);
+
 /**
  * True when what was heard while Rewise speaks is the student cutting in: a stop word, or at least `threshold` words
- * that are neither echo nor listening noises, and enough of what was heard (a third) that they are not a few slips in
- * a long stretch of echo. Four such words are enough on their own.
+ * that are neither echo nor listening noises (nor numbers or single letters, which a voice reads out differently from
+ * how they are written), and enough of what was heard (a third) that they are not a few slips in a long stretch of
+ * echo. Four such words are enough on their own.
  */
 export function isBargeIn(heard: string, guard: EchoGuard, threshold = 2): boolean {
   const all = talkWords(heard);
   if (all.length === 0) return false;
   const fresh = all.filter((w) => !guard.isEcho(w));
   if (fresh.some((w) => STOP_WORDS.has(w))) return true;
-  const meaningful = fresh.filter((w) => !BACKCHANNEL.has(w));
+  const meaningful = fresh.filter((w) => !BACKCHANNEL.has(w) && !notCounted(w));
   if (meaningful.length >= threshold + 2) return true;
   return meaningful.length >= threshold && meaningful.length / all.length >= 0.3;
 }
 
-/** True when a heard or typed turn has nothing in it but listening noises and fillers (or nothing at all). */
+/** True when a heard turn has nothing in it but listening noises, fillers and affirmations (or nothing at all). */
 export function isFillerOnly(text: string): boolean {
   return talkWords(text).every((w) => BACKCHANNEL.has(w));
+}
+
+/** True when a heard turn is only hesitation ("umm", "hmm"): never a turn, even when Rewise is waiting. */
+export function isNoiseOnly(text: string): boolean {
+  return talkWords(text).every((w) => NOISE.has(w));
 }
 
 /**

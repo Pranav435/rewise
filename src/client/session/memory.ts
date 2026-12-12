@@ -273,9 +273,8 @@ export function createMemoryEngine(deps: MemoryDeps): MemoryEngine {
         return true;
       });
       if (!kept) return;
-      // Re-read before marking: the conversation may have grown while the call was out.
-      const latest = await talk.getConversation(sessionId).catch(() => null);
-      if (latest) await talk.saveConversation({ ...latest, learnedUntil: Math.max(latest.learnedUntil ?? 0, until) });
+      // Marked in one transaction that leaves the turns alone: the conversation may have grown while the call was out.
+      await talk.markLearned(sessionId, until);
     } catch (e) {
       deps.log("learning from a conversation failed", e);
     } finally {

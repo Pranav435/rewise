@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { UtteranceLike, VoiceLike } from "../audio/recap-player";
 import type { NeuralSpeaker, NeuralVoices, VoiceDownload } from "../audio/piper/client";
-import { createTutorVoice, type TalkAudio } from "./voice";
+import { CLIP_TIMEOUT_MS, createTutorVoice, type TalkAudio } from "./voice";
 
 function fakeAudio() {
   const listeners = new Map<string, Set<() => void>>();
@@ -56,7 +56,7 @@ function fakeSynth(voices: VoiceLike[] = [{ lang: "en-IN", name: "Rishi" }, { la
   return { synth: s, createUtterance };
 }
 
-function fakeNeural(langs: string[]) {
+function fakeNeural(langs: string[], options: { stuck?: boolean } = {}) {
   const pending = new Map<string, { resolve: (s: NeuralSpeaker) => void; reject: (e: Error) => void; progress?: (p: VoiceDownload) => void }>();
   const made: string[] = [];
   const voices: NeuralVoices & { finish(lang: string): void; fail(lang: string): void; progress(lang: string, p: VoiceDownload): void; made: string[] } = {
@@ -69,9 +69,9 @@ function fakeNeural(langs: string[]) {
     finish(lang) {
       pending.get(lang)?.resolve({
         lang,
-        speak: async (text) => {
+        speak: (text) => {
           made.push(text);
-          return new Blob([text]);
+          return options.stuck ? new Promise<Blob>(() => undefined) : Promise.resolve(new Blob([text]));
         },
       });
     },
@@ -113,6 +113,16 @@ function setup(options: { neural?: ReturnType<typeof fakeNeural> | null; phone?:
 }
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** A voice with the neural voice for `lang` loaded and ready. */
+async function neuralReady(lang = "en", options: { stuck?: boolean } = {}) {
+  const neural = fakeNeural([lang], options);
+  const t = setup({ neural });
+  t.voice.use(lang);
+  neural.finish(lang);
+  await flush();
+  return { ...t, neural };
+}
 const s = (text: string, speech = text) => ({ text, speech });
 
 describe("the phone's voice", () => {
@@ -243,4 +253,53 @@ test("with no voice at all, each sentence counts as said (it is on screen) and t
   t.runTimers();
   t.runTimers();
   expect(t.log).toEqual(["start 0", "start 1", "drain"]);
+});
+
+describe("review fixes", () => {
+  test("stopping as Rewise starts thinking leaves the 'heard you' chime playing", async () => {
+    const t = await neuralReady();
+    t.voice.chime();
+    const pauses = t.audio.pauses;
+    t.voice.stop();
+    expect(t.audio.pauses).toBe(pauses);
+  });
+
+  test("clips are made only two ahead of the one playing, so a cut-off reply leaves little in the way", async () => {
+    const t = await neuralReady();
+    for (const x of ["One.", "Two.", "Three.", "Four.", "Five."]) t.voice.say(s(x));
+    await flush();
+    expect(t.neural.made).toEqual(["One.", "Two.", "Three."]);
+    t.audio.end();
+    await flush();
+    expect(t.neural.made).toEqual(["One.", "Two.", "Three.", "Four."]);
+    t.voice.stop();
+    t.voice.say(s("New reply."));
+    await flush();
+    expect(t.neural.made.at(-1)).toBe("New reply.");
+  });
+
+  test("a clip that never comes is said by the phone's voice; so is one whose playback never ends", async () => {
+    const stuck = await neuralReady("en", { stuck: true });
+    stuck.voice.say(s("Hello."));
+    await flush();
+    expect(stuck.phone!.synth.spoken).toHaveLength(0);
+    stuck.runTimers(CLIP_TIMEOUT_MS);
+    expect(stuck.phone!.synth.spoken.map((u) => u.text)).toEqual(["Hello."]);
+
+    const silent = await neuralReady();
+    silent.voice.say(s("One."));
+    silent.voice.say(s("Two."));
+    await flush();
+    expect(silent.log).toEqual(["start 0"]);
+    silent.runTimers(); // "ended" never fired: the watchdog moves on
+    await flush();
+    expect(silent.log).toEqual(["start 0", "start 1"]);
+  });
+
+  test("a sentence the neural voice cannot take falls to the phone's voice and the reply still drains", async () => {
+    const t = await neuralReady("hi");
+    t.voice.say(s("Chlorophyll light leta hai.", "Chlorophyll light leta hai.")); // Latin letters: phone voice
+    t.phone!.synth.spoken[0]!.onend!();
+    expect(t.log).toEqual(["start 0", "drain"]);
+  });
 });

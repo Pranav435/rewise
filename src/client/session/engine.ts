@@ -201,7 +201,13 @@ function runOnlyTalk(repo: StudyRepository): TalkRepository {
   return {
     getConversation: async (id) => kept.get(id) ?? null,
     async saveConversation(conversation) {
-      if (await repo.getSession(conversation.sessionId).catch(() => null)) kept.set(conversation.sessionId, conversation);
+      if (!(await repo.getSession(conversation.sessionId).catch(() => null))) return;
+      const learnedUntil = Math.max(kept.get(conversation.sessionId)?.learnedUntil ?? 0, conversation.learnedUntil ?? 0);
+      kept.set(conversation.sessionId, { ...conversation, ...(learnedUntil > 0 ? { learnedUntil } : {}) });
+    },
+    async markLearned(sessionId, until) {
+      const c = kept.get(sessionId);
+      if (c && until > (c.learnedUntil ?? 0)) kept.set(sessionId, { ...c, learnedUntil: until });
     },
   };
 }
@@ -1155,6 +1161,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
     }
   }
 
+  /**
+   * Conversations holding the screen awake, counted: a listener stopped after a pause can take seconds to close (the
+   * speech stream's last words), and must not release the lock a new one, opened by a quick Resume, has just taken.
+   */
+  let talkWakeHolds = 0;
+  const holdWake = (): void => {
+    if (talkWakeHolds++ === 0) void deps.wakeLock.acquire().catch(() => undefined);
+  };
+  const dropWake = (): void => {
+    if (talkWakeHolds > 0 && --talkWakeHolds === 0) void deps.wakeLock.release().catch(() => undefined);
+  };
+
   function talkListen(options: TalkListenOptions): TalkListener {
     let muted = false;
     let stopped = false;
@@ -1179,7 +1197,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     });
     // Started now, inside the caller's call stack: with the tap's prepared audio, or inside a tap (iOS).
     const opened = cap.start();
-    void deps.wakeLock.acquire().catch(() => undefined);
+    holdWake();
     void provider
       .start({
         sessionId: `talk-${deps.randomId()}`,
@@ -1203,8 +1221,17 @@ export function createSessionController(deps: EngineDeps): EngineController {
         },
         (e: unknown) => deps.log("talk speech failed to start", e),
       );
+    const stop = async (): Promise<void> => {
+      if (stopped) return;
+      stopped = true;
+      early.length = 0;
+      dropWake();
+      await Promise.allSettled([cap.stop(), provider.stop()]);
+    };
     const ready = opened.catch((e: unknown) => {
       deps.log("talk microphone failed", e);
+      // Nothing to listen with: the speech stream and the wake lock go now, whatever the caller does.
+      void stop();
       throw new Error(micMessage(e));
     });
     ready.catch(() => undefined);
@@ -1218,13 +1245,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
         }
       },
       getLevel: () => (live() ? cap.getLevel() : 0),
-      async stop() {
-        if (stopped) return;
-        stopped = true;
-        early.length = 0;
-        await Promise.allSettled([cap.stop(), provider.stop()]);
-        void deps.wakeLock.release().catch(() => undefined);
-      },
+      stop,
     };
   }
 
@@ -1236,13 +1257,9 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
     async save(conversation) {
       if (isSampleId(conversation.sessionId) || deleted.has(conversation.sessionId)) return;
-      // Learning marks how far it has read on the stored copy; a save from the screen must not take that back.
-      const stored = await talkRepo.getConversation(conversation.sessionId).catch(() => null);
-      const learnedUntil = Math.max(stored?.learnedUntil ?? 0, conversation.learnedUntil ?? 0);
-      const next: Conversation = { ...conversation, owner, turns: keepNewestTurns(conversation.turns) };
-      if (learnedUntil > 0) next.learnedUntil = learnedUntil;
-      else delete next.learnedUntil;
-      await talkRepo.saveConversation(next);
+      // The repository keeps the larger learnedUntil in the same transaction: a save from the screen never takes back
+      // how far memory has learned.
+      await talkRepo.saveConversation({ ...conversation, owner, turns: keepNewestTurns(conversation.turns) });
     },
     turn: talkTurn,
     listen: talkListen,

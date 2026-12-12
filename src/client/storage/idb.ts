@@ -321,16 +321,30 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
     },
 
     async saveConversation(conversation) {
+      const next = ConversationSchema.parse(conversation);
       const d = await db();
       const tx = d.transaction(["sessions", "conversations"], "readwrite");
       // Only beside its session: a conversation saved after its session was deleted would never be deleted itself.
-      const session = await wrap(tx.objectStore("sessions").get(conversation.sessionId));
+      const session = await wrap(tx.objectStore("sessions").get(next.sessionId));
       if (session === undefined) {
         tx.abort();
         await done(tx).catch(() => undefined);
         return;
       }
-      tx.objectStore("conversations").put(ConversationSchema.parse(conversation));
+      const stored = ConversationSchema.safeParse(await wrap(tx.objectStore("conversations").get(next.sessionId)));
+      const learnedUntil = Math.max(stored.success ? (stored.data.learnedUntil ?? 0) : 0, next.learnedUntil ?? 0);
+      if (learnedUntil > 0) next.learnedUntil = learnedUntil;
+      tx.objectStore("conversations").put(next);
+      await done(tx);
+    },
+
+    async markLearned(sessionId, until) {
+      const d = await db();
+      const tx = d.transaction("conversations", "readwrite");
+      const stored = ConversationSchema.safeParse(await wrap(tx.objectStore("conversations").get(sessionId)));
+      if (stored.success && until > (stored.data.learnedUntil ?? 0)) {
+        tx.objectStore("conversations").put({ ...stored.data, learnedUntil: until });
+      }
       await done(tx);
     },
   };

@@ -25,7 +25,7 @@ import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import type { Conversation, TalkTurn } from "@shared/talk";
 import { languageProfile } from "../../core/language";
-import { BACKCHANNEL, EchoGuard, isBargeIn, isFillerOnly, talkWords, turnEndDelay } from "../../core/turn-taking";
+import { BACKCHANNEL, EchoGuard, isBargeIn, isFillerOnly, isNoiseOnly, talkWords, turnEndDelay } from "../../core/turn-taking";
 import type { SpokenSentence, TutorVoice } from "./voice";
 
 export type TalkPhase =
@@ -324,12 +324,17 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       if (closed || pausedFor) return;
       if (!admit(segment.text)) return;
       const text = heard(segment.text);
+      const hadLive = live !== "";
       live = "";
       if (text) {
         pending = { text: join(pending.text, text), segments: [...pending.segments, { ...segment, text }] };
         hearing();
+        scheduleEnd();
+      } else if (hadLive || suspended || !cancelEnd) {
+        // Nothing of the student's in it: the turn's end is not put off (screen labels read aloud, an echo), only
+        // made sure of.
+        scheduleEnd();
       }
-      scheduleEnd();
       emit();
     },
 
@@ -349,14 +354,18 @@ export function createConversation(deps: ConversationDeps): ConversationControll
 
   // ------------------------------------------------------------------ turns
 
-  /** The student's turn is over: a real one is answered; one with nothing in it lets a stopped reply carry on. */
+  /**
+   * The student's turn is over. While Rewise was stopped by it, only real words make it a turn ("haan" said over
+   * Rewise means "go on", and it carries on). Otherwise Rewise was waiting, so an affirmation is an answer ("haan" to
+   * "shall we start with chlorophyll?"); only hesitation ("umm") is not.
+   */
   function endTurn(): void {
     clearEnd();
     const text = clip(pending.text);
     const segments = pending.segments;
     pending = EMPTY_PENDING;
     live = "";
-    if (!text || isFillerOnly(text)) {
+    if (!text || (suspended ? isFillerOnly(text) : isNoiseOnly(text))) {
       if (suspended) carryOn();
       else if (phase === "hearing") toListening();
       emit();
@@ -365,6 +374,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     if (suspended) {
       keepCutOff(suspended);
       suspended = null;
+      falseAlarms = 0; // a real cut-in: back to the usual two words
     }
     const measured = segments.length ? languageProfile(segments) : null;
     addTurn({ role: "student", text, ...(measured && measured.words > 0 ? { language: measured } : {}) });
@@ -536,6 +546,8 @@ export function createConversation(deps: ConversationDeps): ConversationControll
         emit();
       },
       (e: unknown) => {
+        // The speech stream and the wake lock were started with it: let them go too.
+        void l.stop();
         if (closed || listener !== l) return;
         listener = null;
         micError = e instanceof Error && e.message ? e.message : "The microphone didn't start. You can still type your questions.";
@@ -553,8 +565,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     clearEnd();
     clearIdle();
     silence();
-    live = "";
-    pending = EMPTY_PENDING;
+    keepUnfinished();
     if (why !== "interrupted") {
       const l = listener;
       listener = null;
@@ -565,12 +576,31 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     emit();
   }
 
-  /** Back from a pause: a question left unanswered (Rewise was cut off while thinking) is asked again. */
+  /**
+   * Back from a pause: a question left unanswered (Rewise was cut off while thinking) is asked again, and an opening
+   * that never came is made.
+   */
   function afterPause(): void {
     phase = "listening";
-    if (turns.at(-1)?.role === "student") ask();
+    const last = turns.at(-1);
+    if (!last || last.role === "student") ask();
     else toListening();
     emit();
+  }
+
+  /**
+   * What the student had said but not yet finished, kept as their turn when the conversation pauses or closes: it may
+   * be a question they had already asked and were adding to (takeBack), which must not vanish. It is answered when
+   * listening resumes, or when the conversation is opened again.
+   */
+  function keepUnfinished(): void {
+    const text = clip(join(pending.text, live));
+    const segments = pending.segments;
+    pending = EMPTY_PENDING;
+    live = "";
+    if (!text || isNoiseOnly(text)) return;
+    const measured = segments.length ? languageProfile(segments) : null;
+    addTurn({ role: "student", text, ...(measured && measured.words > 0 ? { language: measured } : {}) });
   }
 
   // ------------------------------------------------------------------ controller
@@ -615,13 +645,16 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     setMuted(next) {
       if (closed || muted === next) return;
       muted = next;
-      listener?.setMuted(next);
       if (next) {
-        // What they had said so far is their turn.
+        // What they had said so far is their turn: taken before the microphone is told, which clears what it held.
         if (live) pending = { text: join(pending.text, live), segments: pending.segments };
         live = "";
+        listener?.setMuted(true);
         if (pending.text) endTurn();
-      } else if (phase === "listening") {
+      } else {
+        listener?.setMuted(false);
+      }
+      if (!next && phase === "listening") {
         listeningSince = deps.now();
         toListening();
       }
@@ -649,8 +682,10 @@ export function createConversation(deps: ConversationDeps): ConversationControll
 
     async close() {
       if (closed) return;
-      // A reply being said is kept as far as it went; one not started yet is dropped (its question stays, unanswered).
+      // A reply being said is kept as far as it went; one not started yet is dropped (its question stays, unanswered,
+      // and is answered when the conversation is opened again). Unfinished words are kept as the student's turn.
       silence();
+      keepUnfinished();
       closed = true;
       clearEnd();
       clearIdle();
