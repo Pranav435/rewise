@@ -104,7 +104,7 @@ describe("POST /api/speech/token", () => {
     expect(seen!.body).toEqual({ ttl_seconds: 120 });
   });
 
-  it("listens for the student's languages: English or Hindi alone has its own model; anything else, the code-switching one", async () => {
+  it("listens for the student's languages, always with the code-switching model, so a switch partway is understood", async () => {
     const app = createApp({ now: () => 1_000_000, log: () => undefined, fetch: async () => json({ access_token: "jwt", expires_in: 120 }) });
     const urlFor = async (query: string) =>
       new URL(SpeechTokenResponseSchema.parse(await (await post(app, `/api/speech/token${query}`, {}, { DEEPGRAM_API_KEY: "k" })).json()).url);
@@ -112,8 +112,9 @@ describe("POST /api/speech/token", () => {
       const url = await urlFor(query);
       return [url.searchParams.get("language"), url.searchParams.getAll("language_hint")];
     };
-    expect(await listen("?langs=en")).toEqual(["en", []]);
-    expect(await listen("?langs=hi")).toEqual(["hi", []]);
+    // English alone also expects Hindi, the language most students switch into (owner, 2026-12-12).
+    expect(await listen("?langs=en")).toEqual(["multi", ["en", "hi"]]);
+    expect(await listen("?langs=hi")).toEqual(["multi", ["en", "hi"]]);
     // One Indian language, or several: the code-switching model, expecting them and English, students mixing it in.
     for (const lang of ["bn", "mr", "gu", "ta", "te", "kn"]) expect(await listen(`?langs=${lang}`), lang).toEqual(["multi", ["en", lang]]);
     expect(await listen("?langs=ta,hi")).toEqual(["multi", ["en", "hi", "ta"]]);

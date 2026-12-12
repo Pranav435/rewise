@@ -286,6 +286,11 @@ export const TutorRequestSchema = z.object({
   language: LanguageProfileSchema.optional(),
   /** The language mix of what the student has said in this conversation, measured on the phone. */
   talkLanguage: LanguageProfileSchema.optional(),
+  /**
+   * The mix of their newest turn alone, measured on the phone from the recogniser's word tags: when they switch
+   * language partway, the reply follows. Absent (an older phone): read from the newest turn's text.
+   */
+  latestLanguage: LanguageProfileSchema.optional(),
   /** What Rewise knows about the student (memory), when it is on: notes, and earlier results on these topics. */
   student: StudentContextSchema.optional(),
   curriculum: CurriculumSchema.optional(),

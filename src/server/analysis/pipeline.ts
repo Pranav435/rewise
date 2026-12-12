@@ -40,6 +40,7 @@ import {
   type KeyPoint,
   type Report,
   type Topic,
+  type Verdict,
 } from "@shared/report";
 import { joinTranscript } from "@shared/segment";
 import { z } from "zod";
@@ -68,6 +69,7 @@ import {
   speechScriptPrompt,
   SpeechScriptOutputSchema,
   topicPrompt,
+  type Need,
   type PromptParts,
   type TopicOutput,
 } from "./prompts";
@@ -221,7 +223,24 @@ export function hasSplitPrefix(evidence: string, statement: string): boolean {
   return false;
 }
 
-function toKeyPoints(output: TopicOutput, topicId: string): KeyPoint[] {
+/**
+ * The verdict the needs give (owner, 2026-12-12: "very flaky on the correct vs partial vs wrong thing"). Judging one
+ * idea at a time is far steadier than one overall grade, so the needs decide solid, partial and missed: every need
+ * stated is solid, every need absent is missed, anything between is partial. Wrong takes both a contradicted need and
+ * the model's own "wrong" (a false wrong is the most harmful mistake, so when the two disagree it is partial, as the
+ * prompt asks when unsure). Without needs (an older or a fake model), the model's verdict stands.
+ */
+export function verdictFromNeeds(needs: readonly Need[] | undefined, modelVerdict: Verdict): Verdict {
+  if (!needs || needs.length === 0) return modelVerdict;
+  const contradicted = needs.some((n) => n.said === "contradicted");
+  if (contradicted) return modelVerdict === "wrong" ? "wrong" : "partial";
+  if (modelVerdict === "wrong") return "partial";
+  if (needs.every((n) => n.said === "stated")) return "solid";
+  if (needs.every((n) => n.said === "absent")) return "missed";
+  return "partial";
+}
+
+function toKeyPoints(output: TopicOutput, topicId: string, log?: (event: string, data: Record<string, string | number | boolean>) => void): KeyPoint[] {
   const drafts = output.keyPoints.filter((k) => k.statement.trim().length > 0);
   const ordered =
     drafts.length > KEY_POINTS_MAX
@@ -230,9 +249,11 @@ function toKeyPoints(output: TopicOutput, topicId: string): KeyPoint[] {
   return ordered.slice(0, KEY_POINTS_MAX).map((k, i): KeyPoint => {
     const evidence = k.evidence && k.evidence.trim() ? k.evidence.trim() : null;
     const correction = k.correction && k.correction.trim() ? k.correction.trim() : null;
+    const derived = verdictFromNeeds(k.needs, k.verdict);
+    if (derived !== k.verdict) log?.("topic.verdict_from_needs", { model: k.verdict, needs: derived });
     // A "wrong" verdict without a correction cannot be shown honestly, and one that rests on a split-off prefix is a
     // recognition error; both become partial, as the prompt prefers when unsure.
-    const verdict = k.verdict === "wrong" && (!correction || (evidence !== null && hasSplitPrefix(evidence, k.statement))) ? "partial" : k.verdict;
+    const verdict = derived === "wrong" && (!correction || (evidence !== null && hasSplitPrefix(evidence, k.statement))) ? "partial" : derived;
     return {
       id: `${topicId}-k${i + 1}`,
       statement: k.statement.trim(),
@@ -319,7 +340,7 @@ async function runTopic(
       if (signal.aborted) throw error;
     }
   }
-  const keyPoints = toKeyPoints(output, outlineTopic.id);
+  const keyPoints = toKeyPoints(output, outlineTopic.id, deps.log);
   if (keyPoints.length === 0) throw new LlmError("topic pass returned no key points", false);
 
   const checked = checkTopicEvidence(request.segments, outlineTopic.segmentIds, joined, keyPoints);
@@ -1096,7 +1117,21 @@ function quotesThisSession(text: string, transcript: string, carried: string = "
 /** Grades one written practice answer (POST /api/practice/check). */
 export async function checkPracticeAnswer(request: PracticeCheckRequest, deps: AnalysisDeps, signal?: AbortSignal): Promise<PracticeCheckResponse> {
   const out = await structured(deps, "practice-check", practiceCheckPrompt(request), PracticeCheckOutputSchema, "low", MAX_TOKENS.check, signal);
-  return { verdict: out.verdict, feedback: out.feedback.trim().slice(0, 1200) || "Compare your answer with the model answer." };
+  const verdict = practiceVerdict(out.needs, out.verdict);
+  if (verdict !== out.verdict) deps.log?.("practice.verdict_from_needs", { model: out.verdict, needs: verdict });
+  return { verdict, feedback: out.feedback.trim().slice(0, 1200) || "Compare your answer with the model answer." };
+}
+
+/**
+ * A practice answer's verdict from the ideas the question asks for: every one stated is correct; every one absent, or
+ * any contradicted, is wrong; anything between is partly ("weight depends on gravity", asked how mass differs from
+ * weight, is half an answer, not a wrong one). Without needs, the model's verdict stands.
+ */
+export function practiceVerdict(needs: readonly Need[] | undefined, modelVerdict: PracticeCheckResponse["verdict"]): PracticeCheckResponse["verdict"] {
+  if (!needs || needs.length === 0) return modelVerdict;
+  if (needs.some((n) => n.said === "contradicted") || needs.every((n) => n.said === "absent")) return "wrong";
+  if (needs.every((n) => n.said === "stated")) return "correct";
+  return "partly";
 }
 
 export async function learnFromSession(

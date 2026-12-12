@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ListenNotice, NoVoiceKind } from "@shared/session";
 import { useSessionController, useSessionState } from "../session/context";
 import { IconMic, IconStop } from "./icons";
 import { Sheet } from "./Sheet";
@@ -10,9 +11,25 @@ export function formatClock(ms: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** What is going wrong with listening, said plainly: a heading-sized line and what to do. */
+export const NOTICE_TEXT: Record<ListenNotice, { title: string; detail: string }> = {
+  offline: { title: "No internet", detail: "Keep going. Rewise catches up on what you say when you're back online." },
+  "offline-losing": { title: "No internet", detail: "Rewise can't hear you until you're back online. Check your Wi-Fi or mobile data." },
+  reconnecting: { title: "Reconnecting…", detail: "Keep going. Rewise catches up on what you say in a moment." },
+  "reconnecting-losing": { title: "Can't reach Rewise", detail: "What you say now isn't being heard. Check your connection." },
+  quiet: { title: "Your voice is faint", detail: "Move the phone closer, or speak up a little." },
+};
+
+/** The question asked after nothing was heard at the start, while listening is paused. */
+export const NO_VOICE_TEXT: Record<NoVoiceKind, { title: string; detail: string }> = {
+  silent: { title: "No voice detected", detail: "Are you speaking? Check the microphone isn't covered or muted, and keep the phone close." },
+  "no-words": { title: "Can't make out any words", detail: "Are you speaking? Move the phone closer and speak a little louder." },
+};
+
 /**
- * INVARIANT: nothing here may be a live region, role=status/alert/log, or announce anything.
- * The elapsed time and doubt counter are plain text.
+ * INVARIANT: nothing here may be a live region, role=status/alert/log, or announce anything while listening: a screen
+ * reader's voice would be recorded. The elapsed time, doubt counter and notices are plain text. The one announcement,
+ * that nothing was heard, comes from the engine after it has let go of the microphone.
  */
 export default function SessionScreen() {
   const controller = useSessionController();
@@ -21,8 +38,11 @@ export default function SessionScreen() {
   const pulseRef = useRef<HTMLDivElement>(null);
   const levelRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
   const stopping = state.status === "stopping";
   const interrupted = state.status === "interrupted";
+  const noVoice = interrupted ? state.noVoice : null;
+  const notice = !interrupted && !stopping ? state.notice : null;
 
   useEffect(() => {
     stopRef.current?.focus({ preventScroll: true });
@@ -59,6 +79,12 @@ export default function SessionScreen() {
     return () => cancelAnimationFrame(raf);
   }, [controller]);
 
+  // After the mount effect, which focuses Stop. Paused to ask whether they are speaking: the answer button takes focus, so a screen reader lands on it.
+  // With the stop sheet open the screen behind is inert: focus moves when it closes.
+  useEffect(() => {
+    if (noVoice && !state.confirmStop) keepRef.current?.focus({ preventScroll: true });
+  }, [noVoice, state.confirmStop]);
+
   const recent = state.segments.slice(-4);
 
   return (
@@ -83,13 +109,31 @@ export default function SessionScreen() {
             {state.doubtCount > 0 ? `${state.doubtCount} ${state.doubtCount === 1 ? "doubt" : "doubts"} parked` : ""}
           </p>
 
-          {interrupted && (
-            <div className="session__banner">
-              <p>Listening paused. Tap Resume.</p>
-              <button type="button" className="btn btn--resume" onClick={() => controller.resume()}>
-                Resume
+          {notice && (
+            <div className="session__notice" data-notice={notice} key={notice}>
+              <p className="session__notice-title">{NOTICE_TEXT[notice].title}</p>
+              <p className="session__notice-detail">{NOTICE_TEXT[notice].detail}</p>
+            </div>
+          )}
+
+          {noVoice ? (
+            <div className="session__banner session__banner--ask" data-no-voice={noVoice}>
+              <h2 className="session__ask-title">{NO_VOICE_TEXT[noVoice].title}</h2>
+              <p>{NO_VOICE_TEXT[noVoice].detail}</p>
+              <p className="session__ask-paused">Listening is paused.</p>
+              <button ref={keepRef} type="button" className="btn btn--resume" onClick={() => controller.resume()}>
+                Yes, keep listening
               </button>
             </div>
+          ) : (
+            interrupted && (
+              <div className="session__banner">
+                <p>Listening paused. Tap Resume.</p>
+                <button type="button" className="btn btn--resume" onClick={() => controller.resume()}>
+                  Resume
+                </button>
+              </div>
+            )
           )}
 
           <button

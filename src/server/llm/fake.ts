@@ -30,6 +30,7 @@ import {
   type MemoryOutput,
   type OutlineOutput,
   type SpeechScriptOutput,
+  type PracticeCheckOutput,
   type TopicOutput,
 } from "../analysis/prompts";
 
@@ -60,6 +61,10 @@ const FIXTURE1_TOPIC: TopicOutput = {
       statement: "Plants make glucose from carbon dioxide and water using energy from sunlight.",
       importance: "core",
       source: "general",
+      needs: [
+        { idea: "Sunlight, carbon dioxide and water go in", said: "stated" },
+        { idea: "Glucose is made", said: "stated" },
+      ],
       rationale: "Student names sunlight, CO2, water and glucose correctly.",
       verdict: "solid",
       evidence: "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai",
@@ -69,6 +74,7 @@ const FIXTURE1_TOPIC: TopicOutput = {
       statement: "Chlorophyll in the chloroplasts of leaves absorbs the light energy.",
       importance: "core",
       source: "general",
+      needs: [{ idea: "Chlorophyll absorbs the light", said: "absent" }],
       rationale: "Chlorophyll is never mentioned.",
       verdict: "missed",
       evidence: null,
@@ -78,6 +84,10 @@ const FIXTURE1_TOPIC: TopicOutput = {
       statement: "Oxygen is released as a by-product and leaves the plant through the stomata.",
       importance: "supporting",
       source: "general",
+      needs: [
+        { idea: "Oxygen is released", said: "stated" },
+        { idea: "It leaves through the stomata", said: "contradicted" },
+      ],
       rationale: "Student says oxygen exits through the roots, which contradicts the reference.",
       verdict: "wrong",
       evidence: "the oxygen goes out through the roots",
@@ -196,6 +206,7 @@ function demoTopic(segments: readonly Segment[]): TopicOutput {
       statement: "Demo mode: simulated key point",
       importance: i === 0 ? ("core" as const) : ("supporting" as const),
       source: "general" as const,
+      needs: [{ idea: "Demo mode: simulated idea", said: "stated" as const }],
       rationale: "Demo mode.",
       verdict: "solid" as const,
       evidence: firstSixWords(s.text),
@@ -371,12 +382,12 @@ function demoPractice(system: string): string {
 }
 
 /** Demo grading: an answer that shares a word of four letters or more with the model answer is correct. */
-function demoPracticeCheck(prompt: string): { verdict: "correct" | "wrong"; feedback: string } {
+function demoPracticeCheck(prompt: string): PracticeCheckOutput {
   const model = /^Model answer: (.*)$/m.exec(prompt)?.[1] ?? "";
   const answer = prompt.split("The student's answer:\n")[1] ?? "";
   const words = (t: string) => new Set(t.toLowerCase().match(/[a-z]{4,}/g) ?? []);
   const shared = [...words(answer)].some((w) => words(model).has(w));
   return shared
-    ? { verdict: "correct", feedback: "Demo check: your answer matches the model answer." }
-    : { verdict: "wrong", feedback: "Demo check: compare your answer with the model answer." };
+    ? { needs: [{ idea: "The model answer's idea", said: "stated" }], verdict: "correct", feedback: "Demo check: your answer matches the model answer." }
+    : { needs: [{ idea: "The model answer's idea", said: "absent" }], verdict: "wrong", feedback: "Demo check: compare your answer with the model answer." };
 }

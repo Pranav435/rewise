@@ -14,7 +14,8 @@ with `npx wrangler secret put LOCAL_LLM_URL`.
 
 What it allows: POST /v1/chat/completions with messages, max_tokens, reasoning_effort,
 response_format (JSON only; the model server must enforce it, as MTPLX does token by token),
-stream and stream_options only. The model is always REWISE_LLM_MODEL, whatever the request
+temperature (0 to 2) and seed (an integer), which Rewise sends on structured calls so the same
+session is marked the same way twice, stream and stream_options only. The model is always REWISE_LLM_MODEL, whatever the request
 names. GET /health answers without the secret and says nothing but ok.
 
 Load: at most REWISE_LLM_MAX_CONCURRENT calls reach the model at once; a call that cannot
@@ -44,7 +45,7 @@ UPSTREAM_TIMEOUT_S = float(os.environ.get("REWISE_LLM_UPSTREAM_TIMEOUT_S", "300"
 # A photo of notes is at most 4 MB (base64 about 5.4 MB); a 12,000-word transcript is far smaller.
 MAX_BODY_BYTES = 8 * 1024 * 1024
 MAX_TOKENS_CAP = 16_000
-ALLOWED_KEYS = ("messages", "max_tokens", "reasoning_effort", "response_format", "stream", "stream_options")
+ALLOWED_KEYS = ("messages", "max_tokens", "reasoning_effort", "response_format", "temperature", "seed", "stream", "stream_options")
 EFFORTS = ("low", "medium", "high")
 
 SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT)
@@ -77,6 +78,12 @@ def clean_body(raw):
     out["max_tokens"] = min(tokens, MAX_TOKENS_CAP) if isinstance(tokens, int) and tokens > 0 else 4000
     if out.get("reasoning_effort") not in EFFORTS:
         out["reasoning_effort"] = "low"
+    temp = out.get("temperature")
+    if temp is not None and not (isinstance(temp, (int, float)) and not isinstance(temp, bool) and 0 <= temp <= 2):
+        out.pop("temperature")
+    seed = out.get("seed")
+    if seed is not None and not (isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed < 2**31):
+        out.pop("seed")
     rf = out.get("response_format")
     if rf is not None and not (isinstance(rf, dict) and rf.get("type") in ("json_schema", "json_object")):
         return None

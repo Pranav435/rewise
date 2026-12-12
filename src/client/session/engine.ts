@@ -6,7 +6,7 @@
  * thing runs in node with fakes.
  */
 import type { AnalyseRequest, ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent, TutorRequest } from "@shared/api";
-import { DOUBT_VIBRATE_MS, TALK_MAX_TURNS_SENT, TALK_TRANSCRIPT_WORDS, TALK_TURN_MAX_CHARS } from "@shared/config";
+import { DOUBT_VIBRATE_MS, NO_VOICE_VIBRATE, TALK_MAX_TURNS_SENT, TALK_TRANSCRIPT_WORDS, TALK_TURN_MAX_CHARS } from "@shared/config";
 import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
 import type { MaterialAttachState, RecapVoice, SessionController, TalkListener, TalkListenOptions, TalkTurnRequest } from "@shared/controller";
 import { keepNewestTurns, type Conversation } from "@shared/talk";
@@ -35,13 +35,14 @@ import { MIN_PROFILE_WORDS, type LanguageProfile } from "@shared/language";
 import { joinTranscript } from "@shared/segment";
 import { languageProfile, languageProfileOfText, sumProfiles } from "../../core/language";
 import { overlapCheck } from "../../core/practice";
-import type { SpeechProvider } from "@shared/speech";
+import { CONNECTION_GRACE_MS, ListenHealth, frameRms } from "../../core/listen-health";
+import type { SpeechConnectionState, SpeechProvider } from "@shared/speech";
 import type { ApiClient } from "../api";
 import { toApiError } from "../api/errors";
 import { normaliseLinkInput } from "../api/link";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import type { WakeLockController } from "../capture/wake-lock";
-import { sessionReducer } from "./reducer";
+import { NO_VOICE_ANNOUNCEMENT, sessionReducer } from "./reducer";
 import { SAMPLE_RECAP_SPEECH_FILE, sampleResourceFile } from "./sample-resources";
 import { splitParagraphs } from "../audio/recap-player";
 import { createMemoryEngine } from "./memory";
@@ -79,7 +80,7 @@ export interface EngineDeps {
   /** Writes into #rewise-announcer. The only live-region write in the app. */
   announce(message: string): void;
   focusReportHeading(): void;
-  vibrate(ms: number): void;
+  vibrate(pattern: number | readonly number[]): void;
   online: { isOnline(): boolean; subscribe(listener: () => void): () => void };
   wakeLock: WakeLockController;
   /** Current microphone permission without prompting; "unknown" when unsupported. */
@@ -289,6 +290,8 @@ export function createSessionController(deps: EngineDeps): EngineController {
   let writeChain: Promise<unknown> = Promise.resolve();
   let lateGaps: Gap[] = [];
   let interruption: { reason: InterruptionReason; frames: number } | null = null;
+  /** What is going wrong with listening (network, connection, a faint voice, nothing heard at the start). */
+  let health: ListenHealth | null = null;
   const historyListeners = new Set<() => void>();
   /** Bumped when the screen the material belongs to goes away (leave, new session); late uploads are dropped. */
   let materialGen = 0;
@@ -392,6 +395,20 @@ export function createSessionController(deps: EngineDeps): EngineController {
     for (const effect of result.effects) run(effect);
   }
 
+  /** Once a second while capturing: shows what is going wrong, and pauses to ask when nothing is heard at the start. */
+  function checkHealth(): void {
+    if (!health || !isCapturing(state)) return;
+    const now = deps.clock.now();
+    const listening = state.status === "listening" && capture !== null;
+    const { notice, noVoice } = health.check(now, deps.online.isOnline(), listening);
+    if (noVoice && state.status === "listening") {
+      deps.log(`no voice at the start (${noVoice})`);
+      dispatch({ type: "NO_VOICE", atMs: now, kind: noVoice });
+      return;
+    }
+    if (notice !== state.notice) dispatch({ type: "NOTICE", notice });
+  }
+
   function discardPrepared(): void {
     prepared?.dispose();
     prepared = null;
@@ -399,7 +416,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   function syncTicker(): void {
     if (isCapturing(state) && !stopTick) {
-      stopTick = deps.clock.every(() => dispatch({ type: "TICK", nowMs: deps.clock.now() }), 1000);
+      stopTick = deps.clock.every(() => {
+        checkHealth();
+        dispatch({ type: "TICK", nowMs: deps.clock.now() });
+      }, 1000);
     } else if (!isCapturing(state) && stopTick) {
       stopTick();
       stopTick = null;
@@ -432,6 +452,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       case "startCapture":
         lateGaps = [];
         interruption = null;
+        health = new ListenHealth(deps.clock.now(), !(configFresh && config?.speech === "mock"));
         sessionLive = true;
         firstFrameSeen = false;
         pendingDropped = null;
@@ -439,6 +460,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
         prepared = null;
         return;
       case "stopCapture": {
+        health = null;
         const c = capture;
         capture = null;
         void c?.stop().catch(() => undefined);
@@ -508,6 +530,28 @@ export function createSessionController(deps: EngineDeps): EngineController {
       case "acknowledgeDoubt":
         deps.vibrate(DOUBT_VIBRATE_MS);
         return;
+      case "noVoicePause": {
+        // Nothing more goes to the recogniser from here. A ping through the microphone's own audio (which iOS lets play
+        // because the Start tap unlocked it), then the microphone is let go, and only then is it said aloud, so a screen
+        // reader's voice is never recorded. Yes, keep listening starts a fresh capture (resume()).
+        deps.vibrate(NO_VOICE_VIBRATE);
+        cancelWatchdog();
+        const c = capture;
+        capture = null;
+        interruption = null;
+        const sessionId = state.sessionId;
+        const ping = c?.ping?.() ?? Promise.resolve();
+        void ping
+          .catch(() => undefined)
+          .then(() => c?.stop().catch(() => undefined))
+          .then(() => {
+            // Still paused for this: a quick "Yes, keep listening" has opened the microphone again by now.
+            if (state.sessionId === sessionId && state.status === "interrupted" && state.noVoice === effect.kind && capture === null) {
+              deps.announce(NO_VOICE_ANNOUNCEMENT[effect.kind]);
+            }
+          });
+        return;
+      }
       case "announce":
         deps.announce(effect.message);
         return;
@@ -563,7 +607,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const mine: Capture = deps.createCapture({
       clockOffsetMs,
       prepared: preparedAudio,
-      onFrame: (frame, frameAtMs) => {
+      onFrame: (frame, frameAtMs, rms) => {
         if (capture !== mine) return;
         let atMs = frameAtMs;
         if (!gotFrame) {
@@ -571,6 +615,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           cancelStartWatchdog();
         }
         firstFrameSeen = true;
+        health?.frame(rms ?? frameRms(frame), deps.clock.now());
         if (stalledAtStart) {
           // Audio finally arrived after the start watchdog fired: recover in place (records the gap).
           // This frame is stamped at the end of the gap and the capture clock moves one frame past it,
@@ -649,6 +694,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     }
     interruption = null;
     lastResumedNow = now;
+    health?.resumed(now);
     dispatch({ type: "RESUMED", atMs: now });
     return audioContinued ? null : toMs;
   }
@@ -687,6 +733,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       onSegment: (segment: Segment) => {
         // A straggler from a session that is no longer on screen: save it to ITS session only.
         if (!current()) return persistSegment(segment, sessionId);
+        if (segment.text.trim()) health?.heard(deps.clock.now());
         dispatch({ type: "SEGMENT", segment });
         // The reducer keeps finals while listening/stopping (and emits persistSegment). A final
         // arriving later (e.g. after the 5 s flush wait) is not in state: save it directly.
@@ -694,9 +741,13 @@ export function createSessionController(deps: EngineDeps): EngineController {
         if (!state.segments.some((x) => x.id === segment.id)) persistSegment(segment, sessionId);
       },
       onInterim: (text: string) => {
-        if (current()) dispatch({ type: "INTERIM", text });
+        if (!current()) return;
+        if (text.trim()) health?.heard(deps.clock.now());
+        dispatch({ type: "INTERIM", text });
       },
-      onConnectionState: () => undefined,
+      onConnectionState: (connection: SpeechConnectionState) => {
+        if (current()) health?.connection(connection, deps.clock.now());
+      },
       onGap: (gap: Gap) => {
         if (!current()) return;
         if (isCapturing(state)) dispatch({ type: "GAP", gap });
@@ -704,7 +755,10 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
       onError: (e: { code: string; message: string }) => deps.log(`speech ${e.code}: ${e.message}`),
     };
-    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages: settings.speakingLanguages });
+    const kind = cfg?.speech === "mock" ? "fake" : "deepgram";
+    // The demo recogniser replays a fixture whatever the microphone hears: silence there means nothing.
+    health?.checkNoVoice(kind === "deepgram");
+    const provider = deps.createSpeech(kind, { languages: settings.speakingLanguages });
     try {
       await provider.start({ sessionId, events });
     } catch (e) {
@@ -1135,6 +1189,9 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const student = await memory.studentContext(request.sessionId, request.report.topics).catch(() => undefined);
     const spoken = request.turns.filter((t) => t.role === "student").slice(-TALK_LANGUAGE_TURNS);
     const talkLanguage = sumProfiles(spoken.map((t) => t.language ?? languageProfileOfText(t.text)));
+    // Their newest turn alone: when they switch language partway, the reply follows it (owner, 2026-12-12).
+    const newest = spoken[spoken.length - 1];
+    const latestLanguage = newest ? (newest.language ?? languageProfileOfText(newest.text)) : null;
     // Notes attached on the report (Check against my notes) are what the report now rests on.
     const notes = material.status === "ready" && state.sessionId === request.sessionId ? material.digest : base.material;
     const body: TutorRequest = {
@@ -1144,6 +1201,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       material: notes,
       ...(base.language ? { language: base.language } : {}),
       ...(talkLanguage.words > 0 ? { talkLanguage } : {}),
+      ...(latestLanguage && latestLanguage.words > 0 ? { latestLanguage } : {}),
       ...(student ? { student } : {}),
       ...curriculum(),
       turns: request.turns
@@ -1201,6 +1259,14 @@ export function createSessionController(deps: EngineDeps): EngineController {
       : Promise.resolve(chosen);
     const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages, silent: true });
     const live = () => !stopped && !muted;
+    let lost = false;
+    const markLost = (): void => {
+      if (stopped || lost) return;
+      lost = true;
+      options.events.onConnection?.("lost");
+    };
+    // A recogniser that never connects (a token or socket that hangs) is shown too, after the same grace.
+    let cancelLost: () => void = deps.clock.after(markLost, CONNECTION_GRACE_MS);
     const cap = deps.createCapture({
       prepared: (options.prepared as PreparedAudio | null | undefined) ?? null,
       // Another tab or window in front is not a reason to stop: the student may read while they talk.
@@ -1230,7 +1296,19 @@ export function createSessionController(deps: EngineDeps): EngineController {
           onInterim: (text) => {
             if (live()) options.events.onInterim(text);
           },
-          onConnectionState: () => undefined,
+          onConnectionState: (connection) => {
+            if (stopped) return;
+            if (connection === "open") {
+              cancelLost();
+              cancelLost = () => undefined;
+              if (lost) options.events.onConnection?.("ok");
+              lost = false;
+            } else if (connection === "reconnecting" && !lost) {
+              cancelLost();
+              // A drop shorter than this is not worth a word on screen: it usually comes back in a second or two.
+              cancelLost = deps.clock.after(markLost, CONNECTION_GRACE_MS);
+            }
+          },
           onGap: () => undefined,
           onError: (e) => deps.log(`talk speech ${e.code}: ${e.message}`),
         },
@@ -1246,6 +1324,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const stop = async (): Promise<void> => {
       if (stopped) return;
       stopped = true;
+      cancelLost();
       early.length = 0;
       dropWake();
       await Promise.allSettled([cap.stop(), provider.stop()]);

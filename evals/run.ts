@@ -48,6 +48,9 @@ function readDotEnv(): Record<string, string> {
 }
 
 const usage = { calls: 0, neurons: 0, promptTokens: 0, completionTokens: 0 };
+/** Verdicts the needs changed from the model's own grade ("solid->partial": count), and evidence quotes rejected. */
+const overruled: Record<string, number> = {};
+const rejectedEvidence = { n: 0 };
 
 async function makeLlm(choice: LlmChoice, model: string | undefined): Promise<LlmClient> {
   if (choice === "fake") {
@@ -108,6 +111,12 @@ async function runOne(fixture: GoldenFixture, llm: LlmClient): Promise<Outcome> 
   try {
     const log = (event: string, data: Record<string, number | string | boolean>) => {
       if (event === "analysis.failed") console.log(`  ${fixture.id}: ${event} ${JSON.stringify(data)}`);
+      // Where a verdict came from: the needs overruling the model's own grade, and quotes the evidence check threw out.
+      if (event === "topic.verdict_from_needs") {
+        const key = `${data.model}->${data.needs}`;
+        overruled[key] = (overruled[key] ?? 0) + 1;
+      }
+      if (event === "analysis.done" && typeof data.rejected === "number") rejectedEvidence.n += data.rejected;
     };
     for await (const ev of analyseSession(request, { llm, log })) {
       if (ev.type === "done") report = ev.report;
@@ -185,6 +194,8 @@ async function main(): Promise<void> {
     const median = ms[Math.floor(ms.length / 2)]!;
     console.log(`Time per report: median ${(median / 1000).toFixed(1)} s, max ${(ms[ms.length - 1]! / 1000).toFixed(1)} s; ${usage.calls} calls, ${usage.promptTokens} prompt + ${usage.completionTokens} completion tokens`);
   }
+  const changed = Object.entries(overruled);
+  console.log(`Verdicts the needs changed from the model's grade: ${changed.length ? changed.map(([k, v]) => `${k} ${v}`).join(", ") : "none"}; evidence quotes rejected: ${rejectedEvidence.n}`);
   if (usage.neurons > 0) {
     const perReport = usage.neurons / fixtures.length;
     console.log(`Neurons: ${usage.neurons.toFixed(0)} over ${usage.calls} calls, ${perReport.toFixed(0)} per report: about ${Math.floor(10_000 / perReport)} reports a day on the free 10,000`);

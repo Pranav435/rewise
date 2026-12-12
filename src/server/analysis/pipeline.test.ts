@@ -13,9 +13,19 @@ import {
   segmentsFromLines,
   type SegmentFixture,
 } from "./test-helpers";
-import { DOUBT_FALLBACK_ANSWER, analyseSession, countPdfPages, hasSplitPrefix, streamResourceText } from "./pipeline";
+import { DOUBT_FALLBACK_ANSWER, analyseSession, countPdfPages, hasSplitPrefix, practiceVerdict, streamResourceText, verdictFromNeeds } from "./pipeline";
 import type { LlmClient } from "@shared/llm";
 import { EXAM_ANSWER_MAX_WORDS } from "@shared/config";
+
+/** The needs a model would give for `verdict`, so the verdict worked out from them is the same. */
+const needsFor = (verdict: unknown) =>
+  verdict === "solid"
+    ? [{ idea: "the idea", said: "stated" }]
+    : verdict === "partial"
+      ? [{ idea: "the idea", said: "stated" }, { idea: "the rest", said: "absent" }]
+      : verdict === "wrong"
+        ? [{ idea: "the idea", said: "contradicted" }]
+        : [{ idea: "the idea", said: "absent" }];
 
 const TEXT = "Photosynthesis mein plant sunlight use karke CO2 aur paani se glucose banata hai, and the oxygen goes out through the roots.";
 
@@ -72,6 +82,7 @@ describe("pipeline rules", () => {
     evidence: "plant sunlight use karke CO2",
     correction: null,
     ...over,
+    needs: over.needs ?? needsFor(over.verdict ?? "solid"),
   });
 
   it("turns a solid verdict with non-verbatim evidence into missed", async () => {
@@ -249,6 +260,7 @@ describe("pipeline fix round", () => {
     evidence: "plant sunlight use karke CO2",
     correction: null,
     ...over,
+    needs: over.needs ?? needsFor(over.verdict ?? "solid"),
   });
 
   it("keeps the first output when the 'at least 3 key points' retry throws", async () => {
@@ -530,7 +542,7 @@ it("a wrong verdict resting on a split prefix becomes partial", async () => {
     "Jab oxygen nahi hoti toh an aerobic respiration hota hai, muscles mein lactic acid banta hai.",
   ]);
   const evidence = "Jab oxygen nahi hoti toh an aerobic respiration hota hai";
-  const point = (statement: string, verdict: string, ev: string | null, correction: string | null) => ({ statement, importance: "core", source: "general", rationale: "r", verdict, evidence: ev, correction });
+  const point = (statement: string, verdict: string, ev: string | null, correction: string | null) => ({ statement, importance: "core", source: "general", needs: needsFor(verdict), rationale: "r", verdict, evidence: ev, correction });
   const llm = scriptedLlm((req) =>
     req.purpose === "outline"
       ? { topics: [{ id: "t1", title: "Respiration", segmentIds: ["s0", "s1"] }], doubts: [] }
@@ -544,4 +556,58 @@ it("a wrong verdict resting on a split prefix becomes partial", async () => {
   );
   const report = doneReport(await collect(analyseSession(requestFrom(segments), { llm })));
   expect(report.topics[0]!.keyPoints[0]).toMatchObject({ verdict: "partial", correction: null });
+});
+
+describe("verdicts worked out from the needs (owner, 2026-12-12: flaky correct, partial and wrong)", () => {
+  const n = (...said: Array<"stated" | "vague" | "absent" | "contradicted">) => said.map((x, i) => ({ idea: `idea ${i}`, said: x }));
+
+  it("every need stated is solid, every need absent is missed, anything between is partial, whatever the model graded", () => {
+    expect(verdictFromNeeds(n("stated", "stated"), "partial")).toBe("solid");
+    expect(verdictFromNeeds(n("absent", "absent"), "partial")).toBe("missed");
+    expect(verdictFromNeeds(n("stated", "absent"), "solid")).toBe("partial");
+    expect(verdictFromNeeds(n("vague"), "solid")).toBe("partial");
+    expect(verdictFromNeeds(n("vague", "absent"), "missed")).toBe("partial");
+  });
+
+  it("wrong needs both a contradicted need and the model's own wrong; when they disagree it is partial", () => {
+    expect(verdictFromNeeds(n("stated", "contradicted"), "wrong")).toBe("wrong");
+    expect(verdictFromNeeds(n("contradicted"), "partial")).toBe("partial");
+    expect(verdictFromNeeds(n("stated"), "wrong")).toBe("partial");
+  });
+
+  it("without needs, the model's verdict stands", () => {
+    expect(verdictFromNeeds([], "wrong")).toBe("wrong");
+    expect(verdictFromNeeds(undefined, "solid")).toBe("solid");
+  });
+
+  it("a report's verdict follows the needs, not the model's overall grade", async () => {
+    const segments = segmentsFromLines([TEXT]);
+    const llm = scriptedLlm((req) =>
+      req.purpose === "outline"
+        ? { topics: [{ id: "t1", title: "Photosynthesis", segmentIds: ["s0"] }], doubts: [] }
+        : {
+            keyPoints: [
+              // Graded solid, but one of its two ideas was never said: partial.
+              { statement: "Plants make glucose from CO2 and water.", importance: "core", source: "general", needs: n("stated", "absent"), rationale: "r", verdict: "solid", evidence: "plant sunlight use karke CO2", correction: null },
+              { statement: "Chlorophyll absorbs light.", importance: "core", source: "general", needs: n("absent"), rationale: "r", verdict: "missed", evidence: null, correction: null },
+              { statement: "Sunlight is the energy source.", importance: "core", source: "general", needs: n("stated"), rationale: "r", verdict: "partial", evidence: "plant sunlight use karke CO2", correction: null },
+            ],
+          },
+    );
+    const report = doneReport(await collect(analyseSession(requestFrom(segments), { llm })));
+    expect(report.topics[0]!.keyPoints.map((k) => k.verdict)).toEqual(["partial", "missed", "solid"]);
+  });
+});
+
+describe("practice verdicts worked out from the needs", () => {
+  const n = (...said: Array<"stated" | "vague" | "absent" | "contradicted">) => said.map((x, i) => ({ idea: `idea ${i}`, said: x }));
+  it("all stated is correct; all absent or anything contradicted is wrong; the rest, half an answer included, is partly", () => {
+    expect(practiceVerdict(n("stated", "stated"), "partly")).toBe("correct");
+    expect(practiceVerdict(n("absent", "stated"), "wrong")).toBe("partly");
+    expect(practiceVerdict(n("stated", "contradicted"), "partly")).toBe("wrong");
+    expect(practiceVerdict(n("stated", "absent"), "correct")).toBe("partly");
+    expect(practiceVerdict(n("vague"), "correct")).toBe("partly");
+    expect(practiceVerdict(n("absent", "absent"), "partly")).toBe("wrong");
+    expect(practiceVerdict(undefined, "correct")).toBe("correct");
+  });
 });

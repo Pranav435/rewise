@@ -108,33 +108,41 @@ function withLanguages(value: unknown): unknown {
 }
 
 /**
- * How Deepgram listens for a student's languages: its `language` parameter and, for the code-switching model
- * ("multi"), the languages it should expect (src/shared/speech.ts deepgramLiveUrl).
- *  - none chosen: the code-switching model, expecting every language Rewise supports;
- *  - English alone, or Hindi alone: nova-3's model for that language;
- *  - anything else: the code-switching model expecting those languages and English, since students mix English terms
- *    in. Every one of these codes is in Deepgram's multilingual table (a code missing there rejects the stream).
+ * How Deepgram listens for a student's languages: always its code-switching model ("multi"), told which languages to
+ * expect (src/shared/speech.ts deepgramLiveUrl), so a student who starts in one language and switches to another
+ * partway is still understood (owner, 2026-12-12: "if I start in English and switch partway to Hindi or whatever it
+ * should detect that"). Until then English alone and Hindi alone got nova-3's single-language model, which writes a
+ * switch into the other language as nonsense in the first.
+ *  - none chosen: expecting every language Rewise supports;
+ *  - otherwise those languages and English, since students mix English terms in; English alone also expects Hindi,
+ *    the language Indian students most often switch into. A hint biases the model and restricts nothing, so another
+ *    language still comes through, less surely. Every one of these codes is in Deepgram's multilingual table (a code
+ *    missing there rejects the stream).
  */
 export function deepgramListen(languages: readonly SpeakingLanguage[]): { language: string; hints?: readonly string[] } {
   const langs = cleanLanguages(languages);
   if (langs.length === 0) return { language: "multi" };
-  if (langs.length === 1 && (langs[0] === "en" || langs[0] === "hi")) return { language: langs[0] };
-  return { language: "multi", hints: cleanLanguages([...langs, "en"]) };
+  const hints = cleanLanguages([...langs, "en"]);
+  return { language: "multi", hints: hints.length === 1 ? cleanLanguages(["en", "hi"]) : hints };
 }
 
 /**
- * The languages to listen for in a session's conversation (Talk it through): the ones the student actually spoke in
- * that session, measured from its transcript, since a student may speak a different mix in each session. A session in
- * English alone gets the English model; one with an Indian language gets the code-switching model expecting only that
- * language (or those) and English, never the others. A session too short to tell falls back on the student's settings.
- * (Owner, 2026-12-12: the conversation must understand and use the language mix of that session only.)
+ * The languages to listen for in a session's conversation (Talk it through), always with the code-switching model
+ * (deepgramListen), so the student can switch language partway (owner, 2026-12-12):
+ *  - a session with an Indian language: that language (or those) and English. Not the student's other languages: a
+ *    Hindi and English session listening for Gujarati too heard Hindi as Gujarati (decision 33).
+ *  - a session in English alone, or too short to tell: English and the student's own languages, since nothing in the
+ *    session says which they would switch into (English alone then also expects Hindi, in deepgramListen).
+ * What the reply is written in is decided on the server from what they actually say (src/server/analysis/tutor.ts
+ * tutorLanguage), so hearing a language does not by itself change it.
  */
 export function sessionListenLanguages(profile: LanguageProfile | undefined, chosen: readonly SpeakingLanguage[]): SpeakingLanguage[] {
-  if (!profile || profile.words < MIN_PROFILE_WORDS) return [...chosen];
-  const spoken = cleanLanguages(profile.mix.filter((m) => m.share >= MIN_LANGUAGE_SHARE).map((m) => m.lang));
+  const spoken =
+    profile && profile.words >= MIN_PROFILE_WORDS ? cleanLanguages(profile.mix.filter((m) => m.share >= MIN_LANGUAGE_SHARE).map((m) => m.lang)) : [];
   const own = spoken.filter((l) => l !== "en");
   if (own.length > 0) return cleanLanguages([...own, "en"]);
-  return spoken.length > 0 ? spoken : [...chosen];
+  const all = cleanLanguages([...spoken, ...chosen]);
+  return all.length === 0 ? [] : cleanLanguages([...all, "en"]);
 }
 
 // ---------------------------------------------------------------- users and profiles

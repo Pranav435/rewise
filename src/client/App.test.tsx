@@ -135,6 +135,37 @@ describe("session", () => {
     expect(c.calls.resume).toBe(1);
   });
 
+  test("a listening problem shows as plain text (never announced while the mic is open), and goes when it clears", () => {
+    const { container } = setup(createFakeController({ status: "listening", notice: "offline" }));
+    expect(screen.getByText("No internet")).toBeInTheDocument();
+    expect(screen.getByText(/catches up on what you say when you're back online/)).toBeInTheDocument();
+    expect(container.querySelector('[aria-live],[role="status"],[role="alert"],[role="log"]')).toBeNull();
+  });
+
+  test("a faint voice says to move closer", () => {
+    setup(createFakeController({ status: "listening", notice: "quiet" }));
+    expect(screen.getByText("Your voice is faint")).toBeInTheDocument();
+    expect(screen.getByText("Move the phone closer, or speak up a little.")).toBeInTheDocument();
+  });
+
+  test("nothing heard at the start: asks whether they are speaking, focus on Keep listening, which resumes", async () => {
+    const user = userEvent.setup();
+    const { c } = setup(createFakeController({ status: "interrupted", noVoice: "silent" }));
+    expect(screen.getByRole("heading", { name: "No voice detected" })).toBeInTheDocument();
+    expect(screen.getByText(/^Are you speaking\?/)).toBeInTheDocument();
+    expect(screen.queryByText("Listening paused. Tap Resume.")).toBeNull();
+    const keep = screen.getByRole("button", { name: "Yes, keep listening" });
+    expect(keep).toHaveFocus();
+    await user.click(keep);
+    expect(c.calls.resume).toBe(1);
+  });
+
+  test("the stop sheet open when listening pauses: Keep listening takes focus once it closes", () => {
+    const c = createFakeController({ status: "interrupted", noVoice: "silent", confirmStop: true });
+    setup(c);
+    expect(screen.getByRole("button", { name: "Yes, keep listening", hidden: true })).not.toHaveFocus();
+  });
+
   test("confirmStop shows the sheet", async () => {
     const user = userEvent.setup();
     const { c } = setup(createFakeController({ status: "listening", confirmStop: true }));

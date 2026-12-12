@@ -77,6 +77,12 @@ export type InterruptionReason =
   | "page-hidden"
   | "socket-down";
 
+/** A problem shown on the listening screen while it lasts (src/core/listen-health.ts). */
+export type ListenNotice = "offline" | "offline-losing" | "reconnecting" | "reconnecting-losing" | "quiet";
+
+/** Why listening paused to ask whether the student is speaking: hardly any sound, or sound but no words. */
+export type NoVoiceKind = "silent" | "no-words";
+
 /** Report as it streams in, before `done`. */
 export interface PartialReport {
   outline: { topics: OutlineTopic[]; doubts: OutlineDoubt[] } | null;
@@ -96,6 +102,10 @@ export interface SessionState {
   doubtCount: number;
   gaps: Gap[];
   interruptedAtMs: number | null;
+  /** Paused after nothing was heard at the start, to ask whether they are speaking; null otherwise. */
+  noVoice: NoVoiceKind | null;
+  /** A problem with listening right now (no internet, the connection dropped, a faint voice); null when all is well. */
+  notice: ListenNotice | null;
   confirmStop: boolean;
   partial: PartialReport | null;
   report: Report | null;
@@ -113,6 +123,8 @@ export const INITIAL_SESSION_STATE: SessionState = {
   doubtCount: 0,
   gaps: [],
   interruptedAtMs: null,
+  noVoice: null,
+  notice: null,
   confirmStop: false,
   partial: null,
   report: null,
@@ -130,6 +142,9 @@ export type SessionEvent =
   | { type: "TICK"; nowMs: number }
   | { type: "INTERRUPTED"; atMs: number; reason: InterruptionReason }
   | { type: "RESUMED"; atMs: number }
+  /** Nothing heard at the start: pause and ask whether they are speaking. */
+  | { type: "NO_VOICE"; atMs: number; kind: NoVoiceKind }
+  | { type: "NOTICE"; notice: ListenNotice | null }
   | { type: "GAP"; gap: Gap }
   | { type: "BACK_PRESSED" }
   | { type: "CONFIRM_DISMISSED" }
@@ -166,6 +181,8 @@ export type SessionEffect =
   | { type: "persistAnalysisPending" }
   | { type: "requestAnalysis" }
   | { type: "acknowledgeDoubt" }
+  /** Ping, buzz and let go of the microphone, then say so: listening paused because nothing was heard. */
+  | { type: "noVoicePause"; kind: NoVoiceKind }
   | { type: "announce"; message: string }
   | { type: "focusReportHeading" };
 

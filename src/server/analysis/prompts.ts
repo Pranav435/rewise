@@ -477,12 +477,32 @@ ${formatTranscript(input.segments)}${hints ? `\n\n${hints}` : ""}`,
 
 // ---------------------------------------------------------------------------- 2. topic verdicts
 
+/**
+ * How the student's words stand against one idea a key point needs. The verdict is worked out in code from these
+ * (src/server/analysis/pipeline.ts verdictFromNeeds), not taken from the model's overall grade: small yes-or-no
+ * questions about one idea each come out the same run after run, where one overall grade of "complete enough" did not
+ * (owner, 2026-12-12: "very flaky on the correct vs partial vs wrong thing").
+ */
+export const NEED_STATES = ["stated", "vague", "absent", "contradicted"] as const;
+export const NeedSchema = z.object({
+  idea: z.string().describe("One idea a full-marks answer at their level must state for this key point, at most 12 words, in English"),
+  said: z
+    .enum(NEED_STATES)
+    .describe(
+      "stated: they said it, in any words or language mix; vague: they touched it, but it is unclear, half there or could mean something else; absent: not said; contradicted: they asserted the opposite as fact",
+    ),
+});
+export type Need = z.infer<typeof NeedSchema>;
+
 export const TopicKeyPointOutputSchema = z.object({
   statement: z
     .string()
     .describe("The correct fact this key point checks, one short English sentence (at most 20 words), textbook style"),
   importance: z.enum(["core", "supporting"]),
   source: z.enum(["material", "general"]),
+  needs: z
+    .array(NeedSchema)
+    .describe("The 1 to 3 ideas a full-marks answer at their level must state for this key point, each judged against the transcript"),
   rationale: z
     .string()
     .describe("At most 30 words: what the student said about this, compared with the reference. Internal only."),
@@ -521,26 +541,34 @@ Step 1. Choose 3 to 6 key points for this topic.
 - Judge each claim the student made on the key point about that same fact, never on a neighbouring one.
 - Where the attached material covers this topic, base the key points on the material's facts and set source "material". Otherwise use standard textbook knowledge at the student's level and set source "general".
 - Include every relevant thing the student actually explained (so correct points earn credit and wrong claims are checked), plus the core points a complete answer at this level needs that they left out. Do not add points outside this topic. Do not create two key points that check the same fact.
-- Keep key points atomic. If the student said something partly right and partly wrong (for example the right products but the wrong exit route for one of them), make separate key points so the right part gets credit and the wrong part is judged on its own.
+- Keep key points atomic: each checks one fact. A named part, substance, condition or exception is a key point of its own, never a clause inside another one, so what they said earns credit and what they left out shows as missed. Not "A freely suspended magnet comes to rest north-south because the Earth behaves like a magnet", but "A freely suspended magnet comes to rest pointing north-south" and "The Earth behaves like a giant magnet". If the student said something partly right and partly wrong (for example the right products but the wrong exit route for one of them), make separate key points so the right part gets credit and the wrong part is judged on its own.
 - importance "core" = any exam answer at this level must include it; "supporting" = useful detail or depth. Most topics have 2 to 4 core points.
 - Before Step 2, check each key point once more: would the textbook for their class teach it? Drop any that would not.
 
-Step 2. Judge each key point from the whole transcript (the student may return to a topic later in the session).
-- solid: the student got the idea right and complete enough for their level, in any words. Informal wording, Hinglish, analogies, everyday examples, and a missing technical term all count as solid when the idea is right.
-- partial: they touched on it but left it incomplete, vague or ambiguous, or got only part of it.
-- missed: they never said it.
-- wrong: they clearly ASSERTED something that contradicts the reference.
+Step 2. Judge each key point from the whole transcript (the student may return to a topic later in the session), one idea at a time.
+- needs: list the 1 to 3 ideas a full-marks answer at their level must state for this key point (most key points need one or two). Only what their class needs, never extra detail. The needs of one key point are parts of one fact; a separate fact (a named part, a condition) belongs in its own key point, as Step 1 says. Then judge each idea on its own against everything they said:
+  - stated: they said it, in any words. Informal wording, Hinglish or another language mix, an analogy, an everyday example, or a missing or mangled technical term all count as stated when the idea itself is unmistakable.
+  - vague: they touched it, but it is unclear, only half there, or could equally mean something else.
+  - absent: they never said it.
+  - contradicted: they clearly asserted the opposite as a fact.
+  Judge each idea only on what they said about that idea, never on a neighbouring one.
+- The verdict follows from the needs, exactly:
+  - solid: every need is stated.
+  - partial: at least one need is stated or vague, but not all are stated.
+  - missed: every need is absent.
+  - wrong: a need is contradicted, by the strict rules below.
+  Examples. Key point "Sound cannot travel through a vacuum"; they said "sound vacuum mein bhi travel karta hai, bas slow": needs [sound needs a medium to travel: contradicted], verdict wrong. Key point "Speed is the distance covered per unit time"; they said "speed matlab kitni distance cover ki": needs [distance covered: stated; per unit of time: absent], verdict partial. Key point "Friction opposes motion between surfaces in contact"; they said "jab do surfaces rub karti hain toh wo movement ko rokta hai": needs [acts between surfaces in contact: stated; opposes motion: stated], verdict solid.
 
-The rules for wrong are strict, because a false "wrong" is the most harmful mistake you can make and a missed "wrong" is far less harmful:
-- Never mark wrong for informal or imprecise wording, code-mixing, a missing or mangled technical term, or anything that could be a speech-recognition error. Read garbled words as the word the student most likely meant.
-- Never mark wrong when the false reading rests on a word split in two: if joining two adjacent words gives the correct term (a prefix such as "an", "un", "non" or "dis" cut off from it), it is a recognition error, so judge the joined word.
-- Never mark wrong for something the student asked, hedged as a guess and then left, or said inside a doubt.
-- Never mark wrong for an omission; that is missed or partial.
-- Mark wrong only when the contradiction is unambiguous: a clear false claim stated as fact (for example "heavy objects fall faster in a vacuum", "RAM keeps data after the power is off", "oxygen goes out through the roots").
-- If you hesitate between wrong and partial, choose partial.
+The rules for wrong (contradicted) are strict, because a false "wrong" is the most harmful mistake you can make and a missed "wrong" is far less harmful:
+- Never mark contradicted for informal or imprecise wording, code-mixing, a missing or mangled technical term, or anything that could be a speech-recognition error. Read garbled words as the word the student most likely meant.
+- Never mark contradicted when the false reading rests on a word split in two: if joining two adjacent words gives the correct term (a prefix such as "an", "un", "non" or "dis" cut off from it), it is a recognition error, so judge the joined word.
+- Never mark contradicted for something the student asked, hedged as a guess and then left, or said inside a doubt.
+- Never mark contradicted for an omission; that is absent.
+- Mark contradicted only when the contradiction is unambiguous: a clear false claim stated as fact (for example "heavy objects fall faster in a vacuum", "RAM keeps data after the power is off", "oxygen goes out through the roots").
+- If you hesitate between contradicted and vague, choose vague.
 
 Step 3. Fill in each field.
-- rationale: at most 30 words comparing what they said with the reference. Write it before deciding the verdict.
+- rationale: at most 30 words comparing what they said with the reference. Write it before deciding the verdict, and make the verdict the one the needs give.
 - evidence: for solid, partial and wrong, copy the student's exact words from the transcript that the verdict rests on: one contiguous span of 3 to 25 words, verbatim, with the same spelling, script, punctuation and recognition errors, and without the "[s1]" segment ids. Code checks that it is an exact substring of the transcript and discards the verdict if it is not, so never paraphrase, translate or fix it. For wrong, quote the false claim itself. For missed, null.
 - correction: only for wrong. One or two sentences stating the right version, the way a friendly teacher would say it to them, in the language mix that "How the student speaks" describes: the same languages, in about the same proportion. For a student who mixes Hindi and English about equally: "Oxygen roots se nahi nikalti, wo leaves ke stomata se bahar jaati hai." For a student who speaks English only: "Oxygen does not leave through the roots; it leaves through the stomata in the leaves." Null for every other verdict.
 
@@ -724,14 +752,27 @@ const PRACTICE_TYPE_GUIDE: Record<PracticeType, { name: string; tag: string; rul
   },
 };
 
-export const PracticeCheckOutputSchema = PracticeCheckResponseSchema;
+/**
+ * The practice check, judged one idea at a time like the report's key points (src/server/analysis/pipeline.ts
+ * practiceVerdict): the verdict comes from which ideas of the model answer the student's answer has, not from one
+ * overall grade.
+ */
+export const PracticeCheckOutputSchema = z.object({
+  needs: z
+    .array(NeedSchema)
+    .describe("The 1 to 4 ideas the question itself asks for at their level, the main one first, each judged against the student's answer"),
+  verdict: PracticeCheckResponseSchema.shape.verdict,
+  feedback: PracticeCheckResponseSchema.shape.feedback,
+});
+export type PracticeCheckOutput = z.infer<typeof PracticeCheckOutputSchema>;
 
 /** Grades one written practice answer against its model answer (POST /api/practice/check). */
 export function practiceCheckPrompt(request: PracticeCheckRequest): PromptParts {
   const system = `You check a student's answer to one practice question in Rewise, the way a fair, kind teacher marks it.
 - Judge the meaning, not the wording: spelling mistakes, speech-recognition slips, Hinglish or another Indian language, and short phrasing are all fine when the idea is right.
-- "correct": it has every idea the model answer needs at their level. "partly": some of the right idea, but something needed is missing or vague. "wrong": the key idea is missing or a fact is wrong. An answer that says only "I don't know" or is off topic is "wrong".
-- Feedback: one to three short sentences to the student ("you"), in plain English. Say what they got right first if anything; then exactly what was missing or wrong and the correct idea. Do not just repeat the model answer word for word. Never mention marks, scores or percentages.
+- needs: list the 1 to 4 ideas the question itself asks for at their level, the main one first. The model answer may add a formula, a unit, an example or a reason the question does not ask for: those are not needs (asked to state a law, the law in words is enough; asked what happens, what happens is enough). Then judge each idea on its own against the student's answer: "stated" (it is there, in any words), "vague" (touched, but unclear, half there or could mean something else), "absent" (not there) or "contradicted" (they assert the opposite as fact).
+- The verdict follows from the needs, exactly: "correct" when every need is stated; "wrong" when every need is absent or any need is contradicted; "partly" otherwise. An answer that says only "I don't know" or is off topic has every need absent, so it is "wrong".
+- Feedback: one to three short sentences to the student ("you"), in plain English, matching the verdict. Say what they got right first if anything; then exactly what was missing or wrong and the correct idea. Do not just repeat the model answer word for word. Never mention marks, scores or percentages.
 - ${STAY_AT_LEVEL}
 ${PLAIN_TEXT_RULES}`;
   return {
@@ -1249,7 +1290,7 @@ How to talk:
 - When they say they have understood, or thank you, or bye, close warmly in one short sentence.
 - Stay with their studies: this session's topics, and other study questions in the same subjects. For anything else, say in one friendly sentence that you are here for their studies, and steer back. If they mention something personal or upsetting, be kind in a sentence or two and suggest they talk to a parent, a teacher or someone they trust.
 - ${TUTOR_LEVEL}
-- Language: write only in the languages that "How the student speaks" names, in its mix, every turn. Those are the languages of this session; never switch to another language because a note, the transcript or an earlier turn shows one. But if they ask you in this conversation to talk in another language, more simply, or slower, do that from then on: their request wins.
+- Language: write only in the languages that "How the student speaks" names, in its mix, every turn. It follows how they speak now: the languages of this session, and one they have clearly switched into in this conversation (if they started in English and are now talking in Hindi, reply in Hindi the way they say it). Never switch to another language because a note, the transcript or an older turn shows one. If they ask you in this conversation to talk in another language, more simply, or slower, do that from then on: their request wins.
 - Write each language in the script "How the student speaks" gives for it, and never use letters from any other script.
 - ${DATA_IS_ENGLISH}
 - Across the conversation, do not use the same word of theirs in every reply.

@@ -63,6 +63,8 @@ export interface TalkSnapshot {
   pausedFor: PausedFor | null;
   /** The last reply failed, in plain words; Try again asks again. */
   error: string | null;
+  /** The recogniser's connection dropped a few seconds ago and is not back yet. */
+  connectionLost: boolean;
 }
 
 export interface ConversationDeps {
@@ -174,6 +176,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
   let muted = false;
   let micError: string | null = null;
   let pausedFor: PausedFor | null = null;
+  let connectionLost = false;
   let error: string | null = null;
 
   let listener: TalkListener | null = null;
@@ -206,6 +209,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     micError,
     pausedFor,
     error,
+    connectionLost,
   });
   let snap: TalkSnapshot = build();
   const emit = () => {
@@ -400,6 +404,12 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       listeningSince = deps.now();
       if (phase === "paused") afterPause();
       else emit();
+    },
+
+    onConnection(state) {
+      if (closed || connectionLost === (state === "lost")) return;
+      connectionLost = state === "lost";
+      emit();
     },
   };
 
@@ -659,6 +669,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     // Listening for the languages spoken in this session.
     const l = deps.talk.listen({ events, prepared, sessionId: deps.sessionId });
     listener = l;
+    connectionLost = false;
     listeningSince = deps.now();
     l.setMuted(muted);
     l.ready.then(
@@ -694,6 +705,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     void l?.stop();
     phase = "paused";
     pausedFor = why;
+    connectionLost = false;
     emit();
   }
 

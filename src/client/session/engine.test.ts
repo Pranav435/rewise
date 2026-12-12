@@ -41,7 +41,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const tickers: Array<() => void> = [];
   const onlineListeners: Array<() => void> = [];
   let online = opts.online ?? true;
-  const captures: Array<{ options: CaptureOptions; start: ReturnType<typeof vi.fn>; rebase: ReturnType<typeof vi.fn> }> = [];
+  const captures: Array<{ options: CaptureOptions; start: ReturnType<typeof vi.fn>; rebase: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; ping: ReturnType<typeof vi.fn> }> = [];
   const speeches: FakeSpeech[] = [];
   const announce = vi.fn();
   const vibrate = vi.fn();
@@ -77,8 +77,10 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     createCapture: (options) => {
       const start = vi.fn(async () => undefined);
       const rebase = vi.fn();
-      captures.push({ options, start, rebase });
-      return { start, stop: vi.fn(async () => undefined), getLevel: () => 0.3, rebase } satisfies Capture;
+      const stop = vi.fn(async () => undefined);
+      const ping = vi.fn(async () => undefined);
+      captures.push({ options, start, rebase, stop, ping });
+      return { start, stop, getLevel: () => 0.3, rebase, ping } satisfies Capture;
     },
     createSpeech: (kind, options) => {
       speechOptions.push(options);
@@ -297,6 +299,108 @@ describe("session engine", () => {
     expect(h.captures[1]?.options.clockOffsetMs).toBe(5000);
   });
 
+  describe("listening health (owner, 2026-12-12)", () => {
+    /** Starts a live session with the recogniser connected; returns its speech events. */
+    async function live() {
+      const h = setup({ speechMode: "live" });
+      await h.controller.ready;
+      h.controller.start();
+      await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+      const events = h.speeches[0]!.events;
+      events.onConnectionState("open");
+      return { h, events };
+    }
+    /** `seconds` of frames at `level` (0 = silence), one tick a second. */
+    function listen(h: ReturnType<typeof setup>, fromS: number, seconds: number, level = 0) {
+      for (let t = fromS; t < fromS + seconds; t++) {
+        for (let f = 0; f < 10; f++) {
+          h.setNow(1_000_000 + t * 1000 + f * 100);
+          h.captures.at(-1)?.options.onFrame(new Int16Array(160).fill(level), t * 1000 + f * 100);
+        }
+        h.setNow(1_000_000 + (t + 1) * 1000);
+        for (const tick of [...h.tickers]) tick();
+      }
+    }
+
+    it("nothing heard in the first 15 s: pings, buzzes, lets go of the microphone and asks; Keep listening resumes", async () => {
+      const { h } = await live();
+      listen(h, 0, 14);
+      expect(h.status()).toBe("listening");
+      listen(h, 14, 2);
+      expect(h.status()).toBe("interrupted");
+      expect(h.controller.getState().noVoice).toBe("silent");
+      expect(h.vibrate).toHaveBeenCalledWith([150, 100, 150]);
+      expect(h.captures[0]!.ping).toHaveBeenCalledTimes(1);
+      // Said only once the microphone is let go.
+      await vi.waitFor(() => expect(h.announce).toHaveBeenLastCalledWith(expect.stringMatching(/^No voice detected\. Are you speaking\?/)));
+      expect(h.captures[0]!.stop.mock.invocationCallOrder[0]!).toBeLessThan(h.announce.mock.invocationCallOrder.at(-1)!);
+      // Nothing more reaches the recogniser while it asks.
+      const pushed = h.speeches[0]!.pushAudio.mock.calls.length;
+      h.captures[0]!.options.onFrame(new Int16Array(160), 16_000);
+      expect(h.speeches[0]!.pushAudio.mock.calls.length).toBe(pushed);
+      h.controller.resume();
+      await h.waitStatus("listening");
+      expect(h.controller.getState().noVoice).toBeNull();
+      expect(h.captures).toHaveLength(2);
+    });
+
+    it("a voice with no words: asks as can't make out any words", async () => {
+      const { h } = await live();
+      listen(h, 0, 30, 2000);
+      expect(h.controller.getState().noVoice).toBe("no-words");
+    });
+
+    it("any words heard at the start mean it never asks, however quiet it is after", async () => {
+      const { h, events } = await live();
+      listen(h, 0, 3);
+      events.onInterim("photosynthesis mein");
+      listen(h, 3, 40);
+      expect(h.status()).toBe("listening");
+    });
+
+    it("the demo recogniser (mock mode) never asks: its words do not come from the microphone", async () => {
+      const h = setup({ speechMode: "mock" });
+      await h.controller.ready;
+      h.controller.start();
+      await vi.waitFor(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+      h.speeches[0]!.events.onConnectionState("open");
+      listen(h, 0, 30);
+      expect(h.status()).toBe("listening");
+    });
+
+    it("no internet shows a notice at once, and it goes when the phone is back online; a dropped connection after a grace", async () => {
+      const { h, events } = await live();
+      events.onInterim("hello");
+      listen(h, 0, 2, 2000);
+      expect(h.controller.getState().notice).toBeNull();
+      h.setOnline(false);
+      listen(h, 2, 1, 2000);
+      expect(h.controller.getState().notice).toBe("offline");
+      h.setOnline(true);
+      listen(h, 3, 1, 2000);
+      expect(h.controller.getState().notice).toBeNull();
+      events.onConnectionState("reconnecting");
+      listen(h, 4, 2, 2000);
+      expect(h.controller.getState().notice).toBeNull();
+      listen(h, 6, 2, 2000);
+      expect(h.controller.getState().notice).toBe("reconnecting");
+      events.onConnectionState("open");
+      listen(h, 8, 1, 2000);
+      expect(h.controller.getState().notice).toBeNull();
+      // Never announced while the microphone is open.
+      expect(h.announce).toHaveBeenCalledTimes(1);
+    });
+
+    it("stopping clears the notice", async () => {
+      const { h } = await live();
+      h.setOnline(false);
+      listen(h, 0, 1);
+      expect(h.controller.getState().notice).toBe("offline");
+      h.controller.stop();
+      expect(h.controller.getState().notice).toBeNull();
+    });
+  });
+
   it("opens the sample report and streams the canned exam answer offline", async () => {
     await h.controller.ready;
     h.controller.openSampleReport();
@@ -481,8 +585,9 @@ describe("session engine", () => {
     const boom = new Error("worklet failed");
     h.deps.createCapture = (options) => {
       const start = vi.fn(async () => { throw boom; });
-      h.captures.push({ options, start, rebase: vi.fn() });
-      return { start, stop: vi.fn(async () => undefined), getLevel: () => 0, rebase: vi.fn() } satisfies Capture;
+      const stop = vi.fn(async () => undefined);
+      h.captures.push({ options, start, rebase: vi.fn(), stop, ping: vi.fn() });
+      return { start, stop, getLevel: () => 0, rebase: vi.fn() } satisfies Capture;
     };
     h.controller.dispose();
     const c = createSessionController(h.deps);
@@ -1202,7 +1307,8 @@ describe("Talk it through (engine)", () => {
     const listener = h.controller.talk.listen({ events: none, sessionId: sid });
     expect(h.speeches.at(-1)?.kind).toBe("deepgram");
     const languages = async () => (h.speechOptions.at(-1) as { languages: Promise<readonly string[]> }).languages;
-    // The session is all but entirely English: the English model.
+    // The session is all but entirely English: English, and the student's own languages (none chosen here), so they
+    // can switch partway; the server widens English alone to Hindi too, always with the code-switching model.
     expect(await languages()).toEqual(["en"]);
     expect(h.captures.at(-1)!.options.hiddenInterrupts).toBe(false);
     await listener.stop();
@@ -1215,6 +1321,36 @@ describe("Talk it through (engine)", () => {
     // Without a session: the student's settings, as for a study session.
     h.controller.talk.listen({ events: none });
     expect(await (h.speechOptions.at(-1) as { languages: Promise<readonly string[]> }).languages).toEqual([]);
+  });
+
+  it("a conversation's recogniser connection: lost only after a few seconds down, ok when it is back", async () => {
+    const h = setup({ speechMode: "live" });
+    await withSession(h);
+    const onConnection = vi.fn();
+    const none = { onInterim: () => undefined, onSegment: () => undefined, onInterrupted: () => undefined, onRecovered: () => undefined, onConnection };
+    h.controller.talk.listen({ events: none, sessionId: sid });
+    await vi.waitFor(() => expect(h.speeches.at(-1)?.start).toHaveBeenCalled());
+    const events = h.speeches.at(-1)!.events;
+    events.onConnectionState("open");
+    events.onConnectionState("reconnecting");
+    events.onConnectionState("open"); // back within the grace: nothing said
+    h.fire(3000);
+    expect(onConnection).not.toHaveBeenCalled();
+    events.onConnectionState("reconnecting");
+    h.fire(3000);
+    expect(onConnection).toHaveBeenLastCalledWith("lost");
+    events.onConnectionState("open");
+    expect(onConnection).toHaveBeenLastCalledWith("ok");
+  });
+
+  it("a conversation whose recogniser never connects is shown as lost after the grace", async () => {
+    const h = setup({ speechMode: "live" });
+    await withSession(h);
+    const onConnection = vi.fn();
+    const none = { onInterim: () => undefined, onSegment: () => undefined, onInterrupted: () => undefined, onRecovered: () => undefined, onConnection };
+    h.controller.talk.listen({ events: none, sessionId: sid });
+    h.fire(3000);
+    expect(onConnection).toHaveBeenLastCalledWith("lost");
   });
 
   it("a microphone that will not open says why, in plain words", async () => {

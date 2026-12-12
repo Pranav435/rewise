@@ -53,8 +53,8 @@ export function prepareAudio(): PreparedAudio | null {
 export interface CaptureOptions {
   /** Context + stream created during the priming tap; used instead of creating new ones. */
   prepared?: PreparedAudio | null;
-  /** PCM16 mono 16 kHz frame; `atMs` = session-clock time of its first sample. */
-  onFrame(frame: Int16Array, atMs: number): void;
+  /** PCM16 mono 16 kHz frame; `atMs` = session-clock time of its first sample; `rms` its loudness (0 to 1). */
+  onFrame(frame: Int16Array, atMs: number, rms?: number): void;
   /** `backdateMs`: the cause began this long before it was detected (digital silence). */
   onInterrupted(reason: InterruptionReason, backdateMs?: number): void;
   /** The microphone stream is available (permission settled); the engine's start watchdog counts from here. */
@@ -80,7 +80,18 @@ export interface Capture {
   getLevel(): number;
   /** Restart the session-clock stamping at `sessionMs` (after an in-place recovery recorded a gap). */
   rebase(sessionMs: number): void;
+  /**
+   * Two short falling notes through the capture's own audio context, which the Start tap unlocked (iOS plays nothing
+   * from a context made outside a tap). Resolves when they have played, or at once when there is no running context.
+   */
+  ping?(): Promise<void>;
 }
+
+/** The ping's notes: falling, so it is not taken for Talk it through's rising "heard you" chime. */
+const PING_NOTES: ReadonlyArray<readonly [hz: number, ms: number]> = [
+  [880, 140],
+  [587, 220],
+];
 
 const STALL_MS = 2000;
 
@@ -185,7 +196,7 @@ export function createCapture(options: CaptureOptions): Capture {
         // already rebased the clock, so the frame lands after the gap rather than inside it.
         const atMs = offset + frameIndex * CAPTURE_FRAME_MS;
         frameIndex++;
-        options.onFrame(frame, atMs);
+        options.onFrame(frame, atMs, e.data.rms);
       };
 
       const on = <T extends EventTarget>(target: T, type: string, fn: () => void) => {
@@ -230,6 +241,34 @@ export function createCapture(options: CaptureOptions): Capture {
 
     getLevel() {
       return stopped || !ctx ? 0 : level;
+    },
+
+    ping() {
+      const context = ctx;
+      if (stopped || !context || context.state !== "running") return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        try {
+          let at = context.currentTime + 0.02;
+          for (const [hz, ms] of PING_NOTES) {
+            const osc = context.createOscillator();
+            const gain = context.createGain();
+            osc.type = "sine";
+            osc.frequency.value = hz;
+            const end = at + ms / 1000;
+            gain.gain.setValueAtTime(0, at);
+            gain.gain.linearRampToValueAtTime(0.18, at + 0.01);
+            gain.gain.setValueAtTime(0.18, end - 0.04);
+            gain.gain.linearRampToValueAtTime(0, end);
+            osc.connect(gain).connect(context.destination);
+            osc.start(at);
+            osc.stop(end);
+            at = end + 0.03;
+          }
+          setTimeout(resolve, Math.ceil((at - context.currentTime) * 1000) + 50);
+        } catch {
+          resolve();
+        }
+      });
     },
   };
 }

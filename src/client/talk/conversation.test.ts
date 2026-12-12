@@ -657,6 +657,19 @@ describe("pauses and closing", () => {
     expect(t.c.getSnapshot()).toMatchObject({ phase: "listening", pausedFor: null });
   });
 
+  test("a lost recogniser connection shows while it lasts, and a pause clears it", async () => {
+    const t = setup();
+    await opened(t);
+    expect(t.c.getSnapshot().connectionLost).toBe(false);
+    t.ear().onConnection?.("lost");
+    expect(t.c.getSnapshot().connectionLost).toBe(true);
+    t.ear().onConnection?.("ok");
+    expect(t.c.getSnapshot().connectionLost).toBe(false);
+    t.ear().onConnection?.("lost");
+    t.clock.advance(TALK_IDLE_PAUSE_MS);
+    expect(t.c.getSnapshot()).toMatchObject({ pausedFor: "idle", connectionLost: false });
+  });
+
   test("a question taken back to be added to is never lost: a pause keeps it and asks it when listening comes back", async () => {
     const t = setup();
     await opened(t);

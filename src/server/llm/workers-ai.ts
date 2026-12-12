@@ -14,7 +14,7 @@
  * Sources (read 2026-11-29): worker-configuration.d.ts (Ai.run, ChatCompletionsInput, gpt-oss-120b inputs),
  * developers.cloudflare.com/workers-ai (pricing, json-mode, markdown-conversion, data-usage).
  */
-import { ANALYSIS_MODEL, VISION_MODEL } from "@shared/config";
+import { ANALYSIS_MODEL, STRUCTURED_SEED, STRUCTURED_TEMPERATURE, VISION_MODEL } from "@shared/config";
 import { LlmError, type LlmClient, type LlmContent, type LlmStructuredRequest, type LlmTextRequest } from "@shared/llm";
 
 export const WORKERS_AI_TIMEOUT_MS = 240_000;
@@ -37,6 +37,8 @@ export interface ChatBody {
   messages: Array<{ role: "system" | "user"; content: string | ContentPart[] }>;
   max_tokens: number;
   reasoning_effort?: "low" | "medium" | "high";
+  temperature?: number;
+  seed?: number;
   response_format?: { type: "json_schema"; json_schema: { name: string; schema: Record<string, unknown>; strict: true } };
   stream?: true;
 }
@@ -279,6 +281,8 @@ export function createWorkersAiLlm(options: WorkersAiOptions): LlmClient {
       // gpt-oss reasons at low | medium | high and cannot turn it off; other Workers AI models get their defaults.
       // A local model (any name outside @cf/) gets it too: the Studio's Qwen server defaults to high, which is slow.
       ...(model.includes("gpt-oss") || !model.startsWith("@cf/") ? { reasoning_effort: request.effort } : {}),
+      // Structured calls mark and sort: the same input should give the same answer (src/shared/config.ts).
+      ...(jsonSchema ? { temperature: STRUCTURED_TEMPERATURE, seed: STRUCTURED_SEED } : {}),
     };
   }
 

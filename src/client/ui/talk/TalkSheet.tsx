@@ -47,6 +47,24 @@ const PAUSED = {
 } as const;
 
 const NO_VOICE = "Your browser can't speak, so Rewise's answers appear here to read.";
+
+/** Problems with the connection, shown while they last (plain text: read aloud over the open microphone, they would be heard as the student). */
+const OFFLINE = { title: "No internet", detail: "Rewise can't hear or answer you until you're back online." };
+const RECONNECTING = { title: "Reconnecting…", detail: "Keep going: Rewise catches up on what you say when it's back." };
+
+function subscribeOnline(onChange: () => void): () => void {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+/** The browser's own idea of the network, kept current. */
+function useOnline(): boolean {
+  return useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
+}
 const HEADPHONES = "Headphones help: then Rewise hears only you.";
 
 /**
@@ -192,6 +210,7 @@ const EMPTY: TalkSnapshot = {
   micError: null,
   pausedFor: null,
   error: null,
+  connectionLost: false,
 };
 const NO_VOICE_STATUS: VoiceStatus = { kind: "none" };
 const noop = () => () => undefined;
@@ -248,6 +267,8 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
     voice ? voice.status : () => NO_VOICE_STATUS,
     voice ? voice.status : () => NO_VOICE_STATUS,
   );
+  const online = useOnline();
+  const connection = !online ? OFFLINE : s.connectionLost && !s.pausedFor && s.phase !== "closed" ? RECONNECTING : null;
   const [draft, setDraft] = useState("");
   const inputId = useId();
   const logRef = useRef<HTMLOListElement>(null);
@@ -287,6 +308,12 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
               <IconMic />
               Resume listening
             </button>
+          </div>
+        )}
+        {connection && (
+          <div className="talk__notice talk__notice--problem" key={connection.title}>
+            <p className="talk__notice-title">{connection.title}</p>
+            <p>{connection.detail}</p>
           </div>
         )}
         {s.micError && (

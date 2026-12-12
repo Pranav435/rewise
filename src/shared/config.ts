@@ -15,6 +15,17 @@ export const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
  */
 export const LOCAL_MODEL = "youssofal-qwen4-35b-a3b-mtplx-optimized-speed";
 
+/**
+ * Sampling for every structured call (the report's outline, verdicts and doubts, practice checks, memory): low and
+ * seeded, so the same session marked twice comes out the same (owner, 2026-12-12: "very flaky on the correct vs
+ * partial vs wrong thing"). Measured that day on the Studio's model: asked three times whether one answer to "State
+ * Ohm's law" was complete, its default sampling said partial, partial, complete; at 0.2 with a seed, the same reply
+ * three times, in 2.6 s against 6.6 s. Not 0: Qwen's guidance warns greedy decoding can loop while reasoning. Text the
+ * student reads as writing (tutor replies, resources, the recap) keeps the model's own sampling.
+ */
+export const STRUCTURED_TEMPERATURE = 0.2;
+export const STRUCTURED_SEED = 7;
+
 /** Decision 12: 30-minute cap, enforced by the server and auto-stopped by the client. */
 export const MAX_SESSION_MS = 30 * 60 * 1000;
 
@@ -46,6 +57,8 @@ export const START_TO_CAPTURE_BUDGET_MS = 1000;
 
 /** Doubt acknowledgement (decision 17). */
 export const DOUBT_VIBRATE_MS = 30;
+/** Listening paused because nothing was heard at the start: two firm buzzes, unlike a doubt's tick. */
+export const NO_VOICE_VIBRATE: readonly number[] = [150, 100, 150];
 
 /** Exam-ready answer limit (AC7). */
 export const EXAM_ANSWER_MAX_WORDS = 200;

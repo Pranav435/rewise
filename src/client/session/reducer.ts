@@ -2,6 +2,7 @@ import { MAX_SESSION_MS } from "@shared/config";
 import type { Gap } from "@shared/report";
 import {
   INITIAL_SESSION_STATE,
+  type NoVoiceKind,
   type PartialReport,
   type ReducerResult,
   type SessionEffect,
@@ -12,6 +13,11 @@ import {
 import { countParkedDoubts } from "../../core/doubt";
 
 const LISTENING_ANNOUNCEMENT = "Listening. Tap Stop when you're done.";
+/** Said once listening has paused and the microphone is let go (the engine), so the screen reader's voice is not recorded. */
+export const NO_VOICE_ANNOUNCEMENT: Record<NoVoiceKind, string> = {
+  silent: "No voice detected. Are you speaking? Listening is paused. Tap Yes, keep listening to carry on, or Stop.",
+  "no-words": "Rewise can't make out any words. Are you speaking? Listening is paused. Tap Yes, keep listening to carry on, or Stop.",
+};
 const STOPPING_ANNOUNCEMENT = "Stopped. Preparing your report.";
 
 const result = (state: SessionState, effects: SessionEffect[] = []): ReducerResult => ({ state, effects });
@@ -51,7 +57,7 @@ const startListening = (state: SessionState, sessionId: string, nowMs: number): 
 
 const stop = (state: SessionState, nowMs: number): ReducerResult => {
   const elapsedMs = state.startedAtMs === null ? state.elapsedMs : Math.max(0, nowMs - state.startedAtMs);
-  return result({ ...state, status: "stopping", confirmStop: false, elapsedMs }, [
+  return result({ ...state, status: "stopping", confirmStop: false, elapsedMs, notice: null, noVoice: null }, [
     { type: "stopCapture" },
     { type: "stopSpeech" },
     { type: "releaseWakeLock" },
@@ -131,9 +137,19 @@ export const sessionReducer: SessionReducer = (state, event) => {
     case "INTERRUPTED":
       return state.status === "listening" ? result({ ...state, status: "interrupted", interruptedAtMs: event.atMs }) : result(state);
 
+    case "NO_VOICE":
+      return state.status === "listening"
+        ? result({ ...state, status: "interrupted", interruptedAtMs: event.atMs, noVoice: event.kind, notice: null }, [
+            { type: "noVoicePause", kind: event.kind },
+          ])
+        : result(state);
+
+    case "NOTICE":
+      return isCapturing(state) && state.notice !== event.notice ? result({ ...state, notice: event.notice }) : result(state);
+
     case "RESUMED":
       return state.status === "interrupted"
-        ? result({ ...state, status: "listening", interruptedAtMs: null }, [{ type: "acquireWakeLock" }])
+        ? result({ ...state, status: "listening", interruptedAtMs: null, noVoice: null }, [{ type: "acquireWakeLock" }])
         : result(state);
 
     case "GAP":

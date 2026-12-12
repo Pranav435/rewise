@@ -224,6 +224,11 @@ export interface TalkListenEvents {
   onInterrupted(reason: string): void;
   /** Listening works again after an interruption. */
   onRecovered(): void;
+  /**
+   * The recogniser's connection dropped and has not come back for a few seconds ("lost"), or it is back ("ok"): what
+   * the student says meanwhile is held, up to 30 s, and heard when it returns.
+   */
+  onConnection?(state: "ok" | "lost"): void;
 }
 
 export interface TalkListenOptions {

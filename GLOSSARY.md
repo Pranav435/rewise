@@ -20,6 +20,14 @@ _Avoid_: Recording, notes
 A stretch of a session where listening was interrupted for longer than Rewise could cover, so nothing was heard.
 _Avoid_: Dropout, silence
 
+**Listening problem**:
+Something wrong with listening that the listening screen shows while it lasts: no internet, the recogniser's connection dropped, or a faint voice. Shown, never announced while the microphone is open.
+_Avoid_: Error, warning, alert
+
+**No voice detected**:
+Listening paused because nothing at all was made out in the first 15 seconds: Rewise pings, lets go of the microphone and asks whether the student is speaking.
+_Avoid_: Silence timeout
+
 **Doubt**:
 A question the student parks mid-session by saying "doubt", or by saying in their own words that they don't know or understand something (decision 27), answered in the report.
 _Avoid_: Query, question (on its own), flag
@@ -77,6 +85,10 @@ _Avoid_: Skipped, absent
 **Wrong**:
 The verdict for a key point where the student asserted something that contradicts the reference.
 _Avoid_: Incorrect, error, mistake
+
+**Need**:
+One idea a key point needs a full-marks answer at the student's level to state. Each is judged on its own (stated, vague, absent or contradicted), and the verdict is worked out from them (decision 34).
+_Avoid_: Criterion, sub-point, rubric item
 
 **Evidence**:
 The student's own words, quoted exactly from the transcript, that a verdict rests on.

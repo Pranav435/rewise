@@ -118,8 +118,8 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
     focusReportHeading() {
       requestAnimationFrame(() => document.getElementById("report-heading")?.focus());
     },
-    vibrate(ms) {
-      navigator.vibrate?.(ms);
+    vibrate(pattern) {
+      navigator.vibrate?.(typeof pattern === "number" ? pattern : [...pattern]);
     },
     online: {
       isOnline: () => navigator.onLine,

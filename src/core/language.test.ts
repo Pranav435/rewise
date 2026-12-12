@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { blendProfiles, classifyWord, languageProfile, languageProfileOfText, mergeProfiles, onlyLanguages, shareOf, sumProfiles } from "./language";
-import { sessionListenLanguages } from "@shared/account";
+import { deepgramListen, sessionListenLanguages } from "@shared/account";
 import { likelyRecapLang } from "@shared/language";
 
 describe("classifyWord", () => {
@@ -196,19 +196,26 @@ describe("a session's own languages (Talk it through, owner 2026-12-12)", () => 
     expect(onlyLanguages(heard, ["ta"])).toEqual({ words: 0, mix: [] });
   });
 
-  test("the conversation listens for the session's languages only: English alone gets the English model", () => {
+  test("a session with an Indian language: the conversation listens for it and English, not the student's others", () => {
     const chosen = ["hi", "gu", "ta"] as const;
-    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, chosen)).toEqual(["en"]);
     expect(sessionListenLanguages({ words: 300, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] }, chosen)).toEqual(["en", "hi"]);
     // Gujarati alone still expects English terms.
     expect(sessionListenLanguages({ words: 300, mix: [{ lang: "gu", share: 1 }] }, chosen)).toEqual(["en", "gu"]);
-    // A sliver under 6% is a recognition slip, not a language of the session.
-    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 0.95 }, { lang: "mr", share: 0.05 }] }, chosen)).toEqual(["en"]);
   });
 
-  test("a session too short to tell, or in no language Rewise listens in, falls back on the student's settings", () => {
-    expect(sessionListenLanguages({ words: 3, mix: [{ lang: "en", share: 1 }] }, ["hi"])).toEqual(["hi"]);
+  test("an English session listens for English and the student's own languages, so they can switch partway (owner, 2026-12-12)", () => {
+    const chosen = ["hi", "gu", "ta"] as const;
+    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, chosen)).toEqual(["en", "hi", "gu", "ta"]);
+    // A sliver under 6% is a recognition slip, not a language of the session.
+    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 0.95 }, { lang: "mr", share: 0.05 }] }, chosen)).toEqual(["en", "hi", "gu", "ta"]);
+    // No languages chosen: English, which deepgramListen widens to Hindi as well.
+    expect(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, [])).toEqual(["en"]);
+    expect(deepgramListen(sessionListenLanguages({ words: 300, mix: [{ lang: "en", share: 1 }] }, []))).toEqual({ language: "multi", hints: ["en", "hi"] });
+  });
+
+  test("a session too short to tell, or in no language Rewise listens in, uses the student's settings and English", () => {
+    expect(sessionListenLanguages({ words: 3, mix: [{ lang: "en", share: 1 }] }, ["hi"])).toEqual(["en", "hi"]);
     expect(sessionListenLanguages(undefined, [])).toEqual([]);
-    expect(sessionListenLanguages({ words: 100, mix: [{ lang: "ml", share: 1 }] }, ["ta"])).toEqual(["ta"]);
+    expect(sessionListenLanguages({ words: 100, mix: [{ lang: "ml", share: 1 }] }, ["ta"])).toEqual(["en", "ta"]);
   });
 });

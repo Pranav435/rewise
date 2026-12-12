@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ANALYSIS_MODEL, LOCAL_MODEL, VISION_MODEL } from "@shared/config";
+import { ANALYSIS_MODEL, LOCAL_MODEL, STRUCTURED_SEED, STRUCTURED_TEMPERATURE, VISION_MODEL } from "@shared/config";
 import { LlmError } from "@shared/llm";
 import { toJsonSchema } from "./json-schema";
 import { pdfToMarkdown, resolveLlm } from "./select";
@@ -54,6 +54,8 @@ describe("workers ai adapter: structured", () => {
     expect(out).toEqual({ answer: "hi", n: 2 });
     const body = bodies[0]!;
     expect(body).toMatchObject({ model: ANALYSIS_MODEL, max_tokens: 1234, reasoning_effort: "medium" });
+    // Marking is low and seeded: the same session marked twice comes out the same.
+    expect(body).toMatchObject({ temperature: STRUCTURED_TEMPERATURE, seed: STRUCTURED_SEED });
     expect(body).not.toHaveProperty("response_format");
     expect(body).not.toHaveProperty("stream");
     const [system, user] = body.messages;
@@ -154,6 +156,9 @@ describe("workers ai adapter: streamText", () => {
     for await (const c of createWorkersAiLlm({ transport, onUsage: (u) => usage.push(u) }).streamText(textAsk)) chunks.push(c);
     expect(chunks).toEqual(["Hel", "lo"]);
     expect(bodies[0]).toMatchObject({ model: ANALYSIS_MODEL, max_tokens: 50, reasoning_effort: "high" });
+    // Writing keeps the model's own sampling.
+    expect(bodies[0]).not.toHaveProperty("temperature");
+    expect(bodies[0]).not.toHaveProperty("seed");
     expect(bodies[0]!.messages[0]!.content).toBe("S");
     expect(usage).toEqual([{ model: ANALYSIS_MODEL, neurons: 0.5, promptTokens: 3, completionTokens: 2 }]);
   });

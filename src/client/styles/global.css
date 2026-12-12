@@ -584,6 +584,22 @@ button.tool:active { background: var(--raised); }
   .session .btn--resume:hover { background: var(--session-accent); }
 }
 .session__banner { width: 100%; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-lg); background: var(--session-raised); box-shadow: inset 0 0 0 1px var(--session-line); text-align: left; }
+/* A problem with listening (no internet, a dropped connection, a faint voice): amber, the paused dot's colour, with a
+   short flash when it appears so it is seen from a metre away. Plain text, never announced while the mic is open. */
+.session__notice { width: 100%; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: rgb(235 187 94 / 0.12); box-shadow: inset 0 0 0 1px rgb(235 187 94 / 0.55); text-align: left; animation: notice-flash 1.2s var(--ease-out) 1; }
+.session__notice-title { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; color: #f3cf86; }
+.session__notice-title::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #ebbb5e; }
+.session__notice-detail { color: var(--session-muted); font-size: var(--text-sm); }
+@keyframes notice-flash {
+  0%, 40% { background: rgb(235 187 94 / 0.38); }
+  20%, 60% { background: rgb(235 187 94 / 0.12); }
+  80% { background: rgb(235 187 94 / 0.3); }
+  100% { background: rgb(235 187 94 / 0.12); }
+}
+@media (prefers-reduced-motion: reduce) { .session__notice { animation: none; } }
+.session__banner--ask { box-shadow: inset 0 0 0 1px rgb(235 187 94 / 0.55); }
+.session__ask-title { font-size: var(--text-lg); font-weight: 600; color: var(--session-text); }
+.session__ask-paused { color: var(--session-dim); font-size: var(--text-sm); }
 /* The recorder dock: the reminder and Stop on one raised panel, its corners concentric with Stop's. It stays on
    screen if the transcript peek makes the page longer than the phone. */
 .session__bottom { position: sticky; bottom: max(var(--space-4), env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-5); padding: var(--space-3); border-radius: calc(var(--radius-md) + var(--space-3)); background: var(--session-raised); box-shadow: inset 0 0 0 1px var(--session-line); }
@@ -865,6 +881,11 @@ button.tool:active { background: var(--raised); }
 .talk__notice { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--raised); }
 .talk__notice p { margin: 0; }
 .talk__notice .btn { align-self: flex-start; gap: var(--space-2); }
+/* A connection problem: the partial mark's amber as a side rule, with a short flash when it appears. */
+.talk__notice--problem { gap: var(--space-1); box-shadow: inset 3px 0 0 var(--partial); animation: talk-notice-flash 1.2s var(--ease-out) 1; }
+.talk__notice-title { font-weight: 600; color: var(--partial); }
+@keyframes talk-notice-flash { 0%, 40% { background: color-mix(in srgb, var(--partial) 22%, var(--raised)); } 20%, 60%, 100% { background: var(--raised); } }
+@media (prefers-reduced-motion: reduce) { .talk__notice--problem { animation: none; } }
 .talk__note { margin: 0; font-size: var(--text-sm); color: var(--text-muted); }
 .talk__log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .talk__turn { display: flex; flex-direction: column; gap: var(--space-1); max-width: 92%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); }

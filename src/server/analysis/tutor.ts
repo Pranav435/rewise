@@ -14,9 +14,11 @@
  * whole reply in its reasoning first (1,000 to 5,000 characters, against 300 to 600), so its first words came later
  * (3.6 to 5.4 s, against 1.4 to 2.8 s), and its Gujarati voice lines often left the English words in Latin letters.
  *
- * Language (owner, 2026-12-12): the reply is written in the languages of this session only: those the student spoke
- * in the session, in a balance that follows how they talk in the conversation. Never their usual mix from other
- * sessions, and never a language the conversation alone seems to show (a recogniser's slip).
+ * Language (owner, 2026-12-12): the reply is written in the languages of this session: those the student spoke in the
+ * session, in a balance that follows how they talk in the conversation, and above all how they said their newest
+ * turn. When they switch partway ("if I start in English and switch partway to Hindi or whatever it should detect
+ * that"), the reply switches with them. Never their usual mix from other sessions, and never a language the
+ * conversation shows only for a moment (a recogniser's slip: Hindi heard as Gujarati).
  */
 import type { TutorEvent, TutorRequest } from "@shared/api";
 import { TALK_MAX_REPLY_WORDS } from "@shared/config";
@@ -30,6 +32,30 @@ import { SPEECH_LINE_PURPOSE, speechLinePrompt, TUTOR_PURPOSE, tutorPrompt } fro
 
 /** Classified words the student has said in the conversation by which its mix alone decides the reply's. */
 export const TALK_LANGUAGE_FULL_WORDS = 30;
+/** A newest turn with at least this many classified words leads the reply's mix (a "haan" or "okay" does not). */
+export const SWITCH_MIN_WORDS = 4;
+/** A language the session did not have, making up at least this share of the newest turn, is a switch into it. */
+export const SWITCH_MIN_SHARE = 0.5;
+/**
+ * The newest turn's weight in the reply's mix, against the rest of the conversation and the session: the reply mirrors
+ * how they just spoke.
+ */
+export const LATEST_TURN_WEIGHT = 0.7;
+/**
+ * A switch from the session's Indian language into another one close to it (Hindi to Gujarati, Marathi or Bengali;
+ * Tamil to Telugu or Kannada) is what a recogniser's slip looks like, so one turn is not enough: it must hold over at
+ * least this many words of their recent turns, at SWITCH_MIN_SHARE of them.
+ */
+export const LOOKALIKE_SWITCH_WORDS = 15;
+
+const LANGUAGE_FAMILIES: ReadonlyArray<readonly string[]> = [
+  ["hi", "mr", "gu", "bn", "pa", "ur"],
+  ["ta", "te", "kn", "ml"],
+];
+const lookalike = (a: string, b: string): boolean => a !== b && LANGUAGE_FAMILIES.some((f) => f.includes(a) && f.includes(b));
+
+/** Classified words of `lang` in a profile. */
+const wordsIn = (profile: LanguageProfile, lang: string): number => profile.words * (profile.mix.find((m) => m.lang === lang)?.share ?? 0);
 /** Model tokens for one reply (reasoning included; a reply is at most TALK_MAX_REPLY_WORDS words). */
 const TUTOR_MAX_TOKENS = 2_000;
 /** A speech line is one sentence; this leaves room for the model's reasoning. */
@@ -54,14 +80,45 @@ const now = (): number => Date.now();
  * Gujarati) is left out. A session too short to tell: the conversation's own mix. Never the student's usual mix from
  * other sessions: a student may speak a different mix in each.
  */
-export function tutorLanguage(request: Pick<TutorRequest, "language" | "talkLanguage" | "transcript">): LanguageProfile {
+export function tutorLanguage(request: Pick<TutorRequest, "language" | "talkLanguage" | "latestLanguage" | "transcript" | "turns">): LanguageProfile {
   const session = request.language ?? languageProfileOfText(request.transcript);
   const talk = request.talkLanguage;
   if (!talk || talk.mix.length === 0 || talk.words === 0) return session;
-  if (session.words < MIN_PROFILE_WORDS || session.mix.length === 0) return talk;
-  const inSession = onlyLanguages(talk, session.mix.map((m) => m.lang));
-  if (inSession.words === 0) return session;
-  return blendProfiles(inSession, session, inSession.words / TALK_LANGUAGE_FULL_WORDS);
+  const latest = request.latestLanguage ?? latestTurnLanguage(request.turns);
+  const leads = latest !== null && latest.words >= SWITCH_MIN_WORDS && latest.mix.length > 0;
+  if (session.words < MIN_PROFILE_WORDS || session.mix.length === 0) return leads ? blendProfiles(latest, talk, LATEST_TURN_WEIGHT) : talk;
+
+  const sessionLangs = session.mix.map((m) => m.lang);
+  const switched = leads ? switchesInto(latest, talk, sessionLangs) : [];
+  const allowed = [...sessionLangs, ...switched];
+  const inSession = onlyLanguages(talk, allowed);
+  const base = inSession.words === 0 ? session : blendProfiles(inSession, session, inSession.words / TALK_LANGUAGE_FULL_WORDS);
+  const now = leads ? onlyLanguages(latest, allowed) : null;
+  if (!now || now.words < SWITCH_MIN_WORDS) return base;
+  return blendProfiles(now, base, LATEST_TURN_WEIGHT);
+}
+
+/**
+ * Languages the session did not have that the student has clearly switched into: most of their newest turn. Into one
+ * close to a language the session already has (a recogniser's slip looks like that), only when it also holds over
+ * their recent turns.
+ */
+function switchesInto(latest: LanguageProfile, talk: LanguageProfile, sessionLangs: readonly string[]): string[] {
+  const sessionIndian = sessionLangs.filter((l) => l !== "en");
+  return latest.mix
+    .filter((m) => !sessionLangs.includes(m.lang) && m.share >= SWITCH_MIN_SHARE)
+    .map((m) => m.lang)
+    .filter((lang) => {
+      if (!sessionIndian.some((s) => lookalike(s, lang))) return true;
+      const share = talk.mix.find((m) => m.lang === lang)?.share ?? 0;
+      return wordsIn(talk, lang) >= LOOKALIKE_SWITCH_WORDS && share >= SWITCH_MIN_SHARE;
+    });
+}
+
+/** The newest student turn's mix, read from its text (for a phone that did not send its recogniser's measure). */
+function latestTurnLanguage(turns: TutorRequest["turns"]): LanguageProfile | null {
+  for (let i = turns.length - 1; i >= 0; i--) if (turns[i]!.role === "student") return languageProfileOfText(turns[i]!.text);
+  return null;
 }
 
 type Voice = { lang: RecapVoiceLang; script: string | null };
