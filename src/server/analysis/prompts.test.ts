@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import type { ResourceRequest } from "@shared/api";
 import type { Topic } from "@shared/report";
 import { languageProfileOfText } from "../../core/language";
-import { doubtsPrompt, languageRule, resourcePrompt, speechScriptPrompt, topicPrompt } from "./prompts";
+import { toJsonSchema } from "../llm/json-schema";
+import { PracticeCheckOutputSchema, TopicOutputSchema, doubtsPrompt, languageRule, resourcePrompt, speechScriptPrompt, topicPrompt } from "./prompts";
 import { segmentsFromLines } from "./test-helpers";
 
 const ENGLISH = "Photosynthesis is how green plants use sunlight to make glucose from carbon dioxide and water, and oxygen is released.";
@@ -161,4 +162,18 @@ test("gap fix and recap prompts keep to the student's class, including what to s
   }
   expect(recap).toContain("What to study next: about 40 words: only the points they missed or got wrong in this report, by name");
   expect(recap).toContain("Never bring in a topic the report does not have.");
+});
+
+describe("the needs as the model sees them", () => {
+  // The schema text is part of the prompt: with seeded sampling, the same field in another key order is another
+  // prompt, and the golden evals were measured on this one. Lenient parsing (.catch) must not show in it.
+  test("required, in the measured key order, with no default", () => {
+    const topic = toJsonSchema(TopicOutputSchema) as { properties: { keyPoints: { items: { required: string[]; properties: { needs: object } } } } };
+    const item = topic.properties.keyPoints.items;
+    expect(item.required).toContain("needs");
+    expect(Object.keys(item.properties.needs)).toEqual(["type", "items", "description"]);
+    const practice = toJsonSchema(PracticeCheckOutputSchema) as { required: string[]; properties: { needs: object } };
+    expect(practice.required).toContain("needs");
+    expect(Object.keys(practice.properties.needs)).toEqual(["type", "items", "description"]);
+  });
 });

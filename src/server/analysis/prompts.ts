@@ -505,8 +505,8 @@ export const TopicKeyPointOutputSchema = z.object({
   // whole report.
   needs: z
     .array(NeedSchema)
-    .catch([])
-    .describe("The 1 to 3 ideas a full-marks answer at their level must state for this key point, each judged against the transcript"),
+    .describe("The 1 to 3 ideas a full-marks answer at their level must state for this key point, each judged against the transcript")
+    .catch([]),
   rationale: z
     .string()
     .describe("At most 30 words: what the student said about this, compared with the reference. Internal only."),
@@ -765,8 +765,8 @@ export const PracticeCheckOutputSchema = z.object({
   // As for key points: without usable needs, the model's own verdict stands (practiceVerdict).
   needs: z
     .array(NeedSchema)
-    .catch([])
-    .describe("The 1 to 4 ideas the question itself asks for at their level, the main one first, each judged against the student's answer"),
+    .describe("The 1 to 4 ideas the question itself asks for at their level, the main one first, each judged against the student's answer")
+    .catch([]),
   verdict: PracticeCheckResponseSchema.shape.verdict,
   feedback: PracticeCheckResponseSchema.shape.feedback,
 });
