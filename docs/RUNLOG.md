@@ -616,3 +616,10 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Gates: typecheck, lint, 1,342 unit tests; e2e 96 passed / 7 skipped / 0 flaky / 0 failed (1.6 min); deploy:dry; check:secrets.
 - Deployed (version 40a39621), replacing 900a7e73. Checked live: health, deep health (studio up), config live, `index.html`, the app bundle and the chunk with the new "ends by itself in 30 seconds" line byte-identical to the local build, `sw.js` headers, `vars` empty.
 - Branches: every branch, on GitHub and local, at main, `fixes` included (fast-forwarded from b2e554c).
+
+## 2026-12-13: latest main deployed (replay in Talk, sound check, Pick up)
+
+- Why: the owner asked for the latest main to be deployed.
+- Local main fast-forwarded from 75148b7 to d1128f9 (tashvianeja's merge of `fixes`: e980e4f a tap anywhere on Pick up opens the report, b06ac66 the sound check hears what a session hears, 8f46244 a speaker button on each of Rewise's messages in Talk it through). No Claude trailers. No change to `wrangler.jsonc` or dependencies.
+- Gates: typecheck, lint, 1,352 unit tests; e2e 96 passed / 7 skipped / 0 failed (1.8 min); deploy:dry; check:secrets.
+- Deployed (version 8e527004), replacing 40a39621. Checked live: health, deep health (studio up, 275 ms), config live, `index.html`, the app bundle, the main chunk (new sound-check "Measurements") and the TalkSheet chunk (replay) byte-identical to the local build, `sw.js` headers, `vars` empty (5 secrets, same bindings).
