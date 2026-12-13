@@ -13,6 +13,9 @@ import { VerdictIcon } from "./icons";
 import { PracticeFallback, PracticeList, PracticeTypePicker } from "./resources/PracticeList";
 import { RecapView } from "./resources/RecapView";
 import { onlyTypes, parsePractice } from "./resources/practice";
+import { useTool } from "./resources/use-tools";
+import { formatWhen } from "./history/format";
+import { toolKeyOf } from "@shared/study-tools";
 
 const TYPES_KEY = "rewise:practice-types";
 const DEFAULT_TYPES: PracticeType[] = ["mcq", "short"];
@@ -44,6 +47,8 @@ export type ResourceSpec =
 
 interface Props {
   spec: ResourceSpec;
+  /** The report's session: what is made is kept with it, and shown again the next time it is opened. */
+  sessionId: string | null;
   level: Level;
   transcript: string;
   /** The session's language mix, measured from its segments; resources are written in the same mix. */
@@ -63,21 +68,29 @@ const COPY = {
     ready: "Exam-ready answer is ready.",
     busy: "Preparing your answer",
     fail: "Rewise couldn't make this answer.",
+    again: "Rewise couldn't make a new answer. This is the one you had.",
+    background: "You can close this. Rewise keeps writing, and it will be here when you come back.",
   },
   "gap-fix": {
     ready: "Gap fix is ready.",
     busy: "Preparing your gap fix",
     fail: "Rewise couldn't make this gap fix.",
+    again: "Rewise couldn't make a new gap fix. This is the one you had.",
+    background: "You can close this. Rewise keeps writing, and it will be here when you come back.",
   },
   practice: {
     ready: "Practice questions are ready.",
     busy: "Preparing your questions",
     fail: "Rewise couldn't make these questions.",
+    again: "Rewise couldn't make new questions. These are the ones you had.",
+    background: "You can close this. Rewise keeps writing, and they will be here when you come back.",
   },
   recap: {
     ready: "Recap is ready.",
     busy: "Preparing your recap",
     fail: "Rewise couldn't make this recap.",
+    again: "Rewise couldn't make a new recap. This is the one you had.",
+    background: "You can close this. Rewise keeps writing, and it will be here when you come back.",
   },
 } as const;
 
@@ -120,9 +133,26 @@ function toRequest(
   }
 }
 
-/** Streams one resource (exam-ready answer, gap fix, practice questions or audio recap) into a bottom sheet. */
+/** The key the spec's tool is kept under (src/shared/study-tools.ts). */
+function keyOf(spec: ResourceSpec): string {
+  switch (spec.kind) {
+    case "recap":
+      return toolKeyOf("recap");
+    case "gap-fix":
+      return toolKeyOf("gap-fix", spec.topic.id, spec.keyPoint.id);
+    default:
+      return toolKeyOf(spec.kind, spec.topic.id);
+  }
+}
+
+/**
+ * One study tool (exam-ready answer, gap fix, practice questions or audio recap) in a bottom sheet. It is made in the
+ * background (controller.tools): closing the sheet does not stop it, and once made it is kept with the session and shown
+ * from there the next time, until the student asks for a new one.
+ */
 export default function ResourceSheet({
   spec,
+  sessionId,
   level,
   transcript,
   language,
@@ -132,16 +162,15 @@ export default function ResourceSheet({
   audio,
   neural,
 }: Props) {
-  const controller = useSessionController();
-  const [text, setText] = useState("");
-  const [done, setDone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const { tools } = useSessionController();
+  const sid = sessionId ?? "unsaved";
+  const key = keyOf(spec);
+  const { state, loaded } = useTool(sid, key);
   const copy = COPY[spec.kind];
   const stopRecap = useRef<(() => void) | null>(null);
-  // Practice first asks which kinds of question; nothing is written until the student picks.
-  const [types, setTypes] = useState<PracticeType[] | null>(null);
-  const picking = spec.kind === "practice" && !types;
+  // Practice first asks which kinds of question: when none were made yet, and for "New questions".
+  const [choosing, setChoosing] = useState(false);
+  const picking = spec.kind === "practice" && loaded && (choosing || (!state.saved && !state.making && !state.failed));
 
   // A recap is read aloud: start downloading its voice now, while the text is still being written.
   const isRecap = spec.kind === "recap";
@@ -150,124 +179,141 @@ export default function ResourceSheet({
     if (lang) (neural === undefined ? piperVoices() : neural)?.warm(lang);
   }, [isRecap, neural, language]);
 
-  useEffect(() => {
-    if (picking) return;
-    const ac = new AbortController();
-    let live = true;
+  function make(types: PracticeType[] | null) {
+    stopRecap.current?.();
     announce(copy.busy);
-    void (async () => {
-      let got = "";
-      try {
-        for await (const chunk of controller.streamResource(
-          toRequest(spec, { level, transcript, material, ...(language ? { language } : {}) }, types),
-          ac.signal,
-        )) {
-          if (!live) return;
-          got += chunk;
-          setText((t) => t + chunk);
-        }
-        if (!live) return;
-        if (!got.trim()) throw new Error("empty");
-        setDone(true);
-        // The recap announces itself once its voice is ready (RecapView readyMessage), when Play works.
-        if (spec.kind !== "recap") announce(copy.ready);
-      } catch {
-        if (!live || ac.signal.aborted) return;
-        setError(copy.fail);
-      }
-    })();
-    return () => {
-      live = false;
-      ac.abort();
-    };
-  }, [controller, spec, level, transcript, language, material, attempt, copy, picking, types]);
-
-  function retry() {
-    setText("");
-    setError(null);
-    setDone(false);
-    setAttempt((a) => a + 1);
+    tools.make(sid, toRequest(spec, { level, transcript, material, ...(language ? { language } : {}) }, types));
   }
 
-  function newQuestions() {
-    setText("");
-    setError(null);
-    setDone(false);
-    setTypes(null);
-  }
+  // Opened with nothing made yet (or the last try failed): make it now. Practice waits for the student's pick.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!loaded || opened.current) return;
+    opened.current = true;
+    if (spec.kind !== "practice" && !state.saved && !state.making) make(null);
+    // Only once, when the saved tools are known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+
+  // Made while the sheet is open: say so (the recap says so itself once its voice is ready, when Play works).
+  const wasMaking = useRef(state.making !== null);
+  useEffect(() => {
+    const was = wasMaking.current;
+    wasMaking.current = state.making !== null;
+    if (was && !state.making && !state.failed && spec.kind !== "recap") announce(copy.ready);
+  }, [state.making, state.failed, spec.kind, copy]);
+
+  const making = state.making;
+  const saved = state.saved;
+  const text = making ? making.text : (saved?.text ?? "");
+  const done = !making && !!saved;
+  const types = making ? (making.types ?? null) : (saved?.types ?? null);
+
+  const again =
+    spec.kind === "practice" ? (
+      <button type="button" className="btn btn--outline btn--block" onClick={() => setChoosing(true)}>
+        New questions
+      </button>
+    ) : (
+      <button type="button" className="btn btn--outline btn--block" onClick={() => make(null)}>
+        Regenerate
+      </button>
+    );
 
   let body;
-  if (picking) {
-    body = (
-      <PracticeTypePicker
-        initial={savedTypes()}
-        onPick={(t) => {
-          saveTypes(t);
-          setTypes(t);
-        }}
-      />
-    );
-  } else if (error) {
+  if (!loaded) {
+    body = <Skeleton />;
+  } else if (picking) {
     body = (
       <>
-        <p role="alert">{error}</p>
-        <button type="button" className="btn" onClick={retry}>
+        <PracticeTypePicker
+          initial={savedTypes()}
+          onPick={(t) => {
+            saveTypes(t);
+            setChoosing(false);
+            make(t);
+          }}
+        />
+        {choosing && saved && (
+          <button type="button" className="btn btn--outline btn--block" onClick={() => setChoosing(false)}>
+            Keep these questions
+          </button>
+        )}
+      </>
+    );
+  } else if (state.failed && !saved) {
+    body = (
+      <>
+        <p role="alert">{copy.fail}</p>
+        <button type="button" className="btn" onClick={() => (spec.kind === "practice" ? setChoosing(true) : make(null))}>
           Try again
         </button>
       </>
     );
   } else if (!text) {
     body = (
-      <div className="stack" aria-hidden="true">
-        <span className="skel" />
-        <span className="skel" />
-        <span className="skel skel--w80" />
-        <span className="skel skel--w60" />
-      </div>
-    );
-  } else if (spec.kind === "practice") {
-    const parsed = done ? parsePractice(text) : null;
-    const items = parsed ? onlyTypes(parsed, types) : null;
-    body = (
       <>
-        {items ? (
-          <PracticeList items={items} level={level} topic={spec.topic.title} />
-        ) : done ? (
-          <PracticeFallback text={text} done={done} />
-        ) : (
-          <p className="answer" aria-busy="true">
-            Writing your questions…
-          </p>
-        )}
-        {done && (
-          <button type="button" className="btn btn--outline btn--block" onClick={newQuestions}>
-            New questions
-          </button>
-        )}
+        <Skeleton />
+        {making && <p className="resource-note">{copy.background}</p>}
       </>
     );
-  } else if (spec.kind === "recap" && done) {
-    body = (
-      <RecapView
-        text={text}
-        language={language}
-        speech={speech}
-        audio={audio}
-        {...(neural !== undefined ? { neural } : {})}
-        stopRef={stopRecap}
-        readyMessage={copy.ready}
-      />
-    );
   } else {
+    let content;
+    if (spec.kind === "practice") {
+      const parsed = done ? parsePractice(text) : null;
+      const items = parsed ? onlyTypes(parsed, types) : null;
+      content = items ? (
+        <PracticeList key={saved?.madeAt} items={items} level={level} topic={spec.topic.title} />
+      ) : done ? (
+        <PracticeFallback text={text} done={done} />
+      ) : (
+        <p className="answer" aria-busy="true">
+          Writing your questions…
+        </p>
+      );
+    } else if (spec.kind === "recap" && done) {
+      content = (
+        <RecapView
+          key={saved?.madeAt}
+          text={text}
+          language={language}
+          speech={speech}
+          audio={audio}
+          {...(neural !== undefined ? { neural } : {})}
+          stopRef={stopRecap}
+          readyMessage={copy.ready}
+        />
+      );
+    } else {
+      content = (
+        <p className="answer" aria-busy={!done}>
+          {text}
+        </p>
+      );
+    }
     body = (
-      <p className="answer" aria-busy={!done}>
-        {text}
-      </p>
+      <>
+        {state.failed && (
+          <p className="resource-note" role="alert">
+            {copy.again}
+          </p>
+        )}
+        {content}
+        {making && <p className="resource-note">{copy.background}</p>}
+        {done && saved && (
+          <div className="resource-made">
+            <p className="resource-note">
+              {sid.startsWith("sample-") ? "Made" : "Saved with this session · made"} {formatWhen(saved.madeAt)}
+            </p>
+            {again}
+          </div>
+        )}
+      </>
     );
   }
 
   return (
-    <Sheet title={titleOf(spec)} subtitle={subtitleOf(spec)} onClose={onClose}>
+    <Sheet title={titleOf(spec)} subtitle={subtitleOf(spec)} onClose={close}>
       {spec.kind === "gap-fix" && (
         <p className={`gap-focus kp__gap group--${spec.keyPoint.verdict}`}>
           <VerdictIcon verdict={spec.keyPoint.verdict} />
@@ -275,17 +321,27 @@ export default function ResourceSheet({
         </p>
       )}
       {body}
-      {!text && !error && !picking && <span className="visually-hidden">{copy.busy}</span>}
-      <button
-        type="button"
-        className="btn btn--outline btn--block"
-        onClick={() => {
-          stopRecap.current?.();
-          onClose();
-        }}
-      >
+      {(!loaded || (!text && !state.failed && !picking)) && <span className="visually-hidden">{copy.busy}</span>}
+      <button type="button" className="btn btn--outline btn--block" onClick={close}>
         Close
       </button>
     </Sheet>
+  );
+
+  /** Closing never stops a tool being made: it carries on and is kept with the session. */
+  function close() {
+    stopRecap.current?.();
+    onClose();
+  }
+}
+
+function Skeleton() {
+  return (
+    <div className="stack" aria-hidden="true">
+      <span className="skel" />
+      <span className="skel" />
+      <span className="skel skel--w80" />
+      <span className="skel skel--w60" />
+    </div>
   );
 }

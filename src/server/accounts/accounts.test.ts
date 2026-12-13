@@ -260,6 +260,36 @@ describe("sync", () => {
     expect((await client(app).send("GET", "/api/sync/reports")).status).toBe(401);
   });
 
+  it("study tools: kept per session and account, the newer of each tool wins, deleted with the report", async () => {
+    const { app } = setup();
+    const a = client(app);
+    await a.send("POST", "/api/auth/signup", { name: "A", email: "a@b.co", password: "longenough" });
+    type Kept = { tools: { sessionId: string; tools: { key: string; text: string; madeAt: number }[] } | null };
+    const read = async (c: ReturnType<typeof client>, id: string) => ((await (await c.send("GET", `/api/sync/tools/${id}`)).json()) as Kept).tools;
+    const tool = (key: string, text: string, madeAt: number) => ({ key, kind: key === "recap" ? "recap" : "exam-answer", text, madeAt });
+
+    expect(await read(a, "s1")).toBeNull();
+    const first = { sessionId: "s1", tools: [tool("recap", "Old recap", 10), tool("exam-answer:t1", "Answer", 11)], updatedAt: 11 };
+    expect((await a.send("PUT", "/api/sync/tools/s1", first)).status).toBe(200);
+    // Another phone, which never saw the answer, makes a new recap: the answer stays and the recap is replaced.
+    expect((await a.send("PUT", "/api/sync/tools/s1", { sessionId: "s1", tools: [tool("recap", "New recap", 20)], updatedAt: 20 })).status).toBe(200);
+    // A phone with the old recap sends its copy: it never takes back the newer one.
+    await a.send("PUT", "/api/sync/tools/s1", first);
+    const kept = await read(a, "s1");
+    expect(Object.fromEntries(kept!.tools.map((t) => [t.key, t.text]))).toEqual({ recap: "New recap", "exam-answer:t1": "Answer" });
+
+    expect((await a.send("PUT", "/api/sync/tools/s2", first)).status).toBe(400);
+    expect((await a.send("PUT", "/api/sync/tools/s1", { sessionId: "s1", tools: [{ key: "recap", kind: "recap", text: "", madeAt: 1 }], updatedAt: 1 })).status).toBe(400);
+
+    const b = client(app);
+    await b.send("POST", "/api/auth/signup", { name: "B", email: "b@b.co", password: "longenough" });
+    expect(await read(b, "s1")).toBeNull();
+
+    expect((await a.send("DELETE", "/api/sync/reports/s1")).status).toBe(200);
+    expect(await read(a, "s1")).toBeNull();
+    expect((await client(app).send("GET", "/api/sync/tools/s1")).status).toBe(401);
+  });
+
   it("memory: the newer copy wins", async () => {
     const { app } = setup();
     const c = client(app);

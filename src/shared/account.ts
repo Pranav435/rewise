@@ -265,6 +265,8 @@ export const ACCOUNT_ROUTES = {
   account: "/api/account",
   reports: "/api/sync/reports",
   report: (sessionId: string) => `/api/sync/reports/${encodeURIComponent(sessionId)}`,
+  /** A session's study tools (src/shared/study-tools.ts): GET { tools: SessionTools | null }; PUT keeps the newer of each. */
+  tools: (sessionId: string) => `/api/sync/tools/${encodeURIComponent(sessionId)}`,
   memory: "/api/sync/memory",
   library: "/api/sync/library",
   syllabus: "/api/syllabus",

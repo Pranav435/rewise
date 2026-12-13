@@ -13,6 +13,7 @@
  *   library       out-of-line key = owner (v3): how the owner organises their sessions (src/shared/library.ts)
  *   conversations keyPath sessionId (v4): Talk it through, one conversation per session, deleted with it
  *                 (src/shared/talk.ts)
+ *   tools         keyPath sessionId (v5): the study tools a session keeps, deleted with it (src/shared/study-tools.ts)
  */
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
@@ -20,6 +21,7 @@ import { DEFAULT_MEMORY_PREFS, type Memory, type MemoryPrefs } from "@shared/mem
 import { languagesFromLegacy } from "@shared/account";
 import { EMPTY_LIBRARY, SessionLibrarySchema } from "@shared/library";
 import { ConversationSchema } from "@shared/talk";
+import { SessionToolsSchema } from "@shared/study-tools";
 import {
   DEFAULT_SETTINGS,
   type LibraryRepository,
@@ -27,14 +29,15 @@ import {
   type SessionRecord,
   type Settings,
   type StudyRepository,
+  type StudyToolsRepository,
   type TalkRepository,
 } from "@shared/storage";
 
 const DB_NAME = "rewise";
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 /** One repository for everything the phone keeps. */
-export type LocalRepository = StudyRepository & MemoryRepository & LibraryRepository & TalkRepository;
+export type LocalRepository = StudyRepository & MemoryRepository & LibraryRepository & TalkRepository & StudyToolsRepository;
 
 interface StoredSegment extends Segment {
   sessionId: string;
@@ -82,7 +85,10 @@ function open(factory: IDBFactory, name: string, onClose: () => void): Promise<I
       if (ev.oldVersion < 4) {
         db.createObjectStore("conversations", { keyPath: "sessionId" });
       }
-      // Future versions: add `if (ev.oldVersion < 5) { ... }` blocks here.
+      if (ev.oldVersion < 5) {
+        db.createObjectStore("tools", { keyPath: "sessionId" });
+      }
+      // Future versions: add `if (ev.oldVersion < 6) { ... }` blocks here.
     };
     // Another tab is holding an older connection open; it closes on versionchange (below), so
     // the open simply stays pending until then.
@@ -220,10 +226,11 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
 
     async deleteSession(id) {
       const d = await db();
-      const tx = d.transaction(["sessions", "segments", "reports", "conversations"], "readwrite");
+      const tx = d.transaction(["sessions", "segments", "reports", "conversations", "tools"], "readwrite");
       tx.objectStore("sessions").delete(id);
       tx.objectStore("reports").delete(id);
       tx.objectStore("conversations").delete(id);
+      tx.objectStore("tools").delete(id);
       const rows = (await wrap(tx.objectStore("segments").index("sessionId").getAll(id))) as StoredSegment[];
       for (const row of rows) tx.objectStore("segments").delete([row.sessionId, row.id]);
       await done(tx);
@@ -335,6 +342,28 @@ export function createIdbRepository(factory: IDBFactory = indexedDB, name: strin
       const learnedUntil = Math.max(stored.success ? (stored.data.learnedUntil ?? 0) : 0, next.learnedUntil ?? 0);
       if (learnedUntil > 0) next.learnedUntil = learnedUntil;
       tx.objectStore("conversations").put(next);
+      await done(tx);
+    },
+
+    async getTools(sessionId) {
+      const d = await db();
+      const stored: unknown = await wrap(d.transaction("tools").objectStore("tools").get(sessionId));
+      if (stored === undefined) return null;
+      const parsed = SessionToolsSchema.safeParse(stored);
+      return parsed.success ? parsed.data : null;
+    },
+
+    async saveTools(tools) {
+      const next = SessionToolsSchema.parse(tools);
+      const d = await db();
+      const tx = d.transaction(["sessions", "tools"], "readwrite");
+      // Only beside its session: tools saved after their session was deleted would never be deleted themselves.
+      if ((await wrap(tx.objectStore("sessions").get(next.sessionId))) === undefined) {
+        tx.abort();
+        await done(tx).catch(() => undefined);
+        return;
+      }
+      tx.objectStore("tools").put(next);
       await done(tx);
     },
 

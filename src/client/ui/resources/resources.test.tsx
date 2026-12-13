@@ -147,6 +147,105 @@ describe("study tools on a report", () => {
   });
 });
 
+describe("study tools kept with the session", () => {
+  /** The student's own session (the sample's tools are never saved). */
+  const own: Report = { ...fixture, sessionId: "own-1" };
+  const topic = own.topics[0]!;
+  const KEY = `exam-answer:${topic.id}`;
+
+  async function openAnswer(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+    await user.click(tool("Exam-ready answer"));
+    const chooser = await screen.findByRole("dialog", { name: /Exam-ready answer/ });
+    if (within(chooser).queryByText("Choose one")) {
+      await user.click(within(chooser).getByRole("button", { name: new RegExp(`^${topic.title}`) }));
+    }
+    return screen.findByRole("dialog", { name: /Exam-ready answer/ });
+  }
+
+  const saveAnswer = (c: FakeController, text: string) =>
+    c.savedTools.set(own.sessionId, { sessionId: own.sessionId, tools: [{ key: KEY, kind: "exam-answer", text, madeAt: 1_000 }], updatedAt: 1_000 });
+
+  test("closing a tool while it is made does not stop it; it is there, made once, when opened again", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    let release!: () => void;
+    c.resourceGate = new Promise((r) => (release = r));
+    mount(c, own);
+    const dialog = await openAnswer(user);
+    expect(within(dialog).getByText(/keeps writing/)).toBeInTheDocument();
+    await user.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tool("Exam-ready answer")).toHaveAccessibleDescription(/Making…/);
+
+    await act(async () => release());
+    await waitFor(() => expect(tool("Exam-ready answer")).toHaveAccessibleDescription(/ready/i));
+    await c.tools.settled();
+    expect(c.savedTools.get(own.sessionId)?.tools[0]).toMatchObject({ key: KEY, text: "Photosynthesis is how plants make food." });
+
+    const again = await openAnswer(user);
+    expect(within(again).getByText("Photosynthesis is how plants make food.")).toBeInTheDocument();
+    expect(within(again).getByText(/Saved with this session/)).toBeInTheDocument();
+    expect(c.calls.resourceRequests).toHaveLength(1);
+  });
+
+  test("a tool saved with the session is shown, not made again; Regenerate puts a new one in its place", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    saveAnswer(c, "The answer made last week.");
+    mount(c, own);
+    await waitFor(() => expect(tool("Exam-ready answer")).toHaveAccessibleDescription(/ready/i));
+    const dialog = await openAnswer(user);
+    expect(await within(dialog).findByText("The answer made last week.")).toBeInTheDocument();
+    expect(c.calls.resourceRequests).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "Regenerate" }));
+    await within(dialog).findByText("Photosynthesis is how plants make food.");
+    expect(within(dialog).queryByText("The answer made last week.")).toBeNull();
+    expect(c.calls.resourceRequests).toHaveLength(1);
+    await c.tools.settled();
+    expect(c.savedTools.get(own.sessionId)?.tools.map((t) => t.text)).toEqual(["Photosynthesis is how plants make food."]);
+  });
+
+  test("a regeneration that fails keeps the copy from before", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    saveAnswer(c, "The answer made last week.");
+    c.resourceError = new Error("HTTP 503");
+    mount(c, own);
+    const dialog = await openAnswer(user);
+    await user.click(await within(dialog).findByRole("button", { name: "Regenerate" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Rewise couldn't make a new answer. This is the one you had.");
+    expect(within(dialog).getByText("The answer made last week.")).toBeInTheDocument();
+    await c.tools.settled();
+    expect(c.savedTools.get(own.sessionId)?.tools[0]?.text).toBe("The answer made last week.");
+  });
+
+  test("saved practice questions open as they were; New questions asks for kinds, and the old set can be kept", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    const gapTopic = own.topics.find((t) => t.keyPoints.some((k) => k.verdict !== "solid"))!;
+    c.savedTools.set(own.sessionId, {
+      sessionId: own.sessionId,
+      tools: [{ key: `practice:${gapTopic.id}`, kind: "practice", text: "First, why green?\nAnswer: chlorophyll.", types: ["short"], madeAt: 1_000 }],
+      updatedAt: 1_000,
+    });
+    mount(c, own);
+    await user.click(tool("Practice questions"));
+    const chooser = await screen.findByRole("dialog", { name: /Practice questions/ });
+    if (within(chooser).queryByText("Choose one")) {
+      await user.click(within(chooser).getByRole("button", { name: new RegExp(`^${gapTopic.title}`) }));
+    }
+    const dialog = await screen.findByRole("dialog", { name: /Practice questions/ });
+    expect((await within(dialog).findAllByText(/First, why green/)).length).toBeGreaterThan(0);
+    expect(within(dialog).queryByRole("group", { name: "What kind of questions?" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "New questions" }));
+    expect(within(dialog).getByRole("group", { name: "What kind of questions?" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Keep these questions" }));
+    expect(within(dialog).getAllByText(/First, why green/).length).toBeGreaterThan(0);
+    expect(c.calls.resourceRequests).toHaveLength(0);
+  });
+});
+
 test("resource requests carry the language mix measured from the session's own words", async () => {
   const user = userEvent.setup();
   const c = createFakeController();
@@ -389,6 +488,7 @@ describe("recap sheet", () => {
       <SessionControllerContext.Provider value={c}>
         <ResourceSheet
           spec={{ kind: "recap", report: fixture }}
+          sessionId={fixture.sessionId}
           level="class-10"
           transcript=""
           language={language}

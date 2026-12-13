@@ -281,6 +281,18 @@ describe("memory store", () => {
     expect(await repo.getConversation("a")).toBeNull();
   });
 
+  it("keeps a session's study tools only beside its session, and deletes them with it", async () => {
+    const tools = (sessionId: string) => ({ sessionId, tools: [{ key: "recap", kind: "recap" as const, text: "Your recap.", madeAt: 5 }], updatedAt: 5 });
+    await repo.createSession(record("a"));
+    expect(await repo.getTools("a")).toBeNull();
+    await repo.saveTools(tools("a"));
+    expect(await repo.getTools("a")).toEqual(tools("a"));
+    await repo.saveTools(tools("gone")); // no session: it could never be deleted
+    expect(await repo.getTools("gone")).toBeNull();
+    await repo.deleteSession("a");
+    expect(await repo.getTools("a")).toBeNull();
+  });
+
   it("how far memory has learned only ever moves forward, and marking it leaves the turns alone", async () => {
     await repo.createSession(record("a"));
     await repo.saveConversation({ ...conversation("a"), learnedUntil: 2 });

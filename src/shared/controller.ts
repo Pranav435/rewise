@@ -5,7 +5,8 @@
  * `useSessionState()` in src/client/session/context.tsx (owned by the engine package).
  * UI component tests use a fake controller built against this interface.
  */
-import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent } from "./api";
+import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, PracticeType, RecapSpeechRequest, ResourceRequest, TutorEvent } from "./api";
+import type { SavedTool } from "./study-tools";
 import type { Segment } from "./segment";
 import type { Conversation, TalkTurn } from "./talk";
 import type { MaterialDigest } from "./material";
@@ -165,6 +166,12 @@ export interface SessionController {
   streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncIterable<string>;
 
   /**
+   * The study tools made for each session (src/shared/study-tools.ts): made in the background, kept with the session
+   * (and the account) once whole, shown again instead of made again, and made again only when asked.
+   */
+  tools: StudyToolsController;
+
+  /**
    * Checks a written answer to a practice question against its model answer. The sample report is checked on the
    * phone (it never reaches the network). Throws an Error with a plain-language message on failure.
    */
@@ -200,6 +207,36 @@ export interface SessionController {
    * except on abort: with no network it resolves with the displayed text. The sample report never reaches the network.
    */
   prepareRecapVoice(request: RecapSpeechRequest, signal?: AbortSignal): Promise<RecapVoice>;
+}
+
+/** One study tool of one session, as the app has it now. */
+export interface ToolState {
+  /** The copy kept with the session (the newest made), or null when none was made yet. */
+  saved: SavedTool | null;
+  /** Being made now (text so far): a first copy, or a new one to replace `saved`. */
+  making: { text: string; types?: PracticeType[] } | null;
+  /** The last try failed; `saved` (if any) is as it was. */
+  failed: boolean;
+}
+
+export interface StudyToolsController {
+  /** Snapshot; same object until this tool changes (useSyncExternalStore-safe). */
+  get(sessionId: string, key: string): ToolState;
+  subscribe(listener: () => void): () => void;
+  /** Whether the session's saved tools have been read (from the phone, and the account when signed in). */
+  loaded(sessionId: string): boolean;
+  /** Reads the session's saved tools once (later calls return the same promise). Never rejects. */
+  load(sessionId: string): Promise<void>;
+  /**
+   * Makes a tool (toolKey(request)) in the background: it carries on when the sheet showing it closes. Once whole it is
+   * kept with the session in place of the copy before; a failed try keeps that copy. A second call while it is being
+   * made does nothing.
+   */
+  make(sessionId: string, request: ResourceRequest): void;
+  /** Stops and drops a session's tools (the session was deleted). */
+  forget(sessionId: string): void;
+  /** Resolves once every save started so far is done (tests). */
+  settled(): Promise<void>;
 }
 
 /** Learning from one session, as seen in this run of the app. */
