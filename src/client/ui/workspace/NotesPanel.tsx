@@ -1,4 +1,6 @@
 import { useRef } from "react";
+import { attachedMaterial } from "@shared/controller";
+import { MAX_MATERIALS, materialParts } from "@shared/material";
 import { useMaterialState, useSessionController } from "../../session/context";
 import { LinkField } from "../LinkField";
 import { IconLink, IconNotes, IconPaperclip } from "../icons";
@@ -15,7 +17,7 @@ interface Props {
 }
 
 /**
- * Your notes: a photo, a PDF or a link that Rewise checks the explanation against. One per session.
+ * Your notes: photos, PDFs and links that Rewise checks the explanation against, up to MAX_MATERIALS a session.
  * In the ink rail on wide screens, the Notes tab on phones.
  */
 export function NotesPanel({ mode, canAdd = true }: Props) {
@@ -23,25 +25,30 @@ export function NotesPanel({ mode, canAdd = true }: Props) {
   const material = useMaterialState();
   const inputRef = useRef<HTMLInputElement>(null);
   const uploading = material.status === "uploading";
+  const parts = materialParts(attachedMaterial(material));
+  const room = parts.length < MAX_MATERIALS;
 
   function onChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const files = [...(e.target.files ?? [])];
     e.target.value = "";
-    if (file && !uploading) void controller.attachMaterial(file);
+    if (files.length > 0 && !uploading) void controller.attachMaterials(files);
   }
 
   // A failed link is told apart by its label (links are labelled by their address, files by their name).
   const failedLink = material.status === "error" && /^https?:\/\//i.test(material.fileName);
   const fileLabel =
     mode === "report"
-      ? "Check against my notes"
+      ? parts.length > 0
+        ? "Add more notes"
+        : "Check against my notes"
       : material.status === "error" && !failedLink
         ? "Try another file"
-        : "Add a photo or PDF";
+        : parts.length > 0
+          ? "Add another photo or PDF"
+          : "Add a photo or PDF";
 
-  // Home: one note per session, so the adder gives way to the attached note. Report: always offered,
-  // since checking against different notes re-runs the report.
-  const adder = canAdd && (mode === "report" || material.status !== "ready") && (
+  // Offered until the session has MAX_MATERIALS notes. On a report, more notes re-run the report against them all.
+  const adder = canAdd && room && (
     <div className="notes__add">
       <label className="file-pick dropzone">
         <input
@@ -50,6 +57,7 @@ export function NotesPanel({ mode, canAdd = true }: Props) {
           className="visually-hidden"
           type="file"
           accept="image/*,application/pdf"
+          multiple
           aria-disabled={uploading || undefined}
           onClick={(e) => {
             if (uploading) e.preventDefault();
@@ -71,9 +79,9 @@ export function NotesPanel({ mode, canAdd = true }: Props) {
       <p className="small muted">
         {mode === "report"
           ? canAdd
-            ? "Add a photo or PDF of your notes, or a link, and Rewise checks this report against them."
+            ? "Add photos or PDFs of your notes, or links, and Rewise checks this report against them."
             : "Notes you attach to a session show here."
-          : "Rewise checks what you say against them. Optional."}
+          : `Rewise checks what you say against them. Optional: up to ${MAX_MATERIALS} photos, PDFs or links.`}
       </p>
       {adder}
 
@@ -85,39 +93,43 @@ export function NotesPanel({ mode, canAdd = true }: Props) {
       {uploading && (
         <p className="status-line" aria-busy="true">
           <span className="spinner" aria-hidden="true" />
-          Reading {material.fileName}…
+          Reading {material.fileName}…{material.waiting > 0 && ` ${material.waiting} more after this.`}
         </p>
       )}
 
-      {material.status === "ready" ? (
-        <div className="note-list">
-          <div className="note-item">
-            <span className="note-item__icon" aria-hidden="true">
-              {material.digest.kind === "link" ? <IconLink /> : <IconPaperclip />}
-            </span>
-            <span className="note-item__text">
-              <span className="small muted">{material.digest.kind === "link" ? "From a link" : "Notes attached"}</span>
-              <span
-                className="card__title"
-                title={material.digest.kind === "link" ? material.digest.title : material.digest.fileName}
-              >
-                {material.digest.kind === "link" ? material.digest.title : material.digest.fileName}
-              </span>
-            </span>
-          </div>
-          {mode === "home" && (
-            <button
-              type="button"
-              className="btn btn--outline"
-              onClick={() => {
-                controller.clearMaterial();
-                window.setTimeout(() => inputRef.current?.focus(), 0);
-              }}
-            >
-              Remove
-            </button>
-          )}
-        </div>
+      {parts.length > 0 ? (
+        <ul className="note-list" aria-label={`${parts.length} ${parts.length === 1 ? "note" : "notes"} attached`}>
+          {parts.map((part) => {
+            const name = part.kind === "link" ? part.title : part.fileName;
+            return (
+              <li className="note-item" key={part.id}>
+                <span className="note-item__icon" aria-hidden="true">
+                  {part.kind === "link" ? <IconLink /> : <IconPaperclip />}
+                </span>
+                <span className="note-item__text">
+                  <span className="small muted">{part.kind === "link" ? "From a link" : "Notes attached"}</span>
+                  <span className="card__title" title={name}>
+                    {name}
+                  </span>
+                </span>
+                {mode === "home" && (
+                  <button
+                    type="button"
+                    className="btn btn--outline"
+                    aria-label={`Remove ${name}`}
+                    disabled={uploading}
+                    onClick={() => {
+                      controller.removeMaterial(part.id);
+                      window.setTimeout(() => inputRef.current?.focus(), 0);
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       ) : (
         !uploading && (
           <div className="empty">

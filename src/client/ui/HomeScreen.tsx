@@ -4,6 +4,8 @@ import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings } from "@shared/storage";
 import { useAccount, useAccountStore } from "../account/store";
 import { useMaterialState, useOrphan, useSessionController } from "../session/context";
+import { attachedMaterial } from "@shared/controller";
+import { materialParts } from "@shared/material";
 import { ProfilePage } from "./account/ProfilePage";
 import { SettingsPage } from "./account/SettingsPage";
 import { MemoryPage } from "./memory/MemoryPage";
@@ -157,7 +159,7 @@ function StartBar({
   startRef: React.RefObject<HTMLButtonElement | null>;
 }) {
   const controller = useSessionController();
-  const material = useMaterialState();
+  const notes = materialParts(attachedMaterial(useMaterialState())).length;
   const ws = useWorkspace();
   return (
     <div className="start-bar">
@@ -166,9 +168,9 @@ function StartBar({
           Tap Start when you're ready
         </p>
       )}
-      {material.status === "ready" && (
+      {notes > 0 && (
         <button type="button" className="start-bar__note" onClick={() => ws.show("notes")}>
-          1 note attached
+          {notes} {notes === 1 ? "note" : "notes"} attached
         </button>
       )}
       <button

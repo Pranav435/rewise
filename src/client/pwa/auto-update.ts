@@ -10,6 +10,7 @@
  * would also throw a screen reader back to the top of the page, so nothing here ever reloads a page they are looking
  * at. Nothing is shown or asked either: the student never sees an update, only the new version.
  */
+import type { MaterialAttachState } from "@shared/controller";
 import type { SessionStatus } from "@shared/session";
 import { isSafeToRestartNow } from "./idle-probe";
 
@@ -45,6 +46,11 @@ export interface RestartState {
   pageOpen: boolean;
   sheetOpen: boolean;
   unsavedText: boolean;
+}
+
+/** The notes as a restart sees them: notes already read stay attached when the newest upload failed. */
+export function materialStatus(m: MaterialAttachState): RestartState["material"] {
+  return m.status === "error" && m.digest ? "ready" : m.status;
 }
 
 /** Whether restarting the app now loses nothing: resting on home, nothing open, attached or typed. */

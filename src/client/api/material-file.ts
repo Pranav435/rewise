@@ -9,7 +9,7 @@ import { ApiRequestError } from "./errors";
 export async function prepareMaterialFile(file: File): Promise<File> {
   if (file.type === "application/pdf") {
     if (file.size > MAX_PDF_BYTES) {
-      throw new ApiRequestError("too_large", "That PDF is over 10 MB. Pick a smaller one.", false);
+      throw new ApiRequestError("too_large", `That PDF is over ${Math.round(MAX_PDF_BYTES / (1024 * 1024))} MB. Pick a smaller one, or split it.`, false);
     }
     return file;
   }

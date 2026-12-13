@@ -8,9 +8,9 @@
 import type { AnalyseRequest, ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent, TutorRequest } from "@shared/api";
 import { DOUBT_VIBRATE_MS, NO_VOICE_VIBRATE, REPORT_DEADLINE_MS, TALK_MAX_TURNS_SENT, TALK_TRANSCRIPT_WORDS, TALK_TURN_MAX_CHARS } from "@shared/config";
 import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
-import type { MaterialAttachState, RecapVoice, SessionController, TalkListener, TalkListenOptions, TalkTurnRequest } from "@shared/controller";
+import { attachedMaterial, type MaterialAttachState, type RecapVoice, type SessionController, type TalkListener, type TalkListenOptions, type TalkTurnRequest } from "@shared/controller";
 import { keepNewestTurns, type Conversation } from "@shared/talk";
-import type { MaterialDigest } from "@shared/material";
+import { MAX_MATERIALS, combineMaterials, materialForRequest, materialParts, type MaterialDigest } from "@shared/material";
 import type { Gap, Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import {
@@ -399,14 +399,15 @@ export function createSessionController(deps: EngineDeps): EngineController {
       write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
     }
     if ((prev.status === "idle" || prev.status === "priming") && state.status === "listening") {
+      // Uploads still being read are dropped; the notes already read go with the session.
       materialGen++;
-      if (material.status === "uploading") setMaterial({ status: "none" });
+      if (material.status === "uploading") setMaterial(settledMaterial(material.digest));
     }
     if (event.type === "OPEN_REPORT" || (prev.status === "idle" && state.status === "report")) {
-      // A different report is now on screen: an upload that began elsewhere must not attach to it.
+      // A different report is now on screen: an upload that began elsewhere must not attach to it, and its own
+      // notes (the ones it was checked against) are the ones shown and added to.
       materialGen++;
-      if (material.status === "uploading") setMaterial({ status: "none" });
-      if (event.type === "OPEN_REPORT") void showSavedNotes(event.report.sessionId);
+      void showSessionMaterial(state.sessionId);
     }
     if (event.type === "CLOSE" && prev.status !== state.status) {
       materialGen++;
@@ -515,7 +516,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           level: settings.level ?? DEFAULT_LEVEL,
           status: "recording",
           gaps: [],
-          material: material.status === "ready" ? material.digest : null,
+          material: attachedMaterial(material),
           doubtCount: 0,
           title: null,
           owner: memory.owner(),
@@ -535,7 +536,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           status: "pending-analysis" as const,
           gaps: allGaps(),
           doubtCount: state.doubtCount,
-          ...(material.status === "ready" ? { material: material.digest } : {}),
+          ...(attachedMaterial(material) ? { material: attachedMaterial(material) } : {}),
           language: languageProfile(state.segments),
           learning: memory.learningAtStop(),
         };
@@ -855,7 +856,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       durationMs: Math.round(fallback.durationMs || record?.durationMs || 0),
       segments,
       gaps: fallback.gaps,
-      material: material.status === "ready" ? material.digest : (record?.material ?? null),
+      material: materialForRequest(attachedMaterial(material) ?? record?.material ?? null),
       ...(await studentFor(sessionId)),
       ...curriculum(),
     };
@@ -908,7 +909,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const run = async (): Promise<void> => {
       try {
         const request = await buildRequest(record.id, { durationMs: record.durationMs, gaps: record.gaps });
-        request.material = record.material;
+        request.material = materialForRequest(record.material);
         for await (const event of withIdleTimeout(deps.api.analyse(request, abort.signal), ANALYSIS_IDLE_MS, deps.clock.after)) {
           if (abort.signal.aborted || deleted.has(record.id)) return;
           if (event.type === "done") {
@@ -954,41 +955,77 @@ export function createSessionController(deps: EngineDeps): EngineController {
     notify(materialListeners);
   }
 
+  const settledMaterial = (digest: MaterialDigest | null): MaterialAttachState =>
+    digest ? { status: "ready", digest } : { status: "none" };
+
   /**
-   * A report opened again shows the notes it was checked against, and its tools and Talk it through use them (C10,
+   * A report's own notes, read from its saved session, once it is the one on screen: a report opened again shows the
+   * notes it was checked against, its tools and Talk it through use them, and notes added to it join them (C10,
    * 2026-12-13: a reopened notes-backed report said it was "made from what you said alone").
    */
-  async function showSavedNotes(sessionId: string): Promise<void> {
-    if (isSampleId(sessionId)) return;
+  async function showSessionMaterial(sessionId: string | null): Promise<void> {
     const gen = materialGen;
-    const record = await deps.repo.getSession(sessionId).catch(() => null);
-    if (!record?.material || gen !== materialGen || state.sessionId !== sessionId || material.status !== "none") return;
-    setMaterial({ status: "ready", digest: record.material });
+    const record = sessionId && !isSampleId(sessionId) ? await deps.repo.getSession(sessionId).catch(() => null) : null;
+    if (gen !== materialGen || state.sessionId !== sessionId) return;
+    const next = settledMaterial(record?.material ?? null);
+    if (next.status !== material.status || attachedMaterial(next) !== attachedMaterial(material)) setMaterial(next);
   }
 
-  /** Shared lifecycle for a file or a link: uploading, then ready or error, then REANALYSE when a report is open. */
-  async function attach(label: string, run: () => Promise<MaterialDigest>): Promise<void> {
+  interface AttachJob {
+    /** File name, or a link's address. */
+    label: string;
+    run: () => Promise<MaterialDigest>;
+  }
+
+  const fileJob = (file: File): AttachJob => ({
+    label: file.name,
+    run: () => deps.api.uploadMaterial(file, state.sessionId ?? uploadSessionId, settings.level ?? DEFAULT_LEVEL),
+  });
+
+  /**
+   * Shared lifecycle for files and links: each is read in turn ("uploading", with how many wait behind it) and added to
+   * the notes already attached, up to MAX_MATERIALS; then "ready", or "error" naming the last one that failed (the rest
+   * stay attached). On an open report, one REANALYSE once anything was added.
+   */
+  async function attach(jobs: readonly AttachJob[]): Promise<void> {
+    if (jobs.length === 0 || material.status === "uploading") return;
     const gen = materialGen;
     const sid = state.sessionId;
-    setMaterial({ status: "uploading", fileName: label });
-    announceNotes("Reading your notes.");
-    try {
-      const digest = await run();
-      if (gen !== materialGen || state.sessionId !== sid) return; // the student left, or a different screen is open
-      setMaterial({ status: "ready", digest });
-      const id = state.sessionId;
-      if (id && (state.status === "report" || state.status === "failed")) {
-        write(() => deps.repo.updateSession(id, { material: digest }).catch(() => undefined));
+    let digest = attachedMaterial(material);
+    const room = Math.max(0, MAX_MATERIALS - materialParts(digest).length);
+    const taken = jobs.slice(0, room);
+    let failure: { fileName: string; message: string } | null =
+      taken.length < jobs.length
+        ? { fileName: jobs[taken.length]!.label, message: `A session can have up to ${MAX_MATERIALS} notes.` }
+        : null;
+    let added = 0;
+    if (taken.length > 0) announceNotes(taken.length > 1 ? `Reading ${taken.length} notes.` : "Reading your notes.");
+    for (const [i, job] of taken.entries()) {
+      setMaterial({ status: "uploading", fileName: job.label, waiting: taken.length - i - 1, digest });
+      try {
+        const read = await job.run();
+        if (gen !== materialGen || state.sessionId !== sid) return; // the student left, or a different screen is open
+        digest = combineMaterials([digest, read]);
+        added++;
+      } catch (e) {
+        if (gen !== materialGen || state.sessionId !== sid) return;
+        failure = { fileName: job.label, message: toApiError(e).message };
       }
-      const recheck = state.status === "report" && !isSample();
-      announceNotes(recheck ? "Notes ready. Checking your report again." : "Notes ready.");
-      if (recheck) dispatch({ type: "REANALYSE" });
-    } catch (e) {
-      if (gen !== materialGen || state.sessionId !== sid) return;
-      const message = toApiError(e).message;
-      setMaterial({ status: "error", fileName: label, message });
-      announceNotes(message);
     }
+    setMaterial(failure ? { status: "error", ...failure, digest } : settledMaterial(digest));
+    const id = state.sessionId;
+    if (added > 0 && id && (state.status === "report" || state.status === "failed")) {
+      const saved = digest;
+      write(() => deps.repo.updateSession(id, { material: saved }).catch(() => undefined));
+    }
+    const recheck = added > 0 && state.status === "report" && !isSample();
+    if (failure) {
+      // One upload: its message is the whole story (the panel names the file). Several: say which one failed.
+      const which = jobs.length > 1 ? `Couldn't use ${failure.fileName}. ` : "";
+      announceNotes(`${which}${failure.message}${recheck ? " Checking your report again with the others." : ""}`);
+    }
+    else announceNotes(recheck ? "Notes ready. Checking your report again." : "Notes ready.");
+    if (recheck) dispatch({ type: "REANALYSE" });
   }
 
   // ------------------------------------------------------------------ startup
@@ -1265,12 +1302,13 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const newest = spoken[spoken.length - 1];
     const latestLanguage = newest ? (newest.language ?? languageProfileOfText(newest.text)) : null;
     // Notes attached on the report (Check against my notes) are what the report now rests on.
-    const notes = material.status === "ready" && state.sessionId === request.sessionId ? material.digest : base.material;
+    const attached = attachedMaterial(material);
+    const notes = attached && state.sessionId === request.sessionId ? attached : base.material;
     const body: TutorRequest = {
       level: base.level,
       report: request.report,
       transcript: base.transcript,
-      material: notes,
+      material: materialForRequest(notes),
       ...(base.language ? { language: base.language } : {}),
       ...(talkLanguage.words > 0 ? { talkLanguage } : {}),
       ...(latestLanguage && latestLanguage.words > 0 ? { latestLanguage } : {}),
@@ -1529,12 +1567,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
     async attachLink(input) {
       const url = normaliseLinkInput(input);
-      await attach(url, () => deps.api.attachLinkMaterial(url, state.sessionId ?? uploadSessionId, settings.level ?? DEFAULT_LEVEL));
+      await attach([{ label: url, run: () => deps.api.attachLinkMaterial(url, state.sessionId ?? uploadSessionId, settings.level ?? DEFAULT_LEVEL) }]);
     },
     async attachMaterial(file) {
-      await attach(file.name, () =>
-        deps.api.uploadMaterial(file, state.sessionId ?? uploadSessionId, settings.level ?? DEFAULT_LEVEL),
-      );
+      await attach([fileJob(file)]);
+    },
+    async attachMaterials(files) {
+      await attach(files.map(fileJob));
+    },
+    removeMaterial(id) {
+      if (material.status === "uploading") return;
+      const rest = materialParts(attachedMaterial(material)).filter((p) => p.id !== id);
+      setMaterial(settledMaterial(combineMaterials(rest)));
     },
     clearMaterial() {
       setMaterial({ status: "none" });

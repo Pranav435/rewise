@@ -8,7 +8,7 @@ import {
   SpeechTokenResponseSchema,
   TutorEventSchema,
 } from "@shared/api";
-import { MAX_SESSION_MS } from "@shared/config";
+import { MAX_PDF_BYTES, MAX_PDF_PAGES, MAX_SESSION_MS } from "@shared/config";
 import { SPEAKING_LANGUAGES } from "@shared/account";
 import { SPOKEN_LANGS } from "@shared/language";
 import type { Report } from "@shared/report";
@@ -266,8 +266,9 @@ describe("POST /api/material", () => {
   it("415 for other types, 413 for size and pages, 400 for missing or empty", async () => {
     expect((await upload(new File(["hi"], "a.txt", { type: "text/plain" }))).status).toBe(415);
     expect((await upload(new File(["%PDF"], "a.pdf", { type: "application/pdf" }))).status).toBe(415);
-    expect((await upload(pdf(21))).status).toBe(413);
-    expect((await upload(pdf(1, 10 * 1024 * 1024))).status).toBe(413);
+    expect((await upload(pdf(MAX_PDF_PAGES + 1))).status).toBe(413);
+    expect((await upload(pdf(MAX_PDF_PAGES))).status).not.toBe(413);
+    expect((await upload(pdf(1, MAX_PDF_BYTES))).status).toBe(413);
     expect((await upload(new File([new Uint8Array(4 * 1024 * 1024 + 1)], "big.jpg", { type: "image/jpeg" }))).status).toBe(413);
     expect((await upload(new File([], "e.png", { type: "image/png" }))).status).toBe(400);
     expect((await upload("not a file")).status).toBe(400);

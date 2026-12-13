@@ -5,6 +5,7 @@ import { languageProfileOfText } from "../../core/language";
 import { toJsonSchema } from "../llm/json-schema";
 import { PracticeCheckOutputSchema, TopicOutputSchema, doubtsPrompt, languageRule, resourcePrompt, speechScriptPrompt, topicPrompt } from "./prompts";
 import { segmentsFromLines } from "./test-helpers";
+import { combineMaterials, materialForRequest } from "@shared/material";
 
 const ENGLISH = "Photosynthesis is how green plants use sunlight to make glucose from carbon dioxide and water, and oxygen is released.";
 const HINGLISH =
@@ -175,5 +176,56 @@ describe("the needs as the model sees them", () => {
     const practice = toJsonSchema(PracticeCheckOutputSchema) as { required: string[]; properties: { needs: object } };
     expect(practice.required).toContain("needs");
     expect(Object.keys(practice.properties.needs)).toEqual(["type", "items", "description"]);
+  });
+});
+
+describe("notes in the prompts", () => {
+  const segments = segmentsFromLines([ENGLISH]);
+  const language = languageProfileOfText(ENGLISH);
+  const one = {
+    id: "m-a",
+    kind: "pdf" as const,
+    fileName: "chapter.pdf",
+    title: "Photosynthesis notes",
+    topics: ["Photosynthesis"],
+    facts: [{ id: "f1", text: "Chlorophyll absorbs light.", topicHint: "Photosynthesis" }],
+    pages: 3,
+  };
+  const doubts = (material: typeof one | null) =>
+    promptText(doubtsPrompt({ level: "class-10", doubts: [{ id: "d1", question: "Why?", quote: "doubt why", topicId: null }], segments, material, language }));
+
+  test("one note is described as before, and the notes are not trusted where they are wrong", () => {
+    const text = doubts(one);
+    expect(text).toContain(
+      'The student attached material: "Photosynthesis notes" (pdf, file chapter.pdf). It covers: Photosynthesis.\nThese facts were extracted from it.',
+    );
+    expect(text).toContain("except where it is factually wrong: notes can contain mistakes, and a mistake is never taught as true.");
+  });
+
+  test("the topic pass judges against the correct fact and names what the notes have wrong", () => {
+    const text = promptText(
+      topicPrompt({
+        level: "class-9",
+        topic: { id: "t1", title: "Sound", segmentIds: ["s0"] },
+        otherTopicTitles: [],
+        segments,
+        material: one,
+        language,
+      }),
+    );
+    expect(text).toContain("Notes can be wrong");
+    expect(text).toMatch(/judge the student against the correct fact \(repeating the notes' mistake is wrong; stating the correct fact is solid\)/);
+    expect(TopicOutputSchema.parse({ keyPoints: [{ statement: "S", importance: "core", source: "material", needs: [], rationale: "r", verdict: "missed", evidence: null, correction: null }] }).keyPoints[0]!.notesError).toBeNull();
+  });
+
+  test("several notes are each named, then their facts together", () => {
+    const link = { ...one, id: "m-b", kind: "link" as const, fileName: "Stomata", url: "https://example.org/stomata", title: "Stomata page", topics: ["Stomata"], pages: null, facts: [] };
+    const both = combineMaterials([one, { ...link, facts: [{ id: "f1", text: "Stomata open in light.", topicHint: "Stomata" }] }]);
+    const text = doubts(materialForRequest(both) as typeof one);
+    expect(text).toContain("The student attached 2 pieces of material:");
+    expect(text).toContain('1. "Photosynthesis notes" (pdf, file chapter.pdf). It covers: Photosynthesis.');
+    expect(text).toContain('2. "Stomata page" (link, link https://example.org/stomata). It covers: Stomata.');
+    expect(text).toContain("These facts were extracted from them.");
+    expect(text).toContain("- [f1] (Photosynthesis) Chlorophyll absorbs light.\n- [f2] (Stomata) Stomata open in light.");
   });
 });

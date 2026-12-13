@@ -61,6 +61,7 @@ const FIXTURE1_TOPIC: TopicOutput = {
       statement: "Plants make glucose from carbon dioxide and water using energy from sunlight.",
       importance: "core",
       source: "general",
+      notesError: null,
       needs: [
         { idea: "Sunlight, carbon dioxide and water go in", said: "stated" },
         { idea: "Glucose is made", said: "stated" },
@@ -74,6 +75,7 @@ const FIXTURE1_TOPIC: TopicOutput = {
       statement: "Chlorophyll in the chloroplasts of leaves absorbs the light energy.",
       importance: "core",
       source: "general",
+      notesError: null,
       needs: [{ idea: "Chlorophyll absorbs the light", said: "absent" }],
       rationale: "Chlorophyll is never mentioned.",
       verdict: "missed",
@@ -84,6 +86,7 @@ const FIXTURE1_TOPIC: TopicOutput = {
       statement: "Oxygen is released as a by-product and leaves the plant through the stomata.",
       importance: "supporting",
       source: "general",
+      notesError: null,
       needs: [
         { idea: "Oxygen is released", said: "stated" },
         { idea: "It leaves through the stomata", said: "contradicted" },
@@ -206,6 +209,7 @@ function demoTopic(segments: readonly Segment[]): TopicOutput {
       statement: "Demo mode: simulated key point",
       importance: i === 0 ? ("core" as const) : ("supporting" as const),
       source: "general" as const,
+      notesError: null,
       needs: [{ idea: "Demo mode: simulated idea", said: "stated" as const }],
       rationale: "Demo mode.",
       verdict: "solid" as const,

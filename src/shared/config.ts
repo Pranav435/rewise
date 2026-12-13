@@ -54,9 +54,14 @@ export const RECONNECT_BUFFER_MS = 30_000;
 export const CAPTURE_SAMPLE_RATE = 16_000;
 export const CAPTURE_FRAME_MS = 100;
 
-/** Upload caps (prompt.md §6). */
-export const MAX_PDF_BYTES = 10 * 1024 * 1024;
-export const MAX_PDF_PAGES = 20;
+/**
+ * Upload caps (prompt.md §6; raised 2026-12-13 from 10 MB and 20 pages). The size is bounded by the Worker's 128 MB
+ * of memory: the upload is held about three times over (the form, its bytes, the converter's copy), so 25 MB leaves
+ * room for a second upload in the same isolate. Long PDFs are read in parts (PDF_PART_CHARS each,
+ * src/server/analysis/pipeline.ts).
+ */
+export const MAX_PDF_BYTES = 25 * 1024 * 1024;
+export const MAX_PDF_PAGES = 150;
 export const MAX_IMAGE_LONG_EDGE_PX = 2000;
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 

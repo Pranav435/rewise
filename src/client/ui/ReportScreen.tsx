@@ -3,6 +3,8 @@ import { BAND_NAMES } from "@shared/meter";
 import { DEFAULT_LEVEL, type Level } from "@shared/level";
 import type { Doubt, Gap, KeyPoint, Topic, UnfinishedTopic, Verdict } from "@shared/report";
 import { joinTranscript } from "@shared/segment";
+import { attachedMaterial } from "@shared/controller";
+import { materialForRequest } from "@shared/material";
 import { languageProfile } from "../../core/language";
 import type { OutlineDoubt } from "@shared/api";
 import {
@@ -130,7 +132,14 @@ function KeyPointItem({ kp }: { kp: KeyPoint }) {
   return (
     <li className="kp">
       <span>{kp.statement}</span>
-      {kp.source === "material" && <span className="tag">From your notes</span>}
+      {kp.notesError ? (
+        <span className="kp__notes-wrong">
+          <span className="tag tag--wrong">Wrong in your notes</span>
+          <span className="kp__notes-said">Your notes say: “{kp.notesError}”</span>
+        </span>
+      ) : (
+        kp.source === "material" && <span className="tag">From your notes</span>
+      )}
       {kp.evidence && (
         <span className="kp__quote">
           <span className="kp__said">You said:</span> “{kp.evidence}”
@@ -626,7 +635,7 @@ export default function ReportScreen() {
           level={level}
           transcript={transcript}
           language={language}
-          material={material.status === "ready" ? material.digest : null}
+          material={materialForRequest(attachedMaterial(material))}
           onClose={() => setResource(null)}
         />
       )}

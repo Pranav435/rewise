@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { expect, ONE_BROWSER, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
+import { MAX_PDF_BYTES } from "../src/shared/config";
 import { G11_LAST_LINE, onboard, openNewSession, peekUntil, startButton, startSession, stopSession, waitForReport } from "./helpers/steps";
 
 const PDF = "fixtures/material/elodea-lab-notes.pdf";
@@ -61,6 +63,28 @@ test("AC8a: PDF material reaches /api/analyse and is reflected in the report", O
   await waitForReport(page);
 });
 
+test("AC8d: several notes picked at once are all listed and all reach /api/analyse", ONE_BROWSER, async ({ page }) => {
+  await onboard(page, "/?fixture=g11-elodea-material&speech=fast");
+  await openNewSession(page);
+  await fileInput(page).setInputFiles([
+    { name: "elodea-lab-notes.pdf", mimeType: "application/pdf", buffer: readFileSync(PDF) },
+    { name: "notebook-page.png", mimeType: "image/png", buffer: makePng(800, 600) },
+  ]);
+  const list = page.getByRole("list", { name: "2 notes attached" });
+  await expect(list).toBeVisible({ timeout: 20_000 });
+  await expect(list.getByText("elodea-lab-notes.pdf")).toBeVisible();
+  await expect(list.getByText("notebook-page.jpg")).toBeVisible();
+
+  await startSession(page);
+  await peekUntil(page, G11_LAST_LINE);
+  const reqPromise = page.waitForRequest((r) => r.url().includes("/api/analyse") && r.method() === "POST");
+  await stopSession(page);
+  const body = (await reqPromise).postDataJSON() as { material: { facts: Array<{ text: string }>; parts?: Array<{ fileName: string }> } | null };
+  expect(body.material?.parts?.map((p) => p.fileName)).toEqual(["elodea-lab-notes.pdf", "notebook-page.jpg"]);
+  expect(JSON.stringify(body.material!.facts)).toContain("34 bubbles");
+  await waitForReport(page);
+});
+
 test("AC8b: large image is downscaled to <= 2000px JPEG before upload", async ({ page }) => {
   // Playwright cannot expose binary multipart bodies reliably, so record the "file" part in-page.
   await page.addInitScript(() => {
@@ -99,12 +123,12 @@ test("AC8c: oversized PDF shows a plain error, no crash, Start still works", asy
   page.on("request", (r) => {
     if (r.url().includes("/api/material")) uploaded = true;
   });
-  const big = Buffer.alloc(10 * 1024 * 1024 + 1024, 0x20);
+  const big = Buffer.alloc(MAX_PDF_BYTES + 1024, 0x20);
   big.write("%PDF-1.4\n", 0, "ascii");
   await fileInput(page).setInputFiles({ name: "huge.pdf", mimeType: "application/pdf", buffer: big });
   await expect(page.getByText(/Couldn't use huge\.pdf/)).toBeVisible({ timeout: 15_000 });
   // The engine also mirrors the error into the hidden #rewise-announcer; assert the visible message.
-  await expect(page.locator("main").getByText(/over 10 MB/)).toBeVisible();
+  await expect(page.locator("main").getByText(new RegExp(`over ${MAX_PDF_BYTES / (1024 * 1024)} MB`))).toBeVisible();
   expect(uploaded).toBe(false);
   await expect(startButton(page)).toBeEnabled();
   await startSession(page);

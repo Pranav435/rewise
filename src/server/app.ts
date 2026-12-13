@@ -43,7 +43,7 @@ import {
   type AnalysisDeps,
 } from "./analysis/pipeline";
 import type { Env } from "./env";
-import { pdfToMarkdown, resolveLlm } from "./llm/select";
+import { pdfBytesToMarkdown, pdfToMarkdown, resolveLlm } from "./llm/select";
 import { BoardSchema, cleanLanguages, deepgramListen, languagesFromLegacy, type BoardId } from "@shared/account";
 import type { Level } from "@shared/level";
 import type { Syllabus } from "@shared/syllabus";
@@ -72,6 +72,8 @@ export interface AppOptions {
 const ANALYSE_BODY_LIMIT = 2 * 1024 * 1024;
 const LINK_BODY_LIMIT = 8 * 1024;
 const MATERIAL_BODY_LIMIT = MAX_PDF_BYTES + 512 * 1024;
+const MAX_PDF_MB = Math.round(MAX_PDF_BYTES / (1024 * 1024));
+const MAX_IMAGE_MB = Math.round(MAX_IMAGE_BYTES / (1024 * 1024));
 const RESOURCE_BODY_LIMIT = 2 * 1024 * 1024;
 const RECAP_BODY_LIMIT = 64 * 1024;
 const MEMORY_BODY_LIMIT = 2 * 1024 * 1024;
@@ -175,7 +177,11 @@ export function createApp(options: AppOptions = {}) {
   const llmOptions = { log, ...(options.fakeLlmDelayMs === undefined ? {} : { fakeDelayMs: options.fakeLlmDelayMs }) };
   const analysisDeps = (env: Env): { deps: AnalysisDeps; mode: string } => {
     const { llm, mode } = resolveLlm(env, llmOptions);
-    return { deps: { llm, log }, mode };
+    // Notes' PDFs are read to text here, so a long one can be digested in parts (pipeline.ts digestMaterial). The bytes
+    // are an upload's own, never shared memory.
+    const ai = env.AI_OFFLINE === "1" ? undefined : env.AI;
+    const pdfToText = ai && mode === "live" ? { pdfToText: (bytes: Uint8Array) => pdfBytesToMarkdown(ai, bytes as Uint8Array<ArrayBuffer>) } : {};
+    return { deps: { llm, log, ...pdfToText }, mode };
   };
 
   // ------------------------------------------------------------ accounts and syllabi
@@ -379,7 +385,7 @@ export function createApp(options: AppOptions = {}) {
     }
     if (file.size === 0) return fail(c, 400, "bad_request", "That file is empty.");
     if (file.size > (isPdf ? MAX_PDF_BYTES : MAX_IMAGE_BYTES)) {
-      return fail(c, 413, "too_large", isPdf ? "PDFs can be up to 10 MB." : "Images can be up to 4 MB.");
+      return fail(c, 413, "too_large", isPdf ? `PDFs can be up to ${MAX_PDF_MB} MB.` : `Images can be up to ${MAX_IMAGE_MB} MB.`);
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (isPdf) {

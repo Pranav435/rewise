@@ -19,8 +19,12 @@ import {
   OUTLINE_SHARE,
   analyseSession,
   checkPracticeAnswer,
+  MAX_PDF_PARTS,
+  PDF_PART_CHARS,
   countPdfPages,
+  digestMaterial,
   hasSplitPrefix,
+  splitText,
   practiceFeedback,
   practiceVerdict,
   streamResourceText,
@@ -28,6 +32,7 @@ import {
 } from "./pipeline";
 import type { LlmClient, LlmStructuredRequest } from "@shared/llm";
 import { EXAM_ANSWER_MAX_WORDS, REPORT_DEADLINE_MS } from "@shared/config";
+import { MAX_MATERIAL_FACTS } from "@shared/material";
 
 /** The needs a model would give for `verdict`, so the verdict worked out from them is the same. */
 const needsFor = (verdict: unknown) =>
@@ -113,6 +118,28 @@ describe("pipeline rules", () => {
     const kps = report.topics[0]!.keyPoints;
     expect(kps.map((k) => k.verdict)).toEqual(["solid", "missed", "wrong"]);
     expect(kps[1]).toMatchObject({ evidence: null, correction: null, id: "t1-k2" });
+  });
+
+  it("keeps what the notes have wrong on a point from the notes, and the verdict goes by the correct fact", async () => {
+    const notesError = "Sound does not need a medium to travel.";
+    const llm = scriptedLlm((req) =>
+      req.purpose === "outline"
+        ? outline
+        : {
+            keyPoints: [
+              kp({ statement: "Sound needs a medium to travel.", source: "material", notesError }),
+              kp({ statement: "B.", source: "material", notesError: "  " }),
+              // a general-knowledge point cannot blame the notes
+              kp({ statement: "C.", source: "general", notesError: "Something." }),
+              // a model that leaves the field out
+              kp({ statement: "D." }),
+            ],
+          },
+    );
+    const report = doneReport(await collect(analyseSession(requestFrom(segments), { llm })));
+    const kps = report.topics[0]!.keyPoints;
+    expect(kps[0]).toMatchObject({ verdict: "solid", source: "material", notesError });
+    for (const k of kps.slice(1)) expect(k).not.toHaveProperty("notesError");
   });
 
   it("repairs near-verbatim evidence to the original span", async () => {
@@ -933,5 +960,87 @@ describe("practice verdicts worked out from the needs", () => {
       "You got this right: Mass is the amount of matter. The right idea: Weight is a force. Say this more clearly: weight depends on gravity. Still missing: mass stays the same everywhere.",
     );
     expect(practiceFeedback([{ idea: "A", said: "stated" }, { idea: "B", said: "stated" }], "correct")).toBe("You have every idea the question asks for: A; B.");
+  });
+});
+
+describe("splitText", () => {
+  it("returns text that fits as it is", () => {
+    expect(splitText(" short text ", 100, 4)).toEqual([" short text "]);
+    expect(splitText("   ", 100, 4)).toEqual([]);
+  });
+
+  it("cuts at paragraph breaks, else sentence ends, never past the size", () => {
+    const text = `${"a".repeat(60)}\n\n${"b".repeat(60)}\n\n${"c".repeat(30)}`;
+    expect(splitText(text, 100, 4)).toEqual(["a".repeat(60), `${"b".repeat(60)}\n\n${"c".repeat(30)}`]);
+    expect(splitText(text, 70, 4)).toEqual(["a".repeat(60), "b".repeat(60), "c".repeat(30)]);
+    const sentences = "One two three. ".repeat(20);
+    for (const part of splitText(sentences, 50, 20)) {
+      expect(part.length).toBeLessThanOrEqual(50);
+      expect(part.endsWith(".")).toBe(true);
+    }
+  });
+
+  it("stops at maxParts", () => {
+    expect(splitText("x ".repeat(500), 100, 3)).toHaveLength(3);
+  });
+});
+
+describe("digestMaterial: a PDF read from its text", () => {
+  const file = { bytes: new TextEncoder().encode("%PDF-1.4 /Type /Page /Type /Page"), mediaType: "application/pdf", fileName: "chapter.pdf" };
+  const facts = (part: number, n: number) => Array.from({ length: n }, (_, i) => ({ text: `part ${part} fact ${i + 1}`, topicHint: `Topic ${part}` }));
+  const partOf = (text: string): number => Number(/part (\d+) of \d+/.exec(text)?.[1] ?? 1);
+
+  it("a PDF that fits is read in one call, with the same input the model always had", async () => {
+    const llm = scriptedLlm(() => ({ title: "Light", topics: ["Light"], facts: facts(1, 3) }));
+    const digest = await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => "# Light\nLight travels straight." });
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0]!.text).toMatch(/^<document_text>\n# Light\nLight travels straight\.\n<\/document_text>\n/);
+    expect(llm.calls[0]!.text).toContain("File: chapter.pdf (pdf). The material follows.");
+    expect(digest).toMatchObject({ kind: "pdf", fileName: "chapter.pdf", title: "Light", pages: 2 });
+    expect(digest.facts.map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
+  });
+
+  it("a long PDF is read in parts, each named, and the facts are shared out fairly", async () => {
+    const text = Array.from({ length: 3 }, (_, i) => `Chapter ${i + 1}\n\n${"word ".repeat(PDF_PART_CHARS / 5 - 10)}`).join("\n\n");
+    const llm = scriptedLlm((req) => {
+      const body = req.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+      const part = partOf(body);
+      return { title: `Part ${part}`, topics: [`Topic ${part}`, "Shared"], facts: facts(part, 80) };
+    });
+    const digest = await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => text });
+    expect(llm.calls).toHaveLength(3);
+    expect(llm.calls.map((c) => /This is part (\d) of 3 of its text/.exec(c.text)?.[1]).sort()).toEqual(["1", "2", "3"]);
+    expect(digest.title).toBe("Part 1");
+    expect(digest.topics).toEqual(["Topic 1", "Shared", "Topic 2", "Topic 3"]);
+    expect(digest.facts).toHaveLength(MAX_MATERIAL_FACTS);
+    for (const part of [1, 2, 3]) {
+      expect(digest.facts.filter((f) => f.text.startsWith(`part ${part} `)).length).toBeGreaterThanOrEqual(Math.floor(MAX_MATERIAL_FACTS / 3));
+    }
+    expect(new Set(digest.facts.map((f) => f.id)).size).toBe(digest.facts.length);
+  });
+
+  it(`reads at most ${MAX_PDF_PARTS} parts`, async () => {
+    const llm = scriptedLlm(() => ({ title: "T", topics: [], facts: facts(1, 1) }));
+    await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => "word ".repeat((PDF_PART_CHARS / 5) * (MAX_PDF_PARTS + 3)) });
+    expect(llm.calls).toHaveLength(MAX_PDF_PARTS);
+  });
+
+  it("a part that fails is left out; the PDF fails only when every part does", async () => {
+    const text = `${"a ".repeat(PDF_PART_CHARS / 2 - 10)}\n\n${"b ".repeat(PDF_PART_CHARS / 2 - 10)}`;
+    const failing = (bad: (part: number) => boolean) =>
+      scriptedLlm((req) => {
+        const part = partOf(req.content.map((c) => (c.type === "text" ? c.text : "")).join("\n"));
+        if (bad(part)) throw new LlmError("model refused", false);
+        return { title: `Part ${part}`, topics: [], facts: facts(part, 2) };
+      });
+    const half = await digestMaterial(file, "class-9", { llm: failing((p) => p === 1), retryDelayMs: 0, pdfToText: async () => text });
+    expect(half.facts.map((f) => f.text)).toEqual(["part 2 fact 1", "part 2 fact 2"]);
+    await expect(digestMaterial(file, "class-9", { llm: failing(() => true), retryDelayMs: 0, pdfToText: async () => text })).rejects.toThrow("model refused");
+  });
+
+  it("a PDF with no text fails plainly", async () => {
+    const llm = scriptedLlm(() => ({ title: "T", topics: [], facts: [] }));
+    await expect(digestMaterial(file, "class-9", { llm, pdfToText: async () => "  \n " })).rejects.toThrow("could not read text from the PDF");
+    expect(llm.calls).toHaveLength(0);
   });
 });

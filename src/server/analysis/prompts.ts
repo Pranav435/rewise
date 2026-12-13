@@ -255,8 +255,18 @@ export function formatTranscript(segments: readonly Pick<Segment, "id" | "text">
 function formatMaterial(material: MaterialDigest | null, topicTitle?: string): string {
   if (!material) return "No material was attached. Use general knowledge at the student's level.";
   const facts = material.facts.map((f) => `- [${f.id}] (${f.topicHint}) ${f.text}`).join("\n");
+  if (material.parts && material.parts.length > 1) {
+    // Several notes: each named, then their facts together. One note keeps the wording below, which the evals measure.
+    const list = material.parts
+      .map((p, i) => `${i + 1}. "${p.title}" (${p.kind}, ${p.kind === "link" ? `link ${p.url ?? p.fileName}` : `file ${p.fileName}`}). It covers: ${p.topics.join(", ") || "unknown"}.`)
+      .join("\n");
+    return `The student attached ${material.parts.length} pieces of material:
+${list}
+These facts were extracted from them. Treat the material as the reference for anything it states, including specific details that go beyond general knowledge (it is what their teacher or textbook taught), except where it is factually wrong: notes can contain mistakes, and a mistake is never taught as true.${topicTitle ? ` Only facts about "${topicTitle}" matter here.` : ""}
+${facts || "- (no facts extracted)"}`;
+  }
   return `The student attached material: "${material.title}" (${material.kind}, file ${material.fileName}). It covers: ${material.topics.join(", ") || "unknown"}.
-These facts were extracted from it. Treat the material as the reference for anything it states, including specific details that go beyond general knowledge (it is what their teacher or textbook taught).${topicTitle ? ` Only facts about "${topicTitle}" matter here.` : ""}
+These facts were extracted from it. Treat the material as the reference for anything it states, including specific details that go beyond general knowledge (it is what their teacher or textbook taught), except where it is factually wrong: notes can contain mistakes, and a mistake is never taught as true.${topicTitle ? ` Only facts about "${topicTitle}" matter here.` : ""}
 ${facts || "- (no facts extracted)"}`;
 }
 
@@ -500,6 +510,14 @@ export const TopicKeyPointOutputSchema = z.object({
     .describe("The correct fact this key point checks, one short English sentence (at most 20 words), textbook style"),
   importance: z.enum(["core", "supporting"]),
   source: z.enum(["material", "general"]),
+  // Asked for but not insisted on: a model that leaves it out keeps the key point without the notes tag.
+  notesError: z
+    .string()
+    .nullable()
+    .describe(
+      "Only when the attached material states this point wrongly (a factual mistake, not a simplification or different wording): what the material wrongly says, one short English sentence. Null otherwise.",
+    )
+    .catch(null),
   // Asked for (the JSON Schema lists it as required) but not insisted on: a model that leaves it out or writes a
   // judgement outside NEED_STATES ("partially stated") keeps its own verdict (verdictFromNeeds) instead of failing the
   // whole report.
@@ -544,6 +562,7 @@ Step 1. Choose 3 to 6 key points for this topic.
 - Example of the right depth, for Class 10 excretion. In scope: "The kidneys filter blood to remove wastes such as urea.", "Nephrons are the filtering units of the kidney.", "Urine passes through the ureters to the urinary bladder." Out of scope at Class 10 (first taught in Class 11): "The loop of Henle concentrates urine by a counter-current mechanism.", "ADH controls how much water the tubules reabsorb." Write key points like the first list.
 - Judge each claim the student made on the key point about that same fact, never on a neighbouring one.
 - Where the attached material covers this topic, base the key points on the material's facts and set source "material". Otherwise use standard textbook knowledge at the student's level and set source "general".
+- Notes can be wrong: a teacher's notes or a textbook page may contain a factual mistake. Where a material fact a key point rests on is factually wrong (not just simplified, or worded differently), write the statement as the correct fact, judge the student against the correct fact (repeating the notes' mistake is wrong; stating the correct fact is solid), keep source "material", and set notesError to what the material wrongly says. Otherwise notesError is null.
 - Include every relevant thing the student actually explained (so correct points earn credit and wrong claims are checked), plus the core points a complete answer at this level needs that they left out. Do not add points outside this topic. Do not create two key points that check the same fact.
 - Keep key points atomic: each checks one fact. A named part, substance, condition or exception is a key point of its own, never a clause inside another one, so what they said earns credit and what they left out shows as missed. Not "A freely suspended magnet comes to rest north-south because the Earth behaves like a magnet", but "A freely suspended magnet comes to rest pointing north-south" and "The Earth behaves like a giant magnet". If the student said something partly right and partly wrong (for example the right products but the wrong exit route for one of them), make separate key points so the right part gets credit and the wrong part is judged on its own.
 - importance "core" = any exam answer at this level must include it; "supporting" = useful detail or depth. Most topics have 2 to 4 core points.
@@ -670,7 +689,14 @@ export const MaterialOutputSchema = z.object({
 export type MaterialOutput = z.infer<typeof MaterialOutputSchema>;
 
 /** The caller appends the image or PDF content block after the text block. */
-export function materialPrompt(input: { level: Level; fileName: string; kind: "pdf" | "image" | "link"; url?: string }): PromptParts {
+export function materialPrompt(input: {
+  level: Level;
+  fileName: string;
+  kind: "pdf" | "image" | "link";
+  url?: string;
+  /** A long PDF is read in parts: which one this is (1-based) of how many. */
+  part?: { index: number; count: number };
+}): PromptParts {
   const system = `You read a student's study material (a photo of notes or a textbook page, a PDF, the readable text of a web page, or a video's caption transcript) so that Rewise can later check the student's spoken explanation against it.
 
 Extract:
@@ -688,7 +714,7 @@ Return only the structured output.`;
     content: [
       {
         type: "text",
-        text: `${levelLine(input.level)}\n${input.kind === "link" ? `Link: ${input.url ?? input.fileName}` : `File: ${input.fileName} (${input.kind})`}. The material follows.`,
+        text: `${levelLine(input.level)}\n${input.kind === "link" ? `Link: ${input.url ?? input.fileName}` : `File: ${input.fileName} (${input.kind})`}.${input.part ? ` This is part ${input.part.index} of ${input.part.count} of its text; extract the facts this part states.` : ""} The material follows.`,
       },
     ],
   };
@@ -701,7 +727,8 @@ function describeTopic(topic: Topic): string {
     .map((k) => {
       const said = k.evidence ? ` They said: "${k.evidence}".` : "";
       const fix = k.correction ? ` Correction: ${k.correction}` : "";
-      return `- [${k.verdict}] (${k.importance}) ${k.statement}${said}${fix}`;
+      const notes = k.notesError ? ` Their notes have this wrong: they say "${k.notesError}".` : "";
+      return `- [${k.verdict}] (${k.importance}) ${k.statement}${said}${fix}${notes}`;
     })
     .join("\n");
 }

@@ -28,15 +28,19 @@ const localBreaker: Breaker = { openUntil: 0 };
 
 /** PDF -> Markdown text with Workers AI's converter (free for PDFs), for the text-only analysis model. */
 export async function pdfToMarkdown(ai: AiBinding, base64: string): Promise<string> {
-  const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+  return pdfBytesToMarkdown(ai, Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0)));
+}
+
+/** The same from the PDF's bytes: an uploaded PDF (up to MAX_PDF_BYTES) is not copied into base64 and back. */
+export async function pdfBytesToMarkdown(ai: AiBinding, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const out = await ai.toMarkdown({ name: "material.pdf", blob: new Blob([bytes], { type: "application/pdf" }) });
   if (out.format === "error" || !out.data?.trim()) throw new LlmError("could not read text from the PDF", false);
   return out.data;
 }
 
 /**
- * Notes' text sent to the model: about 20 pages of dense notes (MAX_PDF_PAGES). A PDF whose pages could not be counted
- * gets past the page check, so its text is held to the same size here.
+ * Notes' text sent to the model in one call: about 20 pages of dense notes. Only a PDF sent as a document block (mock
+ * builds and tests) is held to it; uploaded notes are read in parts of this size (PDF_PART_CHARS in pipeline.ts).
  */
 export const MAX_NOTES_PDF_CHARS = 80_000;
 

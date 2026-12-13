@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { SessionControllerContext, useSessionController, useSessionState } from "./session/context";
 import { markFreshSession } from "./pwa/fresh-report";
-import { hasUnsavedText, isSafeToRestart } from "./pwa/auto-update";
+import { hasUnsavedText, isSafeToRestart, materialStatus } from "./pwa/auto-update";
 import { setBusyProbe, setSafeToRestartProbe } from "./pwa/idle-probe";
 import { createHeldState, withHeldState } from "./ui/screen-transition";
 import HomeScreen, { readStartIntent } from "./ui/HomeScreen";
@@ -63,7 +63,7 @@ function Screens({ real }: { real: ReturnType<typeof useSessionController> }) {
     setSafeToRestartProbe(() =>
       isSafeToRestart({
         status: controller.getState().status,
-        material: controller.getMaterial().status,
+        material: materialStatus(controller.getMaterial()),
         // A new session being set up counts as open: a restart would land the student on their sessions instead.
         pageOpen: currentHomePage() !== null || currentHomeView() === "new",
         sheetOpen: hasOpenSheet(),

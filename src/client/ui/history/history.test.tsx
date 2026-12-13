@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { LibraryError } from "@shared/library";
+import { combineMaterials } from "@shared/material";
 import { ReportSchema, type Report } from "@shared/report";
 import type { SessionRecord } from "@shared/storage";
 import raw from "../../../../fixtures/reports/g01-photosynthesis.report.json?raw";
@@ -584,12 +585,35 @@ describe("review fixes", () => {
     const user = userEvent.setup();
     setup([]);
     await user.click(await screen.findByRole("button", { name: "New session" }));
-    act(() => c.setMaterial({ status: "error", fileName: "https://example.com/a", message: "That link can't be opened." }));
+    act(() => c.setMaterial({ status: "error", fileName: "https://example.com/a", message: "That link can't be opened.", digest: null }));
     expect(await screen.findByRole("button", { name: "Try another link" })).toBeInTheDocument();
     expect(screen.queryByText("Try another file")).toBeNull();
-    act(() => c.setMaterial({ status: "error", fileName: "notes.pdf", message: "Unreadable." }));
+    act(() => c.setMaterial({ status: "error", fileName: "notes.pdf", message: "Unreadable.", digest: null }));
     expect(await screen.findByText("Try another file")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add link" })).toBeInTheDocument();
+  });
+
+  test("several notes: the picker takes many files, and each note is listed with its own Remove", async () => {
+    const user = userEvent.setup();
+    setup([]);
+    await user.click(await screen.findByRole("button", { name: "New session" }));
+    const input = document.getElementById("notes-file") as HTMLInputElement;
+    expect(input.multiple).toBe(true);
+    await user.upload(input, [new File(["x"], "a.pdf", { type: "application/pdf" }), new File(["x"], "b.png", { type: "image/png" })]);
+    expect(c.calls.attached.map((f) => f.name)).toEqual(["a.pdf", "b.png"]);
+
+    const note = (id: string, kind: "pdf" | "link", fileName: string) => ({ id, kind, fileName, title: fileName, topics: [], facts: [], pages: null });
+    act(() => c.setMaterial({ status: "ready", digest: combineMaterials([note("m-a", "pdf", "a.pdf"), note("m-b", "link", "Stomata page")])! }));
+    const list = await screen.findByRole("list", { name: "2 notes attached" });
+    expect(within(list).getByText("a.pdf")).toBeInTheDocument();
+    expect(within(list).getByText("From a link")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2 notes attached" })).toBeInTheDocument();
+    expect(screen.getByText("Add another photo or PDF")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove a.pdf" }));
+    expect(c.calls.removedMaterial).toEqual(["m-a"]);
+
+    act(() => c.setMaterial({ status: "uploading", fileName: "c.pdf", waiting: 2, digest: null }));
+    expect(await screen.findByText(/Reading c\.pdf… 2 more after this\./)).toBeInTheDocument();
   });
 
   test("every row reserves its band-name line so rows do not shift when bands load", async () => {

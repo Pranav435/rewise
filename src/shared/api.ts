@@ -82,7 +82,7 @@ export type SpeechTokenResponse = z.infer<typeof SpeechTokenResponseSchema>;
 // ---------------------------------------------------------------- POST /api/material
 
 /**
- * multipart/form-data: `file` (PDF ≤ 10 MB ≤ 20 pages, or an image already downscaled
+ * multipart/form-data: `file` (PDF ≤ MAX_PDF_BYTES ≤ MAX_PDF_PAGES, or an image already downscaled
  * client-side to ≤ 2000 px long edge), `sessionId`, `level`.
  * Errors: 413 too_large, 415 unsupported_media, 400 bad_request.
  */

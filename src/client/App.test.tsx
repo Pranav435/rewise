@@ -405,6 +405,29 @@ describe("report extras", () => {
     expect(c.calls.attached).toHaveLength(1);
   });
 
+  test("a point the notes state wrongly carries a red tag and what the notes say, whatever the verdict", async () => {
+    const notesError = "Sound does not need a medium to travel.";
+    const withNotesError: Report = {
+      ...fixture,
+      sessionId: "s-real",
+      topics: fixture.topics.map((t, i) =>
+        i === 0
+          ? {
+              ...t,
+              keyPoints: t.keyPoints.map((k, j) => (j === 0 ? { ...k, source: "material" as const, notesError } : j === 1 ? { ...k, source: "material" as const } : k)),
+            }
+          : t,
+      ),
+    };
+    setup(createFakeController({ status: "report", report: withNotesError }));
+    await screen.findByRole("meter");
+    const tag = screen.getByText("Wrong in your notes");
+    expect(tag).toHaveClass("tag", "tag--wrong");
+    expect(screen.getByText(`Your notes say: “${notesError}”`)).toBeInTheDocument();
+    // the tag stands in for "From your notes" on that point; the other point from the notes keeps its usual tag
+    expect(screen.getAllByText("From your notes")).toHaveLength(1);
+  });
+
   test("not offered on the sample, insufficient or analysing reports", async () => {
     setup(createFakeController({ status: "report", report: { ...fixture, sessionId: "sample-photosynthesis" } }));
     await screen.findByRole("meter");
@@ -413,7 +436,7 @@ describe("report extras", () => {
 
   test("shows a reading state while notes upload", async () => {
     const c = createFakeController({ status: "report", report: { ...fixture, sessionId: "s-real" } });
-    c.setMaterial({ status: "uploading", fileName: "notes.pdf" });
+    c.setMaterial({ status: "uploading", fileName: "notes.pdf", waiting: 0, digest: null });
     setup(c);
     expect(await screen.findByText(/Reading notes.pdf/)).toBeInTheDocument();
   });

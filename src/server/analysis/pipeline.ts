@@ -31,7 +31,7 @@ import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS, RECAP_MAX_WORDS, RECAP_M
 import { FIRST_LEARNED_KINDS, LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
 import type { Level } from "@shared/level";
 import { LlmError, LlmQuotaError, QUOTA_MESSAGE, type LlmClient, type LlmContent } from "@shared/llm";
-import type { MaterialDigest } from "@shared/material";
+import { MAX_MATERIAL_FACTS, shareOut, uniqueTopics, type MaterialDigest } from "@shared/material";
 import {
   KEY_POINTS_MAX,
   KEY_POINTS_TARGET_MIN,
@@ -69,6 +69,7 @@ import {
   speechScriptPrompt,
   SpeechScriptOutputSchema,
   topicPrompt,
+  type MaterialOutput,
   type Need,
   type PromptParts,
   type TopicOutput,
@@ -87,6 +88,11 @@ export interface AnalysisDeps {
   retryDelayMs?: number;
   /** How long a report may take (REPORT_DEADLINE_MS); tests pass less. */
   deadlineMs?: number;
+  /**
+   * A PDF's text (Workers AI's converter), read here so a long PDF can be digested in parts. Absent (mock mode, unit
+   * tests): the PDF goes to the model as a document block, which the adapter converts and cuts at MAX_NOTES_PDF_CHARS.
+   */
+  pdfToText?: (bytes: Uint8Array) => Promise<string>;
 }
 
 /** The syllabus lines for one pass, chosen by what that pass is about. */
@@ -295,6 +301,8 @@ function toKeyPoints(output: TopicOutput, topicId: string, log?: (event: string,
     // A "wrong" verdict without a correction cannot be shown honestly, and one that rests on a split-off prefix is a
     // recognition error; both become partial, as the prompt prefers when unsure.
     const verdict = derived === "wrong" && (!correction || (evidence !== null && hasSplitPrefix(evidence, k.statement))) ? "partial" : derived;
+    // Only a point taken from the notes can say the notes are wrong.
+    const notesError = k.source === "material" && k.notesError?.trim() ? k.notesError.trim() : null;
     return {
       id: `${topicId}-k${i + 1}`,
       statement: k.statement.trim(),
@@ -303,6 +311,7 @@ function toKeyPoints(output: TopicOutput, topicId: string, log?: (event: string,
       evidence: verdict === "missed" ? null : evidence,
       correction: verdict === "wrong" ? correction : null,
       source: k.source,
+      ...(notesError ? { notesError } : {}),
     };
   });
 }
@@ -745,9 +754,128 @@ export function countPdfPages(bytes: Uint8Array): number | null {
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
+/**
+ * A PDF's text read in one model call: what one call has always read (MAX_NOTES_PDF_CHARS in src/server/llm/select.ts,
+ * about 20 pages of dense notes). A longer PDF is read in parts of this size.
+ */
+export const PDF_PART_CHARS = 80_000;
+/** The most parts a PDF is read in (MAX_PDF_PAGES of dense text); text past them is left out. */
+export const MAX_PDF_PARTS = 8;
+/** Parts read at once: a long PDF should not hold every lane of the model. */
+const PDF_PART_CONCURRENCY = 3;
+/** Facts kept from one model call, as its prompt asks. */
+const FACTS_PER_CALL = 80;
+
+/**
+ * `text` in pieces of at most `size` characters, each cut at a paragraph break, else a line break, a sentence end or
+ * a space, in the second half of its window; at most `maxParts` of them. Text that fits is returned as it is.
+ */
+export function splitText(text: string, size: number, maxParts: number): string[] {
+  if (text.length <= size) return text.trim() ? [text] : [];
+  const parts: string[] = [];
+  let rest = text.trim();
+  while (rest && parts.length < maxParts) {
+    if (rest.length <= size) {
+      parts.push(rest);
+      break;
+    }
+    const window = rest.slice(0, size);
+    let cut = size;
+    for (const separator of ["\n\n", "\n", ". ", " "]) {
+      const at = window.lastIndexOf(separator);
+      if (at >= size / 2) {
+        cut = at + separator.length;
+        break;
+      }
+    }
+    const piece = rest.slice(0, cut).trim();
+    if (piece) parts.push(piece);
+    rest = rest.slice(cut).trim();
+  }
+  return parts;
+}
+
+function cleanFacts(facts: MaterialOutput["facts"]): Array<{ text: string; topicHint: string }> {
+  return facts
+    .filter((f) => f.text.trim())
+    .slice(0, FACTS_PER_CALL)
+    .map((f) => ({ text: f.text.trim(), topicHint: f.topicHint.trim() || "General" }));
+}
+
+/**
+ * A PDF read from its text: in one call when it fits PDF_PART_CHARS (the same input the model has always had), else
+ * in parts, each digested on its own and then put together with a fair share of every part's facts. A part that fails
+ * is left out; the PDF fails only when every part does.
+ */
+async function digestPdfText(
+  file: MaterialFile,
+  level: Level,
+  deps: AnalysisDeps & { pdfToText: (bytes: Uint8Array) => Promise<string> },
+  signal?: AbortSignal,
+): Promise<MaterialDigest> {
+  const t = now();
+  let text: string;
+  try {
+    text = await deps.pdfToText(file.bytes);
+  } catch (error) {
+    if (error instanceof LlmError) throw error;
+    throw new LlmError("could not read the PDF", false, error);
+  }
+  const parts = splitText(text, PDF_PART_CHARS, MAX_PDF_PARTS);
+  if (parts.length === 0) throw new LlmError("could not read text from the PDF", false);
+  const jobs = parts.map((part, i) => async (): Promise<{ i: number; out: MaterialOutput }> => {
+    const prompt = materialPrompt({
+      level,
+      fileName: file.fileName,
+      kind: "pdf",
+      ...(parts.length > 1 ? { part: { index: i + 1, count: parts.length } } : {}),
+    });
+    const out = await structured(
+      deps,
+      "material",
+      // the document goes before the text block, as the adapter places a PDF block
+      { system: prompt.system, content: [{ type: "text", text: `<document_text>\n${part}\n</document_text>` }, ...prompt.content] },
+      MaterialOutputSchema,
+      "low",
+      MAX_TOKENS.material,
+      signal,
+    );
+    return { i, out };
+  });
+  const outs: Array<MaterialOutput | null> = parts.map(() => null);
+  let firstError: unknown = null;
+  for await (const settled of pool(jobs, PDF_PART_CONCURRENCY)) {
+    if (settled.ok) outs[settled.value.i] = settled.value.out;
+    else {
+      firstError ??= settled.error;
+      deps.log?.("material.part_failed", { parts: parts.length, reason: failureReason(settled.error) });
+    }
+  }
+  const read = outs.filter((o): o is MaterialOutput => o !== null);
+  if (read.length === 0) throw firstError ?? new LlmError("could not read the PDF", false);
+  const facts = shareOut(
+    read.map((o) => cleanFacts(o.facts)),
+    MAX_MATERIAL_FACTS,
+  ).map((f, i) => ({ id: `f${i + 1}`, ...f }));
+  const counted = countPdfPages(file.bytes);
+  if (counted === null) deps.log?.("page_count_unknown", { bytes: file.bytes.length });
+  deps.log?.("material.digest", { kind: "pdf", bytes: file.bytes.length, chars: text.length, parts: parts.length, read: read.length, facts: facts.length, ms: now() - t });
+  return {
+    id: `m-${crypto.randomUUID().slice(0, 8)}`,
+    kind: "pdf",
+    fileName: file.fileName,
+    title: read.map((o) => o.title.trim()).find(Boolean) ?? "Untitled material",
+    topics: uniqueTopics(read.map((o) => o.topics)),
+    facts,
+    pages: counted ?? 1,
+  };
+}
+
 /** `signal`: the request's own, so a closed tab stops the work. No deadline of its own: the LLM client's per-backend timeouts decide when to move on. */
 export async function digestMaterial(file: MaterialFile, level: Level, deps: AnalysisDeps, signal?: AbortSignal): Promise<MaterialDigest> {
   const isPdf = file.mediaType === "application/pdf";
+  const { pdfToText } = deps;
+  if (isPdf && pdfToText) return digestPdfText(file, level, { ...deps, pdfToText }, signal);
   const kind = isPdf ? "pdf" : "image";
   const block: LlmContent = isPdf
     ? { type: "pdf", base64: toBase64(file.bytes) }

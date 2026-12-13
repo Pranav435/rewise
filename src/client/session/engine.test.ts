@@ -12,6 +12,8 @@ import type { MicPermission } from "@shared/session";
 import type { SpeechEvents, SpeechProvider } from "@shared/speech";
 import { DEFAULT_SETTINGS, type SessionRecord } from "@shared/storage";
 import { DEVICE_OWNER } from "@shared/memory";
+import { attachedMaterial } from "@shared/controller";
+import { MAX_MATERIALS, materialParts, type MaterialDigest } from "@shared/material";
 import { createIdbRepository } from "../storage/idb";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import { ANALYSIS_IDLE_MS, createSessionController, LEARN_AFTER_REPORT_MS, SPEECH_STOP_LIMIT_MS, type EngineDeps } from "./engine";
@@ -857,9 +859,116 @@ describe("session engine", () => {
     h = setup({ link: async () => { throw { error: "bad_request", message: "That link can't be opened.", retryable: false }; } });
     await h.controller.ready;
     const p = h.controller.attachLink("https://10.0.0.1/x");
-    expect(h.controller.getMaterial()).toEqual({ status: "uploading", fileName: "https://10.0.0.1/x" });
+    expect(h.controller.getMaterial()).toEqual({ status: "uploading", fileName: "https://10.0.0.1/x", waiting: 0, digest: null });
     await p;
-    expect(h.controller.getMaterial()).toEqual({ status: "error", fileName: "https://10.0.0.1/x", message: "That link can't be opened." });
+    expect(h.controller.getMaterial()).toEqual({ status: "error", fileName: "https://10.0.0.1/x", message: "That link can't be opened.", digest: null });
+  });
+
+  describe("several notes", () => {
+    const file = (name: string) => new File(["x"], name, { type: name.endsWith(".pdf") ? "application/pdf" : "image/jpeg" });
+    const read = (name: string): MaterialDigest => ({
+      ...digest,
+      id: `m-${name}`,
+      fileName: name,
+      title: name,
+      facts: [{ id: "f1", text: `fact from ${name}`, topicHint: "T" }],
+    });
+    const attached = () => attachedMaterial(h.controller.getMaterial());
+
+    it("reads files one after another, combines them, and the report request carries them all", async () => {
+      const names: string[] = [];
+      h = setup({ upload: async (f) => { names.push(f.name); return read(f.name); } });
+      await h.controller.ready;
+      const reading: string[] = [];
+      const off = h.controller.subscribeMaterial(() => {
+        const m = h.controller.getMaterial();
+        if (m.status === "uploading") reading.push(`${m.fileName}, ${m.waiting} waiting, ${materialParts(m.digest).length} attached`);
+      });
+      await h.controller.attachMaterials([file("a.pdf"), file("b.jpg")]);
+      off();
+      expect(names).toEqual(["a.pdf", "b.jpg"]);
+      expect(reading).toEqual(["a.pdf, 1 waiting, 0 attached", "b.jpg, 0 waiting, 1 attached"]);
+      expect(h.controller.getMaterial().status).toBe("ready");
+      expect(materialParts(attached()).map((p) => p.fileName)).toEqual(["a.pdf", "b.jpg"]);
+      expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Reading 2 notes.", "Notes ready."]);
+
+      await toReport(h);
+      const sent = (h.analyseCalls[0] as { material: MaterialDigest }).material;
+      expect(sent.facts.map((f) => [f.id, f.text])).toEqual([["f1", "fact from a.pdf"], ["f2", "fact from b.jpg"]]);
+      expect(sent.parts?.map((p) => [p.fileName, p.facts.length])).toEqual([["a.pdf", 0], ["b.jpg", 0]]);
+      const saved = await h.repo.getSession(h.controller.getState().sessionId as string);
+      expect(materialParts(saved?.material).map((p) => p.facts.length)).toEqual([1, 1]);
+    });
+
+    it(`stops at ${MAX_MATERIALS} notes and says so`, async () => {
+      const names: string[] = [];
+      h = setup({ upload: async (f) => { names.push(f.name); return read(f.name); } });
+      await h.controller.ready;
+      await h.controller.attachMaterials(Array.from({ length: MAX_MATERIALS + 2 }, (_, i) => file(`p${i}.jpg`)));
+      expect(names).toHaveLength(MAX_MATERIALS);
+      expect(materialParts(attached())).toHaveLength(MAX_MATERIALS);
+      expect(h.controller.getMaterial()).toMatchObject({ status: "error", fileName: `p${MAX_MATERIALS}.jpg`, message: `A session can have up to ${MAX_MATERIALS} notes.` });
+      names.length = 0;
+      await h.controller.attachMaterial(file("more.jpg"));
+      expect(names).toEqual([]);
+    });
+
+    it("a failed upload keeps the notes read before and after it, and names the one that failed", async () => {
+      h = setup({ upload: async (f) => { if (f.name === "bad.pdf") throw { error: "analysis_failed", message: "Could not read that file.", retryable: true }; return read(f.name); } });
+      await h.controller.ready;
+      await h.controller.attachMaterials([file("a.pdf"), file("bad.pdf"), file("c.jpg")]);
+      expect(h.controller.getMaterial()).toMatchObject({ status: "error", fileName: "bad.pdf", message: "Could not read that file." });
+      expect(materialParts(attached()).map((p) => p.fileName)).toEqual(["a.pdf", "c.jpg"]);
+      expect(h.announce.mock.calls.at(-1)?.[0]).toBe("Couldn't use bad.pdf. Could not read that file.");
+    });
+
+    it("removeMaterial takes one note off and leaves the rest", async () => {
+      h = setup({ upload: async (f) => read(f.name) });
+      await h.controller.ready;
+      await h.controller.attachMaterials([file("a.pdf"), file("b.jpg"), file("c.jpg")]);
+      h.controller.removeMaterial("m-b.jpg");
+      expect(materialParts(attached()).map((p) => p.fileName)).toEqual(["a.pdf", "c.jpg"]);
+      h.controller.removeMaterial("m-a.pdf");
+      expect(attached()).toMatchObject({ id: "m-c.jpg", fileName: "c.jpg" });
+      expect(attached()?.parts).toBeUndefined();
+      h.controller.removeMaterial("m-c.jpg");
+      expect(h.controller.getMaterial().status).toBe("none");
+    });
+
+    it("a session started while a second note is read keeps the first", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      h = setup({ upload: async (f) => { if (f.name === "slow.pdf") await gate; return read(f.name); } });
+      await h.controller.ready;
+      await h.controller.attachMaterial(file("a.pdf"));
+      const p = h.controller.attachMaterial(file("slow.pdf"));
+      h.controller.start();
+      release();
+      await p;
+      expect(h.controller.getMaterial()).toMatchObject({ status: "ready", digest: { id: "m-a.pdf" } });
+    });
+
+    it("on a report, files picked together re-check it once, against all of them", async () => {
+      h = setup({ upload: async (f) => read(f.name) });
+      await h.controller.attachMaterial(file("first.pdf"));
+      await toReport(h);
+      await h.controller.attachMaterials([file("b.jpg"), file("c.jpg")]);
+      await h.waitStatus("analysing");
+      await until(() => expect(h.analyseCalls).toHaveLength(2));
+      const sent = (h.analyseCalls[1] as { material: MaterialDigest }).material;
+      expect(sent.parts?.map((p) => p.fileName)).toEqual(["first.pdf", "b.jpg", "c.jpg"]);
+    });
+
+    it("a saved report opens with its own notes, so they show and more are added to them", async () => {
+      h = setup({ upload: async (f) => read(f.name) });
+      await h.controller.attachMaterials([file("a.pdf"), file("b.jpg")]);
+      await toReport(h);
+      const report = h.controller.getState().report as Report;
+      h.controller.dispatch({ type: "CLOSE" });
+      expect(h.controller.getMaterial().status).toBe("none");
+      h.controller.dispatch({ type: "OPEN_REPORT", report });
+      await until(() => expect(materialParts(attached()).map((p) => p.fileName)).toEqual(["a.pdf", "b.jpg"]));
+    });
   });
 
   it("a link still in flight when the student closes the report never sets notes ready", async () => {

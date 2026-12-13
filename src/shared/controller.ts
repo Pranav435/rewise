@@ -16,11 +16,21 @@ import type { Report } from "./report";
 import type { SessionEvent, SessionState } from "./session";
 import type { Settings, SessionRecord } from "./storage";
 
+/**
+ * A screen's notes: `digest` is everything attached and read so far (several uploads combined, combineMaterials in
+ * src/shared/material.ts); the status is about the newest upload. "uploading": `fileName` is being read and `waiting`
+ * more are queued behind it. "error": the last upload failed, and the notes read before it stay attached.
+ */
 export type MaterialAttachState =
   | { status: "none" }
-  | { status: "uploading"; fileName: string }
+  | { status: "uploading"; fileName: string; waiting: number; digest: MaterialDigest | null }
   | { status: "ready"; digest: MaterialDigest }
-  | { status: "error"; fileName: string; message: string };
+  | { status: "error"; fileName: string; message: string; digest: MaterialDigest | null };
+
+/** The notes attached, whatever is happening to the next upload. */
+export function attachedMaterial(state: MaterialAttachState): MaterialDigest | null {
+  return state.status === "none" ? null : state.digest;
+}
 
 export interface SessionController {
   /** Snapshot; same object until something changes (useSyncExternalStore-safe). */
@@ -49,10 +59,17 @@ export interface SessionController {
   /** Material to ground the next analysis (attached on home before a session, or on the report). */
   getMaterial(): MaterialAttachState;
   subscribeMaterial(listener: () => void): () => void;
-  /** Downscales images client-side, uploads, stores the digest. Resolves when ready or errored. */
+  /**
+   * Downscales images client-side, uploads, and adds the digest to the notes already attached (up to MAX_MATERIALS).
+   * Resolves when ready or errored. On a report, the report is checked again once, against all of them.
+   */
   attachMaterial(file: File): Promise<void>;
-  /** P1: grounds the report in a web page or a YouTube video's captions; same states as attachMaterial. */
+  /** Several files picked at once: read one after another, then (on a report) one re-check. */
+  attachMaterials(files: readonly File[]): Promise<void>;
+  /** P1: adds a web page or a YouTube video's captions to the notes; same states as attachMaterial. */
   attachLink(url: string): Promise<void>;
+  /** Takes one upload (a part's id, from materialParts) off the notes for the next session. */
+  removeMaterial(id: string): void;
   clearMaterial(): void;
 
   /** Provider modes from /api/config; null until loaded or when offline. */

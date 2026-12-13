@@ -38,6 +38,12 @@ export const KeyPointSchema = z
     /** Present only when wrong. */
     correction: z.string().min(1).nullable(),
     source: KeyPointSourceSchema,
+    /**
+     * When the student's notes state this point wrongly (a factual mistake in a teacher's notes or a textbook page):
+     * what the notes say, in one short sentence. The statement and the verdict go by the correct fact either way; the
+     * report tags the point so the student knows to fix their notes. Absent on reports from before notes were checked.
+     */
+    notesError: z.string().min(1).optional(),
   })
   .superRefine((kp, ctx) => {
     if (kp.verdict === "missed" && kp.evidence !== null) {

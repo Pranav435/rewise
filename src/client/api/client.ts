@@ -62,10 +62,10 @@ const TUTOR_DROPPED = "The connection dropped while Rewise was answering. Try ag
  * How long a request may go without a byte before it fails (retryable), so nothing on screen waits forever on a
  * connection that stalls instead of failing (weak mobile data, captive Wi-Fi). A speech token is one quick call to
  * Deepgram; anything a model writes can take a while, since the local model gets 120 s before Workers AI takes over
- * (src/server/llm/select.ts); notes upload up to 10 MB first, and nothing comes back until they are read (about 200 s
- * on slow 3G). The report has its own idle limit (engine.ts).
+ * (src/server/llm/select.ts); notes upload up to 25 MB first (MAX_PDF_BYTES: about 200 s at 1 Mbit/s), and nothing comes back until they
+ * are read (a long PDF in parts, a minute or two more). The report has its own idle limit (engine.ts).
  */
-export const REQUEST_IDLE_MS = { token: 8_000, model: 180_000, upload: 300_000 } as const;
+export const REQUEST_IDLE_MS = { token: 8_000, model: 180_000, upload: 600_000 } as const;
 
 /** Aborts on the caller's signal, or after `idleMs` with no progress (`touch` on each byte received). */
 interface Watch {

@@ -1,7 +1,8 @@
 /**
- * Material: what the student uploads to ground the report (one photo or one PDF in P0).
- * The server digests it once at upload time and returns the digest; the server keeps nothing.
- * The client stores the digest with the session and sends it with /api/analyse.
+ * Material: what the student uploads to ground the report: photos, PDFs and links, up to MAX_MATERIALS a session.
+ * The server digests each one once at upload time and returns the digest; the server keeps nothing.
+ * The client combines a session's digests into one (combineMaterials), stores it with the session and sends it with
+ * /api/analyse, the resources and Talk it through.
  * Owned by the orchestrator.
  */
 import { z } from "zod";
@@ -10,6 +11,14 @@ import { z } from "zod";
 export const MATERIAL_KINDS = ["pdf", "image", "link"] as const;
 export const MaterialKindSchema = z.enum(MATERIAL_KINDS);
 export type MaterialKind = z.infer<typeof MaterialKindSchema>;
+
+/** Notes a session can have: each is one upload and one model call, and every report pass reads them all. */
+export const MAX_MATERIALS = 8;
+/**
+ * Facts a digest carries, a single long PDF's or a session's notes together. Every report pass, resource and Talk turn
+ * reads them all, so more facts make each of those slower.
+ */
+export const MAX_MATERIAL_FACTS = 160;
 
 export const MaterialFactSchema = z.object({
   id: z.string().min(1),
@@ -20,7 +29,7 @@ export const MaterialFactSchema = z.object({
 });
 export type MaterialFact = z.infer<typeof MaterialFactSchema>;
 
-export const MaterialDigestSchema = z.object({
+const MaterialFields = {
   id: z.string().min(1),
   kind: MaterialKindSchema,
   /** File name as uploaded, for display. For a link: the page or video title (else the host). */
@@ -31,12 +40,104 @@ export const MaterialDigestSchema = z.object({
   title: z.string().min(1),
   /** Topics the material covers. */
   topics: z.array(z.string().min(1)),
-  /** Every checkable fact in the material, up to 80. */
-  facts: z.array(MaterialFactSchema).max(80),
+  /** The checkable facts in the material, up to MAX_MATERIAL_FACTS. */
+  facts: z.array(MaterialFactSchema).max(MAX_MATERIAL_FACTS),
   /** PDF page count, null for images and links. */
   pages: z.number().int().min(1).nullable(),
+};
+
+/** One upload's digest: a photo, a PDF or a link. */
+export const MaterialPartSchema = z.object(MaterialFields);
+export type MaterialPart = z.infer<typeof MaterialPartSchema>;
+
+export const MaterialDigestSchema = z.object({
+  ...MaterialFields,
+  /**
+   * Set when the session has several notes: each upload's own digest, in the order attached. The digest's own facts
+   * are then all of theirs together (combineMaterials); requests to the server carry the parts without their facts
+   * (materialForRequest).
+   */
+  parts: z.array(MaterialPartSchema).min(2).max(MAX_MATERIALS).optional(),
 });
 export type MaterialDigest = z.infer<typeof MaterialDigestSchema>;
+
+/** The uploads a digest is made of: its parts, or the digest itself. */
+export function materialParts(digest: MaterialDigest | null | undefined): MaterialPart[] {
+  if (!digest) return [];
+  return digest.parts?.length ? digest.parts : [digest];
+}
+
+/**
+ * Up to `cap` items from several lists, taken in turn so that every list keeps a fair share, and returned list by
+ * list in their own order.
+ */
+export function shareOut<T>(lists: readonly (readonly T[])[], cap: number): T[] {
+  const quota = lists.map(() => 0);
+  let total = 0;
+  for (let progress = true; progress && total < cap; ) {
+    progress = false;
+    for (let i = 0; i < lists.length && total < cap; i++) {
+      if (quota[i]! < lists[i]!.length) {
+        quota[i]!++;
+        total++;
+        progress = true;
+      }
+    }
+  }
+  return lists.flatMap((list, i) => list.slice(0, quota[i]));
+}
+
+/** Topic titles without repeats (case and spacing ignored), first spelling kept. */
+export function uniqueTopics(lists: readonly (readonly string[])[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const topic of lists.flat()) {
+    const key = topic.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(topic.trim());
+  }
+  return out;
+}
+
+/**
+ * A session's notes as one digest. One upload stays exactly as it was; several become a digest whose facts are a fair
+ * share of each upload's (renumbered), with the uploads kept as `parts`. Digests that are themselves combined are
+ * opened up, and an upload that appears twice counts once.
+ */
+export function combineMaterials(digests: readonly (MaterialDigest | null | undefined)[]): MaterialDigest | null {
+  const seen = new Set<string>();
+  const parts: MaterialPart[] = [];
+  for (const part of digests.flatMap((d) => materialParts(d))) {
+    if (seen.has(part.id)) continue;
+    seen.add(part.id);
+    parts.push(part);
+  }
+  if (parts.length === 0) return null;
+  if (parts.length === 1) return parts[0]!;
+  const kept = parts.slice(0, MAX_MATERIALS);
+  const facts = shareOut(
+    kept.map((p) => p.facts),
+    MAX_MATERIAL_FACTS,
+  ).map((f, i) => ({ ...f, id: `f${i + 1}` }));
+  const pages = kept.reduce((sum, p) => sum + (p.pages ?? 0), 0);
+  return {
+    id: `m-set-${kept.map((p) => p.id.replace(/^m-/, "")).join("-")}`,
+    kind: kept[0]!.kind,
+    fileName: kept.map((p) => p.fileName).join(", "),
+    title: `${kept.length} notes: ${kept.map((p) => p.title).join("; ")}`,
+    topics: uniqueTopics(kept.map((p) => p.topics)),
+    facts,
+    pages: pages > 0 ? pages : null,
+    parts: kept,
+  };
+}
+
+/** The digest as requests carry it: the parts describe the uploads, and their facts are already in the digest's own. */
+export function materialForRequest(digest: MaterialDigest | null): MaterialDigest | null {
+  if (!digest?.parts) return digest;
+  return { ...digest, parts: digest.parts.map((p) => ({ ...p, facts: [] })) };
+}
 
 export const ACCEPTED_MATERIAL_MIME = ["application/pdf", "image/jpeg", "image/png", "image/webp"] as const;
 
