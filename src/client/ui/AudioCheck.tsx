@@ -8,7 +8,8 @@ import {
   type NoiseVerdict,
   type SpeakerVerdict,
 } from "../../core/audio-check";
-import { createAudioCheck, QUIET_MS, SPEAK_MIN_MS, type AudioCheckRunner, type AudioCheckStep } from "../capture/audio-check";
+import { createAudioCheck, SPEAK_MIN_MS, type AudioCheckRunner, type AudioCheckStep } from "../capture/audio-check";
+import type { MicProcessing } from "../capture/mic";
 import { useSessionController } from "../session/context";
 import { announce } from "./announce";
 import { IconMic, IconMissed, IconPartial, IconPause, IconPlay, IconSolid, IconWrong } from "./icons";
@@ -21,6 +22,10 @@ import { Sheet } from "./Sheet";
  *
  * Nothing is announced while it records: a screen reader's voice would be measured as the room. The steps are said
  * before it starts, a tone marks when to read, and the result is announced once the microphone is off.
+ *
+ * The result is short on purpose (owner, 2026-12-13: "less text heavy and easy to understand and debug"): a headline,
+ * one row each with a two or three word verdict, one line on what to do for each thing that needs fixing, and the
+ * numbers behind it all, with what the browser turned on, under Measurements for anyone debugging.
  */
 export type AudioCheckMode = "full" | "mic";
 
@@ -31,7 +36,7 @@ type Failure = "blocked" | "no-mic" | "unsupported" | "failed";
 type Phase =
   | { kind: "intro" }
   | { kind: "running"; step: AudioCheckStep; runner: AudioCheckRunner }
-  | { kind: "result"; result: AudioCheckResult; voice: Float32Array; runner: AudioCheckRunner }
+  | { kind: "result"; result: AudioCheckResult; voice: Float32Array; processing: MicProcessing | null; runner: AudioCheckRunner }
   | { kind: "error"; failure: Failure };
 
 const STEP_NUMBER: Record<Exclude<AudioCheckStep, "starting">, number> = { quiet: 1, speak: 2, echo: 3 };
@@ -49,110 +54,65 @@ interface Row {
   label: string;
   mark: Mark;
   verdict: string;
-  tip?: string;
+  /** One line on what to do, when there is something to do. */
+  fix?: string;
 }
 
 const MIC_ROW: Record<MicVerdict, Omit<Row, "label">> = {
-  good: { mark: "good", verdict: "Hears you clearly" },
-  faint: {
-    mark: "some",
-    verdict: "Your voice is faint",
-    tip: "Bring the phone closer, on the desk in front of you, and speak up a little.",
-  },
-  loud: {
-    mark: "some",
-    verdict: "Too loud: your voice distorts",
-    tip: "Move the phone a little further away, or speak a little more softly.",
-  },
-  none: {
-    mark: "bad",
-    verdict: "Didn't hear you",
-    tip: "Check the microphone isn't muted or covered. On a computer, check the right microphone is chosen for this site.",
-  },
+  good: { mark: "good", verdict: "Clear" },
+  faint: { mark: "some", verdict: "Faint", fix: "Bring the phone closer and speak up a little." },
+  loud: { mark: "some", verdict: "Too loud", fix: "Move the phone a little further away." },
+  none: { mark: "bad", verdict: "Didn't hear you", fix: "Check the microphone isn't muted, covered, or the wrong one." },
 };
 
 function noiseRow(noise: NoiseVerdict, kind: NoiseKind | null): Omit<Row, "label"> {
   if (noise === "quiet") return { mark: "good", verdict: "Quiet" };
   if (kind === "changing") {
     return noise === "noisy"
-      ? {
-          mark: "bad",
-          verdict: "Too noisy: voices or sounds nearby",
-          tip: "Other voices or a TV this loud can be written down as yours. Find a quieter spot before you start.",
-        }
-      : {
-          mark: "some",
-          verdict: "Some sounds nearby",
-          tip: "Voices, a TV or traffic? Rewise may pick up other people's words. Close the door or move somewhere quieter.",
-        };
+      ? { mark: "bad", verdict: "Too noisy: voices", fix: "Move away from other voices or a TV." }
+      : { mark: "some", verdict: "Some voices", fix: "Other voices may be picked up. Close the door." };
   }
   return noise === "noisy"
-    ? {
-        mark: "bad",
-        verdict: "Too noisy: a loud hum",
-        tip: "Turn off the fan or air conditioner, or move somewhere quieter. At this level it can drown your words.",
-      }
-    : {
-        mark: "some",
-        verdict: "A steady hum",
-        tip: "A fan or an air conditioner? Rewise copes with a steady hum, but turning it down helps.",
-      };
+    ? { mark: "bad", verdict: "Too noisy: a hum", fix: "Turn off the fan or air conditioner, or move." }
+    : { mark: "some", verdict: "A little hum", fix: "Turning the fan down would help." };
 }
 
-function echoRow(echo: EchoVerdict, speaker: SpeakerVerdict): Omit<Row, "label"> {
+/** `speakerRow`: the speaker has its own row, which says what to do when the hisses weren't heard. */
+function echoRow(echo: EchoVerdict, speaker: SpeakerVerdict, speakerRow: boolean): Omit<Row, "label"> {
   switch (echo) {
     case "fine":
-      return { mark: "good", verdict: "Little echo" };
+      return { mark: "good", verdict: "Low" };
     case "some":
-      return {
-        mark: "some",
-        verdict: "A bit echoey",
-        tip: "Soft things around you, like curtains, a bed or cushions, cut echo. So does sitting closer to the phone.",
-      };
+      return { mark: "some", verdict: "Some", fix: "Sit closer to the phone; soft furnishings help." };
     case "echoey":
-      return {
-        mark: "bad",
-        verdict: "Very echoey",
-        tip: "Bare walls and hard floors blur your words. Try a smaller room with soft furnishings, and sit closer to the phone.",
-      };
+      return { mark: "bad", verdict: "High", fix: "Try a smaller room, closer to the phone." };
     case "unknown":
       return {
         mark: "unknown",
-        verdict: "Couldn't measure",
-        tip:
-          speaker === "not-heard"
-            ? "The test sound didn't reach the microphone, so echo couldn't be measured."
-            : "The test sound was too quiet against the background. Turn the volume up and check again.",
+        verdict: "Not measured",
+        fix: speaker === "not-heard" && speakerRow ? undefined : "Turn the volume up to measure it.",
       };
   }
 }
 
 const SPEAKER_ROW: Record<SpeakerVerdict, Omit<Row, "label">> = {
-  heard: { mark: "good", verdict: "Works: the microphone heard it" },
-  "not-heard": {
-    mark: "some",
-    verdict: "The microphone didn't hear it",
-    tip: "Turn the volume up and check the phone isn't on silent. With headphones in, this is expected.",
-  },
+  heard: { mark: "good", verdict: "Works" },
+  "not-heard": { mark: "some", verdict: "Not heard", fix: "Turn the volume up. With headphones in, this is fine." },
   unknown: { mark: "unknown", verdict: "Not checked" },
 };
 
 const HEADLINE: Record<AudioCheckResult["overall"], { title: string; detail: string }> = {
-  good: { title: "Good to go", detail: "Rewise should hear you clearly here." },
-  fair: { title: "Usable, but could be better", detail: "Rewise should hear you. The tips below will help it hear you better." },
-  poor: { title: "Rewise may struggle to hear you here", detail: "Fix what's marked below, then check again." },
+  good: { title: "Good to go", detail: "Rewise hears you clearly." },
+  fair: { title: "Should work", detail: "Rewise hears you. One change would help." },
+  poor: { title: "Rewise may struggle to hear you here", detail: "Fix what's marked, then check again." },
 };
 
 /** What the student's answer to "did you hear it?" means, next to what the microphone heard. */
 function speakerAnswer(heardByYou: boolean, speaker: SpeakerVerdict): string {
-  if (heardByYou) {
-    return speaker === "not-heard"
-      ? "Then sound reaches you, probably through headphones. That's fine."
-      : "Your speaker and microphone both work.";
-  }
+  if (heardByYou) return speaker === "not-heard" ? "Fine: probably through headphones." : "Speaker and microphone both work.";
   return speaker === "heard"
-    ? "The microphone heard it, so the speaker works. Turn the volume up to hear Talk it through and the recap."
-    : "Turn the volume up, and check the phone isn't on silent or sending sound to headphones. Then check again.";
+    ? "The speaker works: turn the volume up."
+    : "Turn the volume up and check the phone isn't on silent.";
 }
 
 function failureOf(e: unknown): Failure {
@@ -228,7 +188,7 @@ export function AudioCheckSheet({ mode, onClose, followUp, createRunner = create
       .then((rec) => {
         if (!mine()) return;
         const result = analyseAudioCheck(rec);
-        setPhase({ kind: "result", result, voice: rec.voice, runner });
+        setPhase({ kind: "result", result, voice: rec.voice, processing: rec.processing, runner });
         announce(`Check finished. ${HEADLINE[result.overall].title}.`);
       })
       .catch((e: unknown) => {
@@ -266,6 +226,7 @@ export function AudioCheckSheet({ mode, onClose, followUp, createRunner = create
             full={full}
             result={phase.result}
             voice={phase.voice}
+            processing={phase.processing}
             runner={phase.runner}
             headingRef={headingRef}
             onAgain={start}
@@ -282,17 +243,13 @@ function Intro({ full, onStart }: { full: boolean; onStart: () => void }) {
   return (
     <>
       <p className="muted">
-        {full
-          ? "Checks that Rewise can hear you and you can hear Rewise, and whether the room is too noisy or echoey. It takes about 15 seconds."
-          : "Checks that Rewise can hear you, and whether the room is too noisy or echoey. It takes about 15 seconds."}
+        {full ? "Checks your microphone, speaker and room." : "Checks your microphone and room."} About 15 seconds, with
+        the phone where it will be in a session.
       </p>
-      <p className="small muted">Put the phone where it will be during a session first.</p>
       <ol className="steps">
-        <li>Stay quiet for {QUIET_MS / 1000} seconds while Rewise listens to the room.</li>
-        <li>When you hear a short tone, read a sentence aloud.</li>
-        <li>
-          Stay quiet while Rewise plays three short hisses{full ? " through the speaker" : ""}, to measure the room's echo.
-        </li>
+        <li>Stay quiet.</li>
+        <li>After the tone, read a sentence aloud.</li>
+        <li>Stay quiet for three short hisses.</li>
       </ol>
       <button type="button" className="btn btn--primary" onClick={onStart}>
         <IconMic />
@@ -374,10 +331,48 @@ function Meter({ runner }: { runner: AudioCheckRunner }) {
   );
 }
 
+/** A number for Measurements: rounded, with its unit, or a dash when there is none. */
+const num = (v: number | null | undefined, unit: string, digits = 0) =>
+  v === null || v === undefined || !Number.isFinite(v) ? "–" : `${v.toFixed(digits)} ${unit}`;
+const onOff = (v: boolean | null | undefined) => (v === true ? "On" : v === false ? "Off" : "Unknown");
+
+/** The numbers behind the verdicts, for anyone debugging, with what they are judged against. */
+function Measurements({ result, processing }: { result: AudioCheckResult; processing: MicProcessing | null }) {
+  const m = result.measured;
+  const rows: Array<[string, string]> = [
+    ["Background", `${num(m.noiseDb, "dB")} (loud moments ${num(m.noiseLoudDb, "dB")})`],
+    ["Background swing", `${num(m.noiseSpreadDb, "dB")} (10+ is voices or a TV)`],
+    ["Your voice", num(m.voiceDb, "dB")],
+    ["Voice over background", `${num(m.snrDb, "dB")} (good from 25)`],
+    ["Clipping", `${(m.clippedShare * 100).toFixed(2)}% (a problem from 0.2%)`],
+    ["Echo time (RT60)", `${num(m.rt60, "s", 2)} (fine under 0.6)`],
+    ["Hisses heard", `${m.burstsHeard} of 3`],
+    ["Raw room, for the hisses", num(m.rawNoiseDb, "dB")],
+    ["Noise suppression", onOff(processing?.noiseSuppression)],
+    ["Echo cancellation", onOff(processing?.echoCancellation)],
+    ["Automatic gain", onOff(processing?.autoGainControl)],
+    ["Microphone", [processing?.label, processing?.sampleRate ? `${processing.sampleRate} Hz` : null].filter(Boolean).join(", ") || "–"],
+  ];
+  return (
+    <details className="sound-details">
+      <summary>Measurements</summary>
+      <dl className="sound-details__list">
+        {rows.map(([k, v]) => (
+          <div key={k} className="sound-details__row">
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 function Result({
   full,
   result,
   voice,
+  processing,
   runner,
   headingRef,
   onAgain,
@@ -388,6 +383,7 @@ function Result({
   full: boolean;
   result: AudioCheckResult;
   voice: Float32Array;
+  processing: MicProcessing | null;
   runner: AudioCheckRunner;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   onAgain: () => void;
@@ -398,9 +394,14 @@ function Result({
   const rows: Row[] = [
     { label: "Microphone", ...MIC_ROW[result.mic] },
     { label: "Background noise", ...noiseRow(result.noise, result.noiseKind) },
-    { label: "Echo", ...echoRow(result.echo, result.speaker) },
+    { label: "Echo", ...echoRow(result.echo, result.speaker, full) },
     ...(full ? [{ label: "Speaker", ...SPEAKER_ROW[result.speaker] }] : []),
   ];
+  // The worst first: a problem before something that could be better.
+  const fixes = rows
+    .filter((r) => r.fix && r.mark !== "good")
+    .sort((a, b) => Number(b.mark === "bad") - Number(a.mark === "bad"))
+    .map((r) => r.fix!);
 
   async function playBack() {
     if (playing) {
@@ -427,16 +428,22 @@ function Result({
               {MARK_ICON[r.mark]}
               <span className="visually-hidden">{MARK_LABEL[r.mark]}: </span>
             </span>
-            <span className="sound-result__text">
-              <span className="sound-result__head">
-                <span className="sound-result__label">{r.label}</span>
-                <span className="sound-result__verdict">{r.verdict}</span>
-              </span>
-              {r.tip && <span className="sound-result__tip">{r.tip}</span>}
-            </span>
+            <span className="sound-result__label">{r.label}</span>
+            <span className="sound-result__verdict">{r.verdict}</span>
           </li>
         ))}
       </ul>
+
+      {fixes.length > 0 && (
+        <div className="sound-fixes">
+          <h4 className="sound-fixes__title">To fix</h4>
+          <ul className="sound-fixes__list">
+            {fixes.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {full && (
         <fieldset className="sound-question">
@@ -463,11 +470,13 @@ function Result({
         </fieldset>
       )}
 
+      <Measurements result={result} processing={processing} />
+
       <div className="sound-check__actions">
         {result.mic !== "none" && (
           <button type="button" className="btn btn--outline btn--block" onClick={() => void playBack()}>
             {playing ? <IconPause /> : <IconPlay />}
-            {playing ? "Stop playing" : "Hear your recording"}
+            {playing ? "Stop playing" : "Hear what Rewise heard"}
           </button>
         )}
         <button type="button" className="btn btn--outline btn--block" onClick={onAgain}>

@@ -244,7 +244,7 @@ describe("home with accounts", () => {
     expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
     const sound = screen.getByRole("region", { name: "Sound check" });
     await user.click(within(sound).getByRole("button", { name: "Test microphone and speaker" }));
-    expect(within(screen.getByRole("dialog", { name: "Sound check" })).getByText(/you can hear Rewise/)).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Sound check" })).getByText(/Checks your microphone, speaker and room/)).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sound check" })).toBeNull());
     await user.selectOptions(await screen.findByLabelText("Board"), "cbse");

@@ -27,7 +27,7 @@ import { TALK_IDLE_PAUSE_MS, TALK_MAX_LISTEN_MS, TALK_TURN_MAX_CHARS } from "@sh
 import type { SessionController, TalkListener, TalkListenEvents } from "@shared/controller";
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
-import type { Conversation, TalkTurn } from "@shared/talk";
+import type { Conversation, TalkSpoken, TalkTurn } from "@shared/talk";
 import { languageProfile } from "../../core/language";
 import { BACKCHANNEL, EchoGuard, isBargeIn, isFillerOnly, isNoiseOnly, prefetchDelay, talkWords, turnEndDelay } from "../../core/turn-taking";
 import type { SpokenSentence, TutorVoice } from "./voice";
@@ -56,6 +56,8 @@ export interface TalkSnapshot {
   live: string;
   /** Rewise's reply while it is being said: its sentences so far, and the one being read (-1: none yet). */
   reply: { sentences: readonly string[]; current: number } | null;
+  /** The tutor turn being played again (its speaker button), by id; null when none is. */
+  replaying: string | null;
   muted: boolean;
   /** Why the microphone is not listening (blocked, missing), in plain words; typing still works. */
   micError: string | null;
@@ -92,6 +94,12 @@ export interface ConversationController {
   send(text: string): void;
   /** Stops Rewise now (the Interrupt button). */
   interrupt(): void;
+  /**
+   * Plays a tutor turn again, all of it (also what a cut-off reply never got to say). Whatever Rewise was saying stops
+   * first, kept as Interrupt keeps it. The replay adds no turn; the student cutting in stops it as it stops a reply.
+   * Not while Rewise is working out a reply.
+   */
+  replay(turnId: string): void;
   setMuted(muted: boolean): void;
   /** Asks again after a failed reply. */
   retry(): void;
@@ -167,6 +175,17 @@ interface Reply {
   started: number;
   /** What it says and the screen's words: heard back, they are echo. */
   guard: EchoGuard;
+  /** The voice's language for it (the tutor stream's voice event), kept with its turn for replays. */
+  lang: string | null;
+  /** A tutor turn played again (its id): it adds no turn of its own, whole or cut off. */
+  replayOf: string | null;
+}
+
+/** A tutor turn's sentences as the voice reads them: as spoken, or (turns saved before 2026-12-13) split from its text. */
+function sentencesOf(turn: TalkTurn): SpokenSentence[] {
+  if (turn.spoken) return turn.spoken.sentences.map((s) => ({ text: s.text, speech: s.speech }));
+  const parts = turn.text.match(/[^.!?।]+(?:[.!?।]+|$)/gu) ?? [turn.text];
+  return parts.map((p) => p.trim()).filter(Boolean).map((p) => ({ text: p, speech: p }));
 }
 
 /** A reply asked for before the student's turn was over: kept only if the turn ends with the same words. */
@@ -208,13 +227,16 @@ export function createConversation(deps: ConversationDeps): ConversationControll
   let cancelIdle: (() => void) | null = null;
   let closed = false;
   let saving: Promise<unknown> = Promise.resolve();
+  /** The voice's language for the latest reply: an old turn saved without its own is played again in it. */
+  let lastLang: string | null = [...turns].reverse().find((t) => t.spoken)?.spoken?.lang ?? null;
 
   const listeners = new Set<() => void>();
   const build = (): TalkSnapshot => ({
     phase,
     turns,
     live: join(pending.text, live),
-    reply: reply ? { sentences: reply.sentences.map((s) => s.text), current: reply.current } : null,
+    reply: reply && !reply.replayOf ? { sentences: reply.sentences.map((s) => s.text), current: reply.current } : null,
+    replaying: reply?.replayOf ?? null,
     muted,
     micError,
     pausedFor,
@@ -251,6 +273,16 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     const at = Math.max(deps.now(), (turns.at(-1)?.at ?? 0) + 1);
     turns = [...turns, { ...turn, text, id: deps.randomId(), at }];
     save();
+  }
+
+  /** How `r` was spoken, within what a stored turn may hold (a turn that fails its schema would not save at all). */
+  function spokenOf(r: Reply): { spoken?: TalkSpoken } {
+    const lang = (r.lang ?? lastLang)?.slice(0, 16);
+    const sentences = r.sentences
+      .filter((s) => s.text.trim() && s.speech.trim())
+      .slice(0, 80)
+      .map((s) => ({ text: s.text.slice(0, TALK_TURN_MAX_CHARS), speech: s.speech.slice(0, TALK_TURN_MAX_CHARS * 2) }));
+    return lang && sentences.length ? { spoken: { lang, sentences } } : {};
   }
 
   // ------------------------------------------------------------------ timers
@@ -474,11 +506,12 @@ export function createConversation(deps: ConversationDeps): ConversationControll
    * it was said aloud. Null when nothing had been written.
    */
   function cutOffTurn(r: Reply): Omit<TalkTurn, "id" | "at"> | null {
+    if (r.replayOf) return null; // a turn played again is already kept
     const texts = r.sentences.map((s) => s.text);
     const text = clip(texts.join(" "));
     if (!text) return null;
     const said = Math.min(text.length, texts.slice(0, r.started).join(" ").length);
-    return { role: "tutor", text, interrupted: true, ...(said < text.length ? { said } : {}) };
+    return { role: "tutor", text, interrupted: true, ...(said < text.length ? { said } : {}), ...spokenOf(r) };
   }
 
   /** Rewise's reply, cut off: kept whole as an interrupted turn (cutOffTurn), and no more of it is written. */
@@ -535,7 +568,7 @@ export function createConversation(deps: ConversationDeps): ConversationControll
     if (!r) return;
     reply = null;
     const text = r.sentences.map((s) => s.text).join(" ");
-    if (text) addTurn({ role: "tutor", text });
+    if (text && !r.replayOf) addTurn({ role: "tutor", text, ...spokenOf(r) });
     echoUntil = deps.now() + ECHO_TAIL_MS;
     if (closed) return;
     if (pending.text || live) phase = "hearing";
@@ -558,7 +591,17 @@ export function createConversation(deps: ConversationDeps): ConversationControll
   }
 
   function newReply(): Reply {
-    return { sentences: [], current: -1, done: false, abort: new AbortController(), base: 0, started: 0, guard: new EchoGuard(screen) };
+    return {
+      sentences: [],
+      current: -1,
+      done: false,
+      abort: new AbortController(),
+      base: 0,
+      started: 0,
+      guard: new EchoGuard(screen),
+      lang: null,
+      replayOf: null,
+    };
   }
 
   /** Asks Rewise for its next turn (the opening, when there are no turns yet). */
@@ -615,7 +658,11 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       try {
         for await (const event of deps.talk.turn({ sessionId: deps.sessionId, report: deps.report, turns: asked }, r.abort.signal)) {
           if (!mine()) return;
-          if (event.type === "voice") deps.voice.use(event.lang);
+          if (event.type === "voice") {
+            r.lang = event.lang;
+            if (reply === r || prefetch?.reply === r) lastLang = event.lang;
+            deps.voice.use(event.lang);
+          }
           else if (event.type === "sentence") {
             const sentence = { text: event.text, speech: event.speech };
             r.sentences.push(sentence);
@@ -786,6 +833,31 @@ export function createConversation(deps: ConversationDeps): ConversationControll
       echoUntil = deps.now() + ECHO_TAIL_MS;
       if (pending.text) phase = "hearing";
       else toListening();
+      emit();
+    },
+
+    replay(id) {
+      if (closed || phase === "starting" || phase === "thinking") return;
+      const turn = turns.find((t) => t.id === id && t.role === "tutor");
+      if (!turn) return;
+      // What Rewise was saying stops, kept as Interrupt keeps it; a replay being played ends.
+      silence();
+      const r = newReply();
+      r.replayOf = id;
+      r.done = true;
+      r.lang = turn.spoken?.lang ?? lastLang;
+      r.sentences = sentencesOf(turn);
+      for (const sentence of r.sentences) {
+        r.guard.add(sentence.text);
+        r.guard.add(sentence.speech);
+      }
+      if (r.sentences.length === 0) return;
+      reply = r;
+      echoGuard = r.guard;
+      // Speaking from the start (not thinking): words heard now are a cut-in, never the student's last turn going on.
+      phase = "speaking";
+      if (r.lang) deps.voice.use(r.lang);
+      for (const sentence of r.sentences) deps.voice.say(sentence);
       emit();
     },
 

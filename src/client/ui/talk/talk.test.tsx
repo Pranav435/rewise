@@ -62,6 +62,55 @@ function quickVoice(): TutorVoice & { said: string[] } {
   };
 }
 
+const PHONE_VOICE = { kind: "phone", lang: "en", download: null } as const;
+
+/** A voice that can speak (the phone's), whose sentences end only when the test says so. */
+function heldVoice(): TutorVoice & { said: string[]; finishAll(): void } {
+  let events: TutorVoiceEvents | null = null;
+  let queue: SpokenSentence[] = [];
+  let index = 0;
+  let playing = false;
+  const said: string[] = [];
+  const start = () => {
+    playing = true;
+    said.push(queue[0]!.text);
+    events?.onStart(index++);
+  };
+  return {
+    said,
+    finishAll() {
+      while (playing || queue.length) {
+        queue.shift();
+        playing = false;
+        if (queue.length) start();
+        else events?.onDrain();
+      }
+    },
+    bind(e) {
+      events = e;
+      return () => {
+        events = null;
+      };
+    },
+    use: () => undefined,
+    say(s) {
+      queue.push(s);
+      if (!playing) start();
+    },
+    stop() {
+      queue = [];
+      index = 0;
+      playing = false;
+    },
+    warm: () => undefined,
+    busy: () => playing || queue.length > 0,
+    chime: () => undefined,
+    status: () => PHONE_VOICE,
+    subscribe: () => () => undefined,
+    dispose: () => undefined,
+  };
+}
+
 const reply = (...texts: string[]): TutorEvent[] => [
   { type: "voice", lang: "en" },
   ...texts.map((t): TutorEvent => ({ type: "sentence", text: t, speech: t })),
@@ -94,6 +143,48 @@ describe("Talk it through sheet", () => {
     expect(voice.said).toEqual(["Chalo, chlorophyll se shuru karein?", "Ya koi doubt?"]);
     await waitFor(() => expect(c.calls.talkSaved.at(-1)?.turns).toHaveLength(1));
     expect(within(dialog).getByText("Listening. Ask anything about this session.")).toBeInTheDocument();
+  });
+
+  test("each Rewise message has a speaker button that plays it again whole; tapped again it stops", async () => {
+    const user = userEvent.setup();
+    const c = createFakeController();
+    c.tutorEvents = reply("Chalo, chlorophyll se shuru karein?", "Ya koi doubt?");
+    const voice = heldVoice();
+    mountSheet(c, voice);
+    const dialog = await screen.findByRole("dialog", { name: "Talk it through" });
+    await waitFor(() => expect(voice.said).toHaveLength(1));
+    act(() => voice.finishAll());
+    const log = within(dialog).getByRole("list", { name: "Your conversation" });
+    const play = await within(log).findByRole("button", { name: "Play this message again" });
+    expect(play).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(play);
+    expect(voice.said.slice(-1)).toEqual(["Chalo, chlorophyll se shuru karein?"]);
+    const stop = within(log).getByRole("button", { name: "Stop playing" });
+    expect(stop).toHaveAttribute("aria-pressed", "true");
+    expect(stop.closest("li")).toHaveAttribute("data-replaying", "true");
+    expect(within(dialog).getByText("Playing it again. Talk any time to cut in.")).toBeInTheDocument();
+    // One message on screen, not a second copy being read.
+    expect(within(log).getAllByRole("listitem")).toHaveLength(1);
+
+    await user.click(stop);
+    expect(within(log).getByRole("button", { name: "Play this message again" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Listening. Ask anything about this session.")).toBeInTheDocument();
+
+    // Played through to the end, every sentence is said.
+    await user.click(within(log).getByRole("button", { name: "Play this message again" }));
+    act(() => voice.finishAll());
+    expect(voice.said.slice(-2)).toEqual(["Chalo, chlorophyll se shuru karein?", "Ya koi doubt?"]);
+    expect(within(log).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  test("no speaker buttons when the phone has no voice to play them with", async () => {
+    const c = createFakeController();
+    c.tutorEvents = reply("Shuru karein?");
+    mountSheet(c);
+    const dialog = await screen.findByRole("dialog", { name: "Talk it through" });
+    await waitFor(() => expect(within(dialog).getByRole("list", { name: "Your conversation" })).toHaveTextContent("Shuru karein?"));
+    expect(within(dialog).queryByRole("button", { name: "Play this message again" })).toBeNull();
   });
 
   test("a typed question is sent with the conversation so far, and the answer follows it", async () => {

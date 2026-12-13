@@ -1,5 +1,6 @@
 /**
- * Microphone capture: getUserMedia -> AudioContext -> AudioWorklet (resample to 16 kHz PCM16)
+ * Microphone capture: getUserMedia (with the browser's noise suppression) -> AudioContext -> high-pass clean-up (mic.ts)
+ * -> AudioWorklet (resample to 16 kHz PCM16)
  * -> frames stamped on the session clock from the sample count (never Date.now()).
  *
  * Platform notes (WebKit / Chrome sources):
@@ -14,6 +15,7 @@ import { CAPTURE_FRAME_MS } from "@shared/config";
 import type { InterruptionReason } from "@shared/session";
 import workletUrl from "./pcm-worklet.ts?worker&url";
 import { DIGITAL_SILENCE_MS, InterruptionTracker, SilenceDetector } from "./interruption";
+import { cleanVoice, MIC_CONSTRAINTS } from "./mic";
 
 /**
  * Audio objects created inside the PRIME_CONTINUE tap (iOS requires the AudioContext to be
@@ -106,6 +108,7 @@ export function createCapture(options: CaptureOptions): Capture {
   let node: AudioWorkletNode | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
   let sink: GainNode | null = null;
+  let unfilter: (() => void) | null = null;
   let stopped = false;
   let level = 0;
   let frameIndex = 0;
@@ -134,6 +137,8 @@ export function createCapture(options: CaptureOptions): Capture {
     } catch {
       /* already disconnected */
     }
+    unfilter?.();
+    unfilter = null;
     stream?.getTracks().forEach((t) => t.stop());
     if (ctx && ctx.state !== "closed") await ctx.close().catch(() => undefined);
     ctx = null;
@@ -153,9 +158,7 @@ export function createCapture(options: CaptureOptions): Capture {
       const moduleLoaded = made.moduleLoaded;
       const gotStream: Promise<MediaStream> = made.stream
         ? Promise.resolve(made.stream)
-        : navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-          });
+        : navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS });
       void context.resume().catch(() => undefined);
 
       const [mod, media] = await Promise.allSettled([moduleLoaded, gotStream]);
@@ -181,7 +184,10 @@ export function createCapture(options: CaptureOptions): Capture {
       node = new AudioWorkletNode(context, "pcm-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
       sink = context.createGain();
       sink.gain.value = 0; // keeps the graph pulled without playing anything
-      source.connect(node);
+      // The browser's noise suppression has already run; Rewise's own clean-up comes next (mic.ts).
+      const voice = cleanVoice(context, source);
+      unfilter = voice.disconnect;
+      voice.output.connect(node);
       node.connect(sink);
       sink.connect(context.destination);
 

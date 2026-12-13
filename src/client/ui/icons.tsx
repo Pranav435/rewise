@@ -23,6 +23,13 @@ export const IconMic = (p: P) => (
     <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
   </svg>
 );
+/** A speaker with two sound waves: play a message again. */
+export const IconSpeaker = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+    <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+  </svg>
+);
 export const IconStop = (p: P) => (
   <svg {...base(p)}>
     <rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" />
