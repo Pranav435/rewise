@@ -631,7 +631,7 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Gates: typecheck, lint, 1,369 unit tests; e2e 96 passed / 7 skipped / 0 failed (1.9 min); deploy:dry; check:secrets.
 - Deployed (version d148e2db), replacing 8e527004. Checked live: health, deep health (studio up, 297 ms), config live, `index.html`, the app bundle and the main, ReportScreen and ResourceSheet chunks byte-identical to the local build, `sw.js` headers, `vars` empty (5 secrets, same bindings).
 
-## 2026-12-13: Talk it through runs live on Gemini Live (built, not deployed)
+## 2026-12-13: Talk it through runs live on Gemini Live
 
 - Why: the owner: Talk it through "is very flaky. the voice switches accents randomly through it, can not read things, does not sound human and is very slow"; use a free service that already does live voice, with voices that sound like Indian people; fast, without giving up quality.
 - The faults' causes: the voice was chosen per sentence (an English sentence got en_GB cori, a Hindi one hi_IN priyamvada), espeak's phonemes stumbled on mixed text, each voice was a 60 to 80 MB download run on the phone, and every turn went recogniser, tutor model, speech script, voice.
@@ -641,3 +641,11 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Measured live: first audio 0.87 to 1.0 s after the student stops (the model's 0.8 s end-of-speech wait included); opening line 4 to 5 s after the sheet opens (token about 1 s, setup 2 to 3 s, first audio under 1.6 s). Questions heard word for word in English and Hinglish; Hinglish answered in Hinglish.
 - Gates: typecheck, lint, 1,388 unit tests (new: 14 for the live conversation, 5 for the route); e2e/talk.spec.ts (classic, mock) passes; e2e/live-talk.spec.ts (new, opt-in E2E_LIVE_TALK=1) passes in Chromium against Gemini: Rewise opens aloud, a spoken question through the fake microphone is heard and answered, replay is offered, the conversation is kept.
 - Not done: production needs the GEMINI_API_KEY secret (`npx wrangler secret put GEMINI_API_KEY`), then commit and deploy. Not tried on a real phone yet (speaker echo without headphones: the browser's echo cancellation is on and the model's start-of-speech sensitivity is low).
+
+## 2026-12-13: live Talk it through deployed
+
+- Why: the owner asked for the live voice to be committed, pushed and deployed.
+- Committed as 1ea7c07 (no trailers) on 67c4b0d and pushed to main. GEMINI_API_KEY added as a Worker secret (now 6).
+- Gates: typecheck, lint, 1,388 unit tests; e2e 95 passed / 9 skipped (the two live-talk tests are opt-in) / 1 flaky (iphone-webkit sound-check, passed on its retry: the WebKit tap flake noted in playwright.config.ts) / 0 failed (2.0 min); deploy:dry; check:secrets.
+- Deployed (version 5bc7c8b7), replacing d148e2db. Checked live: health, deep health (studio up, 230 ms), `/api/config` with `talk: "live"`, `index.html`, the app bundle and the TalkSheet chunk byte-identical to the local build, `sw.js` headers, `vars` empty. A real opening through production: /api/talk/live 200 in 1.6 s, setupComplete 6.4 s after the request (2 to 3.5 s locally earlier: Google's side varies), first audio 1.0 s after that, Rewise opened in Hinglish on the photosynthesis report.
+- Seen there: the on-screen transcript of a Hinglish reply can join words ("chlorophyllwaale", "pointse") and slip a Devanagari syllable in ("aapके"): Gemini's own transcript of what it said; the voice is unaffected.
