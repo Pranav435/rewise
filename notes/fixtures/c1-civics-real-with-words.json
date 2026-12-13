@@ -1,0 +1,1503 @@
+{
+ "note": "Real Hinglish civics recording (Test audios/civics.ogg) as the live app transcribed it on 2026-12-13 (Deepgram nova-3 multi, profile hi). Sent with these words, /api/analyse marks every key point missed (C1). Without words, or with Latin words re-tagged en, it grades 5 solid / 1 partial / 1 wrong / 1 missed.",
+ "analyseRequest": {
+  "sessionId": "c1-civics-regression",
+  "level": "class-9",
+  "durationMs": 107870,
+  "segments": [
+   {
+    "id": "s0",
+    "seq": 0,
+    "text": "अच्छा, तो आज",
+    "startMs": 1020,
+    "endMs": 3100,
+    "words": [
+     {
+      "text": "अच्छा,",
+      "startMs": 1020,
+      "endMs": 1740,
+      "lang": "hi"
+     },
+     {
+      "text": "तो",
+      "startMs": 1740,
+      "endMs": 2300,
+      "lang": "hi"
+     },
+     {
+      "text": "आज",
+      "startMs": 2700,
+      "endMs": 3100,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s1",
+    "seq": 1,
+    "text": "state government का revision होगा.",
+    "startMs": 4500,
+    "endMs": 6580,
+    "words": [
+     {
+      "text": "state",
+      "startMs": 4500,
+      "endMs": 4820,
+      "lang": "hi"
+     },
+     {
+      "text": "government",
+      "startMs": 4820,
+      "endMs": 5380,
+      "lang": "hi"
+     },
+     {
+      "text": "का",
+      "startMs": 5380,
+      "endMs": 5700,
+      "lang": "hi"
+     },
+     {
+      "text": "revision",
+      "startMs": 5700,
+      "endMs": 6180,
+      "lang": "hi"
+     },
+     {
+      "text": "होगा.",
+      "startMs": 6180,
+      "endMs": 6580,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s2",
+    "seq": 2,
+    "text": "तो देखो,",
+    "startMs": 7390,
+    "endMs": 8270,
+    "words": [
+     {
+      "text": "तो",
+      "startMs": 7390,
+      "endMs": 7710,
+      "lang": "hi"
+     },
+     {
+      "text": "देखो,",
+      "startMs": 7710,
+      "endMs": 8270,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s3",
+    "seq": 3,
+    "text": "India में हर state को अलग अलग areas में divide कर जाता है और यह इनको ना constituencies कहते हैं. और हर एक से अलग यह लोग representative करते हैं जो MLA बनता है. होता है member of legislative assembly.",
+    "startMs": 9090,
+    "endMs": 29000,
+    "words": [
+     {
+      "text": "India",
+      "startMs": 9090,
+      "endMs": 9650,
+      "lang": "hi"
+     },
+     {
+      "text": "में",
+      "startMs": 9650,
+      "endMs": 10130,
+      "lang": "hi"
+     },
+     {
+      "text": "हर",
+      "startMs": 10130,
+      "endMs": 10530,
+      "lang": "hi"
+     },
+     {
+      "text": "state",
+      "startMs": 10530,
+      "endMs": 11010,
+      "lang": "hi"
+     },
+     {
+      "text": "को",
+      "startMs": 11010,
+      "endMs": 11410,
+      "lang": "hi"
+     },
+     {
+      "text": "अलग",
+      "startMs": 11410,
+      "endMs": 11650,
+      "lang": "hi"
+     },
+     {
+      "text": "अलग",
+      "startMs": 11650,
+      "endMs": 11890,
+      "lang": "hi"
+     },
+     {
+      "text": "areas",
+      "startMs": 11890,
+      "endMs": 12290,
+      "lang": "hi"
+     },
+     {
+      "text": "में",
+      "startMs": 12290,
+      "endMs": 12450,
+      "lang": "hi"
+     },
+     {
+      "text": "divide",
+      "startMs": 12450,
+      "endMs": 12690,
+      "lang": "hi"
+     },
+     {
+      "text": "कर",
+      "startMs": 12770,
+      "endMs": 13090,
+      "lang": "hi"
+     },
+     {
+      "text": "जाता",
+      "startMs": 13090,
+      "endMs": 13490,
+      "lang": "hi"
+     },
+     {
+      "text": "है",
+      "startMs": 13490,
+      "endMs": 13650,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 13650,
+      "endMs": 13970,
+      "lang": "hi"
+     },
+     {
+      "text": "यह",
+      "startMs": 13970,
+      "endMs": 14450,
+      "lang": "hi"
+     },
+     {
+      "text": "इनको",
+      "startMs": 14450,
+      "endMs": 14930,
+      "lang": "hi"
+     },
+     {
+      "text": "ना",
+      "startMs": 14930,
+      "endMs": 15250,
+      "lang": "hi"
+     },
+     {
+      "text": "constituencies",
+      "startMs": 15250,
+      "endMs": 16930,
+      "lang": "hi"
+     },
+     {
+      "text": "कहते",
+      "startMs": 16930,
+      "endMs": 17250,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं.",
+      "startMs": 17250,
+      "endMs": 17410,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 18020,
+      "endMs": 18420,
+      "lang": "hi"
+     },
+     {
+      "text": "हर",
+      "startMs": 18420,
+      "endMs": 18740,
+      "lang": "hi"
+     },
+     {
+      "text": "एक",
+      "startMs": 18740,
+      "endMs": 19220,
+      "lang": "hi"
+     },
+     {
+      "text": "से",
+      "startMs": 19220,
+      "endMs": 19700,
+      "lang": "hi"
+     },
+     {
+      "text": "अलग",
+      "startMs": 19700,
+      "endMs": 20420,
+      "lang": "hi"
+     },
+     {
+      "text": "यह",
+      "startMs": 20420,
+      "endMs": 20820,
+      "lang": "hi"
+     },
+     {
+      "text": "लोग",
+      "startMs": 20820,
+      "endMs": 21060,
+      "lang": "hi"
+     },
+     {
+      "text": "representative",
+      "startMs": 21060,
+      "endMs": 21780,
+      "lang": "hi"
+     },
+     {
+      "text": "करते",
+      "startMs": 22110,
+      "endMs": 22590,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 22590,
+      "endMs": 22750,
+      "lang": "hi"
+     },
+     {
+      "text": "जो",
+      "startMs": 22750,
+      "endMs": 22990,
+      "lang": "hi"
+     },
+     {
+      "text": "MLA",
+      "startMs": 22990,
+      "endMs": 23470,
+      "lang": "hi"
+     },
+     {
+      "text": "बनता",
+      "startMs": 23470,
+      "endMs": 23870,
+      "lang": "hi"
+     },
+     {
+      "text": "है.",
+      "startMs": 23870,
+      "endMs": 24030,
+      "lang": "hi"
+     },
+     {
+      "text": "होता",
+      "startMs": 25240,
+      "endMs": 25720,
+      "lang": "hi"
+     },
+     {
+      "text": "है",
+      "startMs": 25720,
+      "endMs": 25800,
+      "lang": "hi"
+     },
+     {
+      "text": "member",
+      "startMs": 25800,
+      "endMs": 26360,
+      "lang": "hi"
+     },
+     {
+      "text": "of",
+      "startMs": 26360,
+      "endMs": 27000,
+      "lang": "hi"
+     },
+     {
+      "text": "legislative",
+      "startMs": 27400,
+      "endMs": 28280,
+      "lang": "hi"
+     },
+     {
+      "text": "assembly.",
+      "startMs": 28280,
+      "endMs": 29000,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s4",
+    "seq": 4,
+    "text": "और यह MLAs अलग अलग political parties के होते हैं. और government के लिए किसी भी party को state की आधी से ज़्यादा constituencies जीतनी पड़ती हैं जिसे majority कहते हैं.",
+    "startMs": 29650,
+    "endMs": 41770,
+    "words": [
+     {
+      "text": "और",
+      "startMs": 29650,
+      "endMs": 30050,
+      "lang": "hi"
+     },
+     {
+      "text": "यह",
+      "startMs": 30050,
+      "endMs": 30530,
+      "lang": "hi"
+     },
+     {
+      "text": "MLAs",
+      "startMs": 30530,
+      "endMs": 31090,
+      "lang": "hi"
+     },
+     {
+      "text": "अलग",
+      "startMs": 31090,
+      "endMs": 31330,
+      "lang": "hi"
+     },
+     {
+      "text": "अलग",
+      "startMs": 31330,
+      "endMs": 31570,
+      "lang": "hi"
+     },
+     {
+      "text": "political",
+      "startMs": 31570,
+      "endMs": 31970,
+      "lang": "hi"
+     },
+     {
+      "text": "parties",
+      "startMs": 31970,
+      "endMs": 32450,
+      "lang": "hi"
+     },
+     {
+      "text": "के",
+      "startMs": 32450,
+      "endMs": 32610,
+      "lang": "hi"
+     },
+     {
+      "text": "होते",
+      "startMs": 32610,
+      "endMs": 32850,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं.",
+      "startMs": 32850,
+      "endMs": 33010,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 33530,
+      "endMs": 33850,
+      "lang": "hi"
+     },
+     {
+      "text": "government",
+      "startMs": 33850,
+      "endMs": 34570,
+      "lang": "hi"
+     },
+     {
+      "text": "के",
+      "startMs": 34570,
+      "endMs": 34730,
+      "lang": "hi"
+     },
+     {
+      "text": "लिए",
+      "startMs": 34730,
+      "endMs": 35050,
+      "lang": "hi"
+     },
+     {
+      "text": "किसी",
+      "startMs": 35050,
+      "endMs": 35450,
+      "lang": "hi"
+     },
+     {
+      "text": "भी",
+      "startMs": 35450,
+      "endMs": 35690,
+      "lang": "hi"
+     },
+     {
+      "text": "party",
+      "startMs": 35690,
+      "endMs": 36090,
+      "lang": "hi"
+     },
+     {
+      "text": "को",
+      "startMs": 36090,
+      "endMs": 36490,
+      "lang": "hi"
+     },
+     {
+      "text": "state",
+      "startMs": 36490,
+      "endMs": 36970,
+      "lang": "hi"
+     },
+     {
+      "text": "की",
+      "startMs": 37130,
+      "endMs": 37370,
+      "lang": "hi"
+     },
+     {
+      "text": "आधी",
+      "startMs": 37370,
+      "endMs": 37770,
+      "lang": "hi"
+     },
+     {
+      "text": "से",
+      "startMs": 37770,
+      "endMs": 38010,
+      "lang": "hi"
+     },
+     {
+      "text": "ज़्यादा",
+      "startMs": 38010,
+      "endMs": 38330,
+      "lang": "hi"
+     },
+     {
+      "text": "constituencies",
+      "startMs": 38330,
+      "endMs": 39530,
+      "lang": "hi"
+     },
+     {
+      "text": "जीतनी",
+      "startMs": 39530,
+      "endMs": 39770,
+      "lang": "hi"
+     },
+     {
+      "text": "पड़ती",
+      "startMs": 39770,
+      "endMs": 40090,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 40090,
+      "endMs": 40250,
+      "lang": "hi"
+     },
+     {
+      "text": "जिसे",
+      "startMs": 40250,
+      "endMs": 40570,
+      "lang": "hi"
+     },
+     {
+      "text": "majority",
+      "startMs": 40570,
+      "endMs": 41290,
+      "lang": "hi"
+     },
+     {
+      "text": "कहते",
+      "startMs": 41290,
+      "endMs": 41530,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं.",
+      "startMs": 41530,
+      "endMs": 41770,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s5",
+    "seq": 5,
+    "text": "वह party ruling party वन जाती है और बाकी सारे MLA opposition में बैठ ते हैं तो फिर ruling party के MLA अपना leader choose करते हैं जो minister बनता है और chief minister कुछ और MLA को health या education जैसे department का minister बना देते हैं.",
+    "startMs": 42430,
+    "endMs": 59240,
+    "words": [
+     {
+      "text": "वह",
+      "startMs": 42430,
+      "endMs": 42670,
+      "lang": "hi"
+     },
+     {
+      "text": "party",
+      "startMs": 42670,
+      "endMs": 42990,
+      "lang": "hi"
+     },
+     {
+      "text": "ruling",
+      "startMs": 42990,
+      "endMs": 43390,
+      "lang": "hi"
+     },
+     {
+      "text": "party",
+      "startMs": 43390,
+      "endMs": 43710,
+      "lang": "hi"
+     },
+     {
+      "text": "वन",
+      "startMs": 43710,
+      "endMs": 44030,
+      "lang": "hi"
+     },
+     {
+      "text": "जाती",
+      "startMs": 44030,
+      "endMs": 44350,
+      "lang": "hi"
+     },
+     {
+      "text": "है",
+      "startMs": 44350,
+      "endMs": 44510,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 44510,
+      "endMs": 44830,
+      "lang": "hi"
+     },
+     {
+      "text": "बाकी",
+      "startMs": 44830,
+      "endMs": 45150,
+      "lang": "hi"
+     },
+     {
+      "text": "सारे",
+      "startMs": 45150,
+      "endMs": 45790,
+      "lang": "hi"
+     },
+     {
+      "text": "MLA",
+      "startMs": 45790,
+      "endMs": 46270,
+      "lang": "hi"
+     },
+     {
+      "text": "opposition",
+      "startMs": 46270,
+      "endMs": 46750,
+      "lang": "hi"
+     },
+     {
+      "text": "में",
+      "startMs": 46750,
+      "endMs": 47070,
+      "lang": "hi"
+     },
+     {
+      "text": "बैठ",
+      "startMs": 47070,
+      "endMs": 47230,
+      "lang": "hi"
+     },
+     {
+      "text": "ते",
+      "startMs": 47280,
+      "endMs": 47440,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 47440,
+      "endMs": 47920,
+      "lang": "hi"
+     },
+     {
+      "text": "तो",
+      "startMs": 48320,
+      "endMs": 48560,
+      "lang": "hi"
+     },
+     {
+      "text": "फिर",
+      "startMs": 48560,
+      "endMs": 48960,
+      "lang": "hi"
+     },
+     {
+      "text": "ruling",
+      "startMs": 48960,
+      "endMs": 49360,
+      "lang": "hi"
+     },
+     {
+      "text": "party",
+      "startMs": 49360,
+      "endMs": 49760,
+      "lang": "hi"
+     },
+     {
+      "text": "के",
+      "startMs": 49760,
+      "endMs": 50000,
+      "lang": "hi"
+     },
+     {
+      "text": "MLA",
+      "startMs": 50000,
+      "endMs": 50480,
+      "lang": "hi"
+     },
+     {
+      "text": "अपना",
+      "startMs": 50480,
+      "endMs": 50720,
+      "lang": "hi"
+     },
+     {
+      "text": "leader",
+      "startMs": 50720,
+      "endMs": 51040,
+      "lang": "hi"
+     },
+     {
+      "text": "choose",
+      "startMs": 51040,
+      "endMs": 51360,
+      "lang": "hi"
+     },
+     {
+      "text": "करते",
+      "startMs": 51360,
+      "endMs": 51680,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 51680,
+      "endMs": 51840,
+      "lang": "hi"
+     },
+     {
+      "text": "जो",
+      "startMs": 51840,
+      "endMs": 52000,
+      "lang": "hi"
+     },
+     {
+      "text": "minister",
+      "startMs": 52100,
+      "endMs": 52740,
+      "lang": "hi"
+     },
+     {
+      "text": "बनता",
+      "startMs": 52740,
+      "endMs": 53140,
+      "lang": "hi"
+     },
+     {
+      "text": "है",
+      "startMs": 53140,
+      "endMs": 53300,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 53300,
+      "endMs": 53380,
+      "lang": "hi"
+     },
+     {
+      "text": "chief",
+      "startMs": 53380,
+      "endMs": 53620,
+      "lang": "hi"
+     },
+     {
+      "text": "minister",
+      "startMs": 53620,
+      "endMs": 54100,
+      "lang": "hi"
+     },
+     {
+      "text": "कुछ",
+      "startMs": 54100,
+      "endMs": 54500,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 54500,
+      "endMs": 54580,
+      "lang": "hi"
+     },
+     {
+      "text": "MLA",
+      "startMs": 54580,
+      "endMs": 55060,
+      "lang": "hi"
+     },
+     {
+      "text": "को",
+      "startMs": 55060,
+      "endMs": 55220,
+      "lang": "hi"
+     },
+     {
+      "text": "health",
+      "startMs": 55800,
+      "endMs": 56200,
+      "lang": "hi"
+     },
+     {
+      "text": "या",
+      "startMs": 56200,
+      "endMs": 56440,
+      "lang": "hi"
+     },
+     {
+      "text": "education",
+      "startMs": 56440,
+      "endMs": 56840,
+      "lang": "hi"
+     },
+     {
+      "text": "जैसे",
+      "startMs": 56840,
+      "endMs": 57160,
+      "lang": "hi"
+     },
+     {
+      "text": "department",
+      "startMs": 57160,
+      "endMs": 57640,
+      "lang": "hi"
+     },
+     {
+      "text": "का",
+      "startMs": 57640,
+      "endMs": 57960,
+      "lang": "hi"
+     },
+     {
+      "text": "minister",
+      "startMs": 57960,
+      "endMs": 58280,
+      "lang": "hi"
+     },
+     {
+      "text": "बना",
+      "startMs": 58280,
+      "endMs": 58600,
+      "lang": "hi"
+     },
+     {
+      "text": "देते",
+      "startMs": 58600,
+      "endMs": 58920,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं.",
+      "startMs": 58920,
+      "endMs": 59240,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s6",
+    "seq": 6,
+    "text": "मुझे यह नहीं समझ आया था कि chief minister सब कुछ चलाता है तो governor क्यों होता है? शायद governor को MLA direct करते हैं ताकि CM तब busy हो जाता है तो वह help कर सके, पता नहीं.",
+    "startMs": 60250,
+    "endMs": 74260,
+    "words": [
+     {
+      "text": "मुझे",
+      "startMs": 60250,
+      "endMs": 60650,
+      "lang": "hi"
+     },
+     {
+      "text": "यह",
+      "startMs": 60650,
+      "endMs": 60890,
+      "lang": "hi"
+     },
+     {
+      "text": "नहीं",
+      "startMs": 60890,
+      "endMs": 61050,
+      "lang": "hi"
+     },
+     {
+      "text": "समझ",
+      "startMs": 61050,
+      "endMs": 61370,
+      "lang": "hi"
+     },
+     {
+      "text": "आया",
+      "startMs": 61370,
+      "endMs": 61690,
+      "lang": "hi"
+     },
+     {
+      "text": "था",
+      "startMs": 61690,
+      "endMs": 62090,
+      "lang": "hi"
+     },
+     {
+      "text": "कि",
+      "startMs": 62090,
+      "endMs": 62330,
+      "lang": "hi"
+     },
+     {
+      "text": "chief",
+      "startMs": 62650,
+      "endMs": 63050,
+      "lang": "hi"
+     },
+     {
+      "text": "minister",
+      "startMs": 63050,
+      "endMs": 63450,
+      "lang": "hi"
+     },
+     {
+      "text": "सब",
+      "startMs": 63730,
+      "endMs": 64050,
+      "lang": "hi"
+     },
+     {
+      "text": "कुछ",
+      "startMs": 64050,
+      "endMs": 64290,
+      "lang": "hi"
+     },
+     {
+      "text": "चलाता",
+      "startMs": 64290,
+      "endMs": 64690,
+      "lang": "hi"
+     },
+     {
+      "text": "है",
+      "startMs": 64690,
+      "endMs": 64850,
+      "lang": "hi"
+     },
+     {
+      "text": "तो",
+      "startMs": 64850,
+      "endMs": 65010,
+      "lang": "hi"
+     },
+     {
+      "text": "governor",
+      "startMs": 65010,
+      "endMs": 65570,
+      "lang": "hi"
+     },
+     {
+      "text": "क्यों",
+      "startMs": 65570,
+      "endMs": 65890,
+      "lang": "hi"
+     },
+     {
+      "text": "होता",
+      "startMs": 65890,
+      "endMs": 66130,
+      "lang": "hi"
+     },
+     {
+      "text": "है?",
+      "startMs": 66130,
+      "endMs": 66690,
+      "lang": "hi"
+     },
+     {
+      "text": "शायद",
+      "startMs": 66830,
+      "endMs": 67150,
+      "lang": "hi"
+     },
+     {
+      "text": "governor",
+      "startMs": 67150,
+      "endMs": 67710,
+      "lang": "hi"
+     },
+     {
+      "text": "को",
+      "startMs": 67710,
+      "endMs": 67870,
+      "lang": "hi"
+     },
+     {
+      "text": "MLA",
+      "startMs": 67870,
+      "endMs": 68350,
+      "lang": "hi"
+     },
+     {
+      "text": "direct",
+      "startMs": 68350,
+      "endMs": 68670,
+      "lang": "hi"
+     },
+     {
+      "text": "करते",
+      "startMs": 68670,
+      "endMs": 69070,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 69070,
+      "endMs": 69470,
+      "lang": "hi"
+     },
+     {
+      "text": "ताकि",
+      "startMs": 69470,
+      "endMs": 69870,
+      "lang": "hi"
+     },
+     {
+      "text": "CM",
+      "startMs": 69870,
+      "endMs": 70350,
+      "lang": "hi"
+     },
+     {
+      "text": "तब",
+      "startMs": 70350,
+      "endMs": 70910,
+      "lang": "hi"
+     },
+     {
+      "text": "busy",
+      "startMs": 71300,
+      "endMs": 71700,
+      "lang": "hi"
+     },
+     {
+      "text": "हो",
+      "startMs": 71700,
+      "endMs": 71860,
+      "lang": "hi"
+     },
+     {
+      "text": "जाता",
+      "startMs": 71860,
+      "endMs": 72180,
+      "lang": "hi"
+     },
+     {
+      "text": "है",
+      "startMs": 72180,
+      "endMs": 72260,
+      "lang": "hi"
+     },
+     {
+      "text": "तो",
+      "startMs": 72260,
+      "endMs": 72420,
+      "lang": "hi"
+     },
+     {
+      "text": "वह",
+      "startMs": 72420,
+      "endMs": 72660,
+      "lang": "hi"
+     },
+     {
+      "text": "help",
+      "startMs": 72660,
+      "endMs": 72900,
+      "lang": "hi"
+     },
+     {
+      "text": "कर",
+      "startMs": 72900,
+      "endMs": 73140,
+      "lang": "hi"
+     },
+     {
+      "text": "सके,",
+      "startMs": 73140,
+      "endMs": 73620,
+      "lang": "hi"
+     },
+     {
+      "text": "पता",
+      "startMs": 73620,
+      "endMs": 73780,
+      "lang": "hi"
+     },
+     {
+      "text": "नहीं.",
+      "startMs": 73780,
+      "endMs": 74260,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s7",
+    "seq": 7,
+    "text": "खैर legislative assembly के अंदर ruling और opposition दोनों MLA debate करते हैं और अपने area की problem जैसे खराब रोज़ या गंदा पानी पर questions पूछते हैं.",
+    "startMs": 74480,
+    "endMs": 85030,
+    "words": [
+     {
+      "text": "खैर",
+      "startMs": 74480,
+      "endMs": 75440,
+      "lang": "hi"
+     },
+     {
+      "text": "legislative",
+      "startMs": 75920,
+      "endMs": 76640,
+      "lang": "hi"
+     },
+     {
+      "text": "assembly",
+      "startMs": 76640,
+      "endMs": 77040,
+      "lang": "hi"
+     },
+     {
+      "text": "के",
+      "startMs": 77040,
+      "endMs": 77200,
+      "lang": "hi"
+     },
+     {
+      "text": "अंदर",
+      "startMs": 77200,
+      "endMs": 77440,
+      "lang": "hi"
+     },
+     {
+      "text": "ruling",
+      "startMs": 77440,
+      "endMs": 77920,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 77920,
+      "endMs": 78080,
+      "lang": "hi"
+     },
+     {
+      "text": "opposition",
+      "startMs": 78080,
+      "endMs": 78400,
+      "lang": "hi"
+     },
+     {
+      "text": "दोनों",
+      "startMs": 78650,
+      "endMs": 79050,
+      "lang": "hi"
+     },
+     {
+      "text": "MLA",
+      "startMs": 79050,
+      "endMs": 79530,
+      "lang": "hi"
+     },
+     {
+      "text": "debate",
+      "startMs": 79530,
+      "endMs": 79930,
+      "lang": "hi"
+     },
+     {
+      "text": "करते",
+      "startMs": 79930,
+      "endMs": 80250,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 80250,
+      "endMs": 80410,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 80410,
+      "endMs": 80650,
+      "lang": "hi"
+     },
+     {
+      "text": "अपने",
+      "startMs": 80650,
+      "endMs": 80970,
+      "lang": "hi"
+     },
+     {
+      "text": "area",
+      "startMs": 80970,
+      "endMs": 81290,
+      "lang": "hi"
+     },
+     {
+      "text": "की",
+      "startMs": 81290,
+      "endMs": 81450,
+      "lang": "hi"
+     },
+     {
+      "text": "problem",
+      "startMs": 81450,
+      "endMs": 81770,
+      "lang": "hi"
+     },
+     {
+      "text": "जैसे",
+      "startMs": 81770,
+      "endMs": 82090,
+      "lang": "hi"
+     },
+     {
+      "text": "खराब",
+      "startMs": 82230,
+      "endMs": 82630,
+      "lang": "hi"
+     },
+     {
+      "text": "रोज़",
+      "startMs": 82630,
+      "endMs": 82950,
+      "lang": "hi"
+     },
+     {
+      "text": "या",
+      "startMs": 82950,
+      "endMs": 83190,
+      "lang": "hi"
+     },
+     {
+      "text": "गंदा",
+      "startMs": 83190,
+      "endMs": 83510,
+      "lang": "hi"
+     },
+     {
+      "text": "पानी",
+      "startMs": 83510,
+      "endMs": 83830,
+      "lang": "hi"
+     },
+     {
+      "text": "पर",
+      "startMs": 83830,
+      "endMs": 83990,
+      "lang": "hi"
+     },
+     {
+      "text": "questions",
+      "startMs": 83990,
+      "endMs": 84390,
+      "lang": "hi"
+     },
+     {
+      "text": "पूछते",
+      "startMs": 84390,
+      "endMs": 84870,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं.",
+      "startMs": 84870,
+      "endMs": 85030,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s8",
+    "seq": 8,
+    "text": "और यह debate के बाद chief minister और ministers decision लेते हैं और ऐसे laws वैसे बनाते हैं जो पूरे country पर apply होते हैं.",
+    "startMs": 86080,
+    "endMs": 94780,
+    "words": [
+     {
+      "text": "और",
+      "startMs": 86080,
+      "endMs": 86640,
+      "lang": "hi"
+     },
+     {
+      "text": "यह",
+      "startMs": 86640,
+      "endMs": 86960,
+      "lang": "hi"
+     },
+     {
+      "text": "debate",
+      "startMs": 86960,
+      "endMs": 86960,
+      "lang": "hi"
+     },
+     {
+      "text": "के",
+      "startMs": 87360,
+      "endMs": 87520,
+      "lang": "hi"
+     },
+     {
+      "text": "बाद",
+      "startMs": 87520,
+      "endMs": 87680,
+      "lang": "hi"
+     },
+     {
+      "text": "chief",
+      "startMs": 87680,
+      "endMs": 88000,
+      "lang": "hi"
+     },
+     {
+      "text": "minister",
+      "startMs": 88000,
+      "endMs": 88400,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 88400,
+      "endMs": 88640,
+      "lang": "hi"
+     },
+     {
+      "text": "ministers",
+      "startMs": 88640,
+      "endMs": 89200,
+      "lang": "hi"
+     },
+     {
+      "text": "decision",
+      "startMs": 89200,
+      "endMs": 89680,
+      "lang": "hi"
+     },
+     {
+      "text": "लेते",
+      "startMs": 89680,
+      "endMs": 89920,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 89920,
+      "endMs": 90080,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 90540,
+      "endMs": 90860,
+      "lang": "hi"
+     },
+     {
+      "text": "ऐसे",
+      "startMs": 90860,
+      "endMs": 91260,
+      "lang": "hi"
+     },
+     {
+      "text": "laws",
+      "startMs": 91260,
+      "endMs": 91740,
+      "lang": "hi"
+     },
+     {
+      "text": "वैसे",
+      "startMs": 91740,
+      "endMs": 92220,
+      "lang": "hi"
+     },
+     {
+      "text": "बनाते",
+      "startMs": 92220,
+      "endMs": 92700,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 92700,
+      "endMs": 92860,
+      "lang": "hi"
+     },
+     {
+      "text": "जो",
+      "startMs": 92860,
+      "endMs": 93100,
+      "lang": "hi"
+     },
+     {
+      "text": "पूरे",
+      "startMs": 93100,
+      "endMs": 93420,
+      "lang": "hi"
+     },
+     {
+      "text": "country",
+      "startMs": 93420,
+      "endMs": 93820,
+      "lang": "hi"
+     },
+     {
+      "text": "पर",
+      "startMs": 93820,
+      "endMs": 93980,
+      "lang": "hi"
+     },
+     {
+      "text": "apply",
+      "startMs": 93980,
+      "endMs": 94300,
+      "lang": "hi"
+     },
+     {
+      "text": "होते",
+      "startMs": 94300,
+      "endMs": 94540,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं.",
+      "startMs": 94540,
+      "endMs": 94780,
+      "lang": "hi"
+     }
+    ]
+   },
+   {
+    "id": "s9",
+    "seq": 9,
+    "text": "और फिर MLAs खुद जाकर roads बना हैं और hospitals चलते हैं.",
+    "startMs": 95440,
+    "endMs": 101100,
+    "words": [
+     {
+      "text": "और",
+      "startMs": 95440,
+      "endMs": 96160,
+      "lang": "hi"
+     },
+     {
+      "text": "फिर",
+      "startMs": 96160,
+      "endMs": 96400,
+      "lang": "hi"
+     },
+     {
+      "text": "MLAs",
+      "startMs": 96400,
+      "endMs": 97520,
+      "lang": "hi"
+     },
+     {
+      "text": "खुद",
+      "startMs": 97520,
+      "endMs": 97760,
+      "lang": "hi"
+     },
+     {
+      "text": "जाकर",
+      "startMs": 98080,
+      "endMs": 98720,
+      "lang": "hi"
+     },
+     {
+      "text": "roads",
+      "startMs": 98720,
+      "endMs": 99200,
+      "lang": "hi"
+     },
+     {
+      "text": "बना",
+      "startMs": 99200,
+      "endMs": 99360,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं",
+      "startMs": 99500,
+      "endMs": 99740,
+      "lang": "hi"
+     },
+     {
+      "text": "और",
+      "startMs": 99740,
+      "endMs": 99900,
+      "lang": "hi"
+     },
+     {
+      "text": "hospitals",
+      "startMs": 99900,
+      "endMs": 100540,
+      "lang": "hi"
+     },
+     {
+      "text": "चलते",
+      "startMs": 100540,
+      "endMs": 100940,
+      "lang": "hi"
+     },
+     {
+      "text": "हैं.",
+      "startMs": 100940,
+      "endMs": 101100,
+      "lang": "hi"
+     }
+    ]
+   }
+  ],
+  "gaps": [],
+  "material": null,
+  "curriculum": {
+   "board": "cbse"
+  }
+ }
+}
