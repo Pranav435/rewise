@@ -437,6 +437,13 @@ export function createSessionController(deps: EngineDeps): EngineController {
         reading.joined = true;
       }
     }
+    if (prev.sessionId && state.status === "idle" && event.type !== "CLOSE" && reading?.joined && reading.sid === prev.sessionId) {
+      // The session was not kept (it ended unheard, with too little for a report): notes it took over at Start go back
+      // to home, attached for the next one, as they were before it.
+      reading.gen = materialGen;
+      reading.sid = null;
+      reading.joined = false;
+    }
     if (event.type === "OPEN_REPORT" || (prev.status === "idle" && state.status === "report")) {
       // A different report is now on screen: an upload that began elsewhere must not attach to it, and its own
       // notes (the ones it was checked against) are the ones shown and added to.

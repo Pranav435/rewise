@@ -449,6 +449,45 @@ describe("session engine", () => {
       await until(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
     });
 
+    it("notes still being read when a session ends unheard and is not kept go back to home, attached for the next one", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const read = { id: "m1", kind: "pdf" as const, fileName: "notes.pdf", title: "T", topics: [], facts: [], pages: 1 };
+      const h = setup({ speechMode: "live", upload: async () => { await gate; return read; } });
+      await h.controller.ready;
+      const p = h.controller.attachMaterial(new File(["x"], "notes.pdf", { type: "application/pdf" }));
+      h.controller.start();
+      await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+      h.speeches[0]!.events.onConnectionState("open");
+      listen(h, 0, 16);
+      expect(h.status()).toBe("interrupted");
+      h.fire(30_000);
+      expect(h.status()).toBe("idle");
+      expect(h.controller.getMaterial().status).toBe("uploading");
+      release();
+      await p;
+      expect(h.controller.getMaterial()).toEqual({ status: "ready", digest: read });
+    });
+
+    it("notes still being read go on to the new session after Start again", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const read = { id: "m1", kind: "pdf" as const, fileName: "notes.pdf", title: "T", topics: [], facts: [{ id: "f1", text: "A fact.", topicHint: "T" }], pages: 1 };
+      const h = setup({ speechMode: "live", upload: async () => { await gate; return read; } });
+      await h.controller.ready;
+      const p = h.controller.attachMaterial(new File(["x"], "notes.pdf", { type: "application/pdf" }));
+      h.controller.start();
+      await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+      h.speeches[0]!.events.onConnectionState("open");
+      listen(h, 0, 16);
+      h.controller.restart();
+      const second = h.controller.getState().sessionId!;
+      release();
+      await p;
+      expect(h.controller.getMaterial()).toEqual({ status: "ready", digest: read });
+      await until(async () => expect((await h.repo.getSession(second))?.material?.facts).toEqual(read.facts));
+    });
+
     it("the microphone check holds the 30 s; Start again at the start deletes the empty session and starts a new one", async () => {
       const { h } = await live();
       const first = h.controller.getState().sessionId!;
