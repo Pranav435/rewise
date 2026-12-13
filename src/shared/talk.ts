@@ -18,6 +18,16 @@ export const TALK_ROLES = ["student", "tutor"] as const;
 export const TalkRoleSchema = z.enum(TALK_ROLES);
 export type TalkRole = z.infer<typeof TalkRoleSchema>;
 
+/** How a tutor turn was spoken (TalkTurn.spoken). */
+export const TalkSpokenSchema = z.object({
+  lang: z.string().min(1).max(16),
+  sentences: z
+    .array(z.object({ text: z.string().min(1).max(TALK_TURN_MAX_CHARS), speech: z.string().min(1).max(TALK_TURN_MAX_CHARS * 2) }))
+    .min(1)
+    .max(80),
+});
+export type TalkSpoken = z.infer<typeof TalkSpokenSchema>;
+
 export const TalkTurnSchema = z.object({
   /** Unique within the conversation (a UUID). */
   id: z.string().min(1).max(64),
@@ -40,6 +50,13 @@ export const TalkTurnSchema = z.object({
   typed: z.boolean().optional(),
   /** Spoken student turns: the language mix measured from the recogniser's word tags (src/core/language.ts). */
   language: LanguageProfileSchema.optional(),
+  /**
+   * Tutor turns: the reply as the voice read it, so the speaker button plays it again just as it was said (owner,
+   * 2026-12-13), all of it, even when the student cut it off. Each sentence as shown and in the voice's script, and the
+   * voice's language. Kept on the phone with the turn; never sent to the server (a tutor request carries text only).
+   * Absent for turns saved before then: those are read from `text`.
+   */
+  spoken: TalkSpokenSchema.optional(),
 });
 export type TalkTurn = z.infer<typeof TalkTurnSchema>;
 

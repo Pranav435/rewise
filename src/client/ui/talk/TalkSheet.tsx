@@ -12,7 +12,7 @@ import { takeTalkPrimer, unlockPhoneVoice } from "../../talk/prime";
 import { createTalkTimers, type TalkTimers } from "../../talk/timers";
 import { createTutorVoice, type TutorVoice, type VoiceStatus } from "../../talk/voice";
 import { topicNamesLine } from "../gaps";
-import { IconMic, IconMicOff, IconStop } from "../icons";
+import { IconMic, IconMicOff, IconSpeaker, IconStop } from "../icons";
 import { Sheet } from "../Sheet";
 
 interface Props {
@@ -38,6 +38,8 @@ const LINES = {
   opening: "Rewise is getting ready. You can start talking straight away.",
   speaking: "Rewise is answering. Talk any time to cut in.",
   speakingQuiet: "Rewise is answering.",
+  replaying: "Playing it again. Talk any time to cut in.",
+  replayingQuiet: "Playing it again.",
   paused: "Paused.",
 } as const;
 
@@ -101,6 +103,7 @@ function phaseLine(s: TalkSnapshot): string {
     case "thinking":
       return s.turns.length === 0 && !s.micError && !s.muted ? LINES.opening : LINES.thinking;
     case "speaking":
+      if (s.replaying) return s.micError || s.muted || s.pausedFor ? LINES.replayingQuiet : LINES.replaying;
       return s.micError || s.muted || s.pausedFor ? LINES.speakingQuiet : LINES.speaking;
     case "paused":
     case "closed":
@@ -209,6 +212,7 @@ const EMPTY: TalkSnapshot = {
   turns: [],
   live: "",
   reply: null,
+  replaying: null,
   muted: false,
   micError: null,
   pausedFor: null,
@@ -286,6 +290,8 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
   }, [s.turns, s.reply, s.live]);
 
   const busy = s.phase === "speaking" || s.phase === "thinking";
+  // A message is played again by Rewise's voice: with no voice at all there is nothing to play it with.
+  const canReplay = v.kind !== "none" && s.phase !== "closed";
   const voiceNote = voiceLine(v);
   const send = (e: { preventDefault(): void }) => {
     e.preventDefault();
@@ -329,14 +335,39 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
         {voiceNote && <p className="talk__note">{voiceNote}</p>}
 
         <ol className="talk__log" aria-label="Your conversation" ref={logRef}>
-          {s.turns.map((t) => (
-            <li key={t.id} className={`talk__turn talk__turn--${t.role}`}>
-              <span className="talk__who">{t.role === "student" ? "You" : "Rewise"}</span>
-              <p className="talk__text">
-                <TurnText turn={t} />
-              </p>
-            </li>
-          ))}
+          {s.turns.map((t) => {
+            const playing = s.replaying === t.id;
+            return (
+              <li key={t.id} className={`talk__turn talk__turn--${t.role}`} data-replaying={playing || undefined}>
+                <div className="talk__turn-head">
+                  <span className="talk__who">{t.role === "student" ? "You" : "Rewise"}</span>
+                  {t.role === "tutor" && canReplay && (
+                    <button
+                      type="button"
+                      className="talk__replay"
+                      aria-label={playing ? "Stop playing" : "Play this message again"}
+                      aria-pressed={playing}
+                      aria-disabled={s.phase === "thinking" || s.phase === "starting" || undefined}
+                      onClick={() => {
+                        if (!conversation) return;
+                        if (playing) conversation.interrupt();
+                        else if (s.phase !== "thinking" && s.phase !== "starting") {
+                          // Inside the tap: iOS lets the phone's voice start only here.
+                          unlockPhoneVoice();
+                          conversation.replay(t.id);
+                        }
+                      }}
+                    >
+                      {playing ? <IconStop /> : <IconSpeaker />}
+                    </button>
+                  )}
+                </div>
+                <p className="talk__text">
+                  <TurnText turn={t} />
+                </p>
+              </li>
+            );
+          })}
           {s.reply && s.reply.sentences.length > 0 && (
             <li className="talk__turn talk__turn--tutor" data-live="true">
               <span className="talk__who">Rewise</span>

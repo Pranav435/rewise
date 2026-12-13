@@ -576,6 +576,138 @@ describe("barge-in", () => {
   });
 });
 
+describe("playing a message again (owner, 2026-12-13)", () => {
+  const tutorTurns = (c: ConversationController) => c.getSnapshot().turns.filter((x) => x.role === "tutor");
+
+  test("a reply keeps how it was spoken; played again it is said whole, adds no turn, and Rewise listens after", async () => {
+    const t = setup();
+    await opened(t, ["Shall we start?", "Chlorophyll first."]);
+    const opening = t.c.getSnapshot().turns[0]!;
+    expect(opening.spoken).toEqual({
+      lang: "en",
+      sentences: [
+        { text: "Shall we start?", speech: "Shall we start?" },
+        { text: "Chlorophyll first.", speech: "Chlorophyll first." },
+      ],
+    });
+    expect(t.saved.at(-1)!.turns[0]!.spoken?.lang).toBe("en");
+
+    const said = t.voice.said.length;
+    const stops = t.voice.stops;
+    t.c.replay(opening.id);
+    expect(t.voice.stops).toBe(stops + 1);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "speaking", replaying: opening.id, reply: null });
+    expect(t.voice.langs.at(-1)).toBe("en");
+    t.voice.finishAll();
+    await flush();
+    expect(t.voice.said.slice(said)).toEqual(["Shall we start?", "Chlorophyll first."]);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "listening", replaying: null });
+    expect(t.c.getSnapshot().turns).toHaveLength(1);
+    expect(t.requests).toHaveLength(1);
+  });
+
+  test("a reply the student cut off plays again whole, not only the part said before they cut in", async () => {
+    const t = setup();
+    await opened(t);
+    t.say("Why is it green?");
+    t.clock.advance(TURN_END_MS.question);
+    t.last().stream.reply("Chlorophyll reflects green light.", "It absorbs red and blue.", "That's why leaves look green.");
+    await flush();
+    t.c.interrupt();
+    const stopped = tutorTurns(t.c).at(-1)!;
+    expect(cut(stopped)).toEqual({ said: "Chlorophyll reflects green light.", shown: "It absorbs red and blue. That's why leaves look green." });
+    expect(stopped.spoken?.sentences).toHaveLength(3);
+    const turns = t.c.getSnapshot().turns.length;
+    const said = t.voice.said.length;
+    t.c.replay(stopped.id);
+    t.voice.finishAll();
+    await flush();
+    expect(t.voice.said.slice(said)).toEqual(["Chlorophyll reflects green light.", "It absorbs red and blue.", "That's why leaves look green."]);
+    expect(t.c.getSnapshot().turns).toHaveLength(turns);
+  });
+
+  test("cutting in stops a replay (no turn is kept for it) and the student's question is answered", async () => {
+    const t = setup();
+    await opened(t, ["Shall we start?", "Chlorophyll first.", "Then stomata."]);
+    t.c.replay(t.c.getSnapshot().turns[0]!.id);
+    const stops = t.voice.stops;
+    t.ear().onInterim("wait what about roots");
+    expect(t.voice.stops).toBe(stops + 1);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "hearing", replaying: null });
+    t.ear().onInterim("");
+    t.ear().onSegment({ id: "r", seq: 0, text: "Wait, what about roots?", startMs: 0, endMs: 0 });
+    t.clock.advance(TURN_END_MS.question);
+    expect(roles(t.c)).toEqual(["tutor: Shall we start? Chlorophyll first. Then stomata.", "student: Wait, what about roots?"]);
+    expect(t.requests).toHaveLength(2);
+  });
+
+  test("a false alarm during a replay lets it carry on from the sentence it was saying", async () => {
+    const t = setup();
+    await opened(t, ["Shall we start?", "Chlorophyll first.", "Then stomata."]);
+    t.c.replay(t.c.getSnapshot().turns[0]!.id);
+    t.voice.finish(); // on to sentence 2
+    t.ear().onInterim("what about roots");
+    t.ear().onInterim("");
+    t.clock.advance(TURN_END_MS.complete);
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "speaking", replaying: t.c.getSnapshot().turns[0]!.id });
+    expect(t.voice.said.at(-1)).toBe("Chlorophyll first.");
+    t.voice.finishAll();
+    await flush();
+    expect(t.c.getSnapshot().turns).toHaveLength(1);
+  });
+
+  test("playing one message while Rewise answers keeps the answer as cut off; Interrupt stops a replay; not while thinking", async () => {
+    const t = setup();
+    await opened(t);
+    const first = t.c.getSnapshot().turns[0]!.id;
+    t.say("Why is it green?");
+    t.clock.advance(TURN_END_MS.question);
+    // Thinking: the question must still be answered, so a replay waits.
+    const stops = t.voice.stops;
+    t.c.replay(first);
+    expect(t.voice.stops).toBe(stops);
+    expect(t.c.getSnapshot().phase).toBe("thinking");
+    t.last().stream.reply("Chlorophyll reflects green light.", "It absorbs red and blue.");
+    await flush();
+    t.c.replay(first);
+    expect(roles(t.c).at(-1)).toBe("tutor*: Chlorophyll reflects green light. It absorbs red and blue.");
+    expect(t.c.getSnapshot().replaying).toBe(first);
+    t.c.interrupt();
+    expect(t.c.getSnapshot()).toMatchObject({ phase: "listening", replaying: null });
+    expect(roles(t.c).at(-1)).toBe("tutor*: Chlorophyll reflects green light. It absorbs red and blue.");
+  });
+
+  test("a turn saved before replays existed is read from its text, in the conversation's latest voice", async () => {
+    const initial: Conversation = {
+      sessionId: "s1",
+      owner: "device",
+      startedAt: 1,
+      updatedAt: 3,
+      turns: [
+        { id: "a", role: "tutor", text: "Old line one. Old line two?", at: 1 },
+        { id: "b", role: "student", text: "haan", at: 2 },
+        { id: "c", role: "tutor", text: "Chalo shuru karein.", at: 3, spoken: { lang: "hi", sentences: [{ text: "Chalo shuru karein.", speech: "चलो शुरू करें।" }] } },
+      ],
+    };
+    const t = setup({ initial });
+    t.c.start("prepared-audio");
+    await flush();
+    t.c.replay("a");
+    expect(t.voice.langs.at(-1)).toBe("hi");
+    t.voice.finishAll();
+    await flush();
+    expect(t.voice.said.slice(-2)).toEqual(["Old line one.", "Old line two?"]);
+    t.c.replay("c");
+    expect(t.voice.said.at(-1)).toBe("Chalo shuru karein.");
+    // A student's turn is not played.
+    t.voice.finishAll();
+    await flush();
+    const n = t.voice.said.length;
+    t.c.replay("b");
+    expect(t.voice.said).toHaveLength(n);
+  });
+});
+
 describe("typing, muting and failures", () => {
   test("a typed turn cuts Rewise off and is sent at once", async () => {
     const t = setup();
