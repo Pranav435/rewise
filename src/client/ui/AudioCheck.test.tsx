@@ -4,7 +4,16 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { ECHO_BURST_MS, ECHO_BURSTS, ECHO_SPACING_MS, type AudioCheckRecording } from "../../core/audio-check";
 import type { AudioCheckRunner, AudioCheckStep } from "../capture/audio-check";
+import { SessionControllerContext } from "../session/context";
 import { AudioCheckSheet, READ_ALOUD } from "./AudioCheck";
+import { createFakeController } from "./testing/fake-controller";
+
+/** The sheet inside a session controller, which it tells when the microphone was allowed. */
+function renderSheet(sheet: React.ReactElement) {
+  const controller = createFakeController();
+  const view = render(<SessionControllerContext.Provider value={controller}>{sheet}</SessionControllerContext.Provider>);
+  return { controller, ...view };
+}
 
 const RATE = 16_000;
 const amp = (db: number) => 10 ** (db / 20) * Math.sqrt(3);
@@ -83,7 +92,7 @@ describe("sound check", () => {
     const user = userEvent.setup();
     const runner = fakeRunner(QUIET_ROOM);
     const onClose = vi.fn();
-    render(<AudioCheckSheet mode="full" onClose={onClose} createRunner={() => runner} />);
+    const { controller } = renderSheet(<AudioCheckSheet mode="full" onClose={onClose} createRunner={() => runner} />);
     const dialog = screen.getByRole("dialog", { name: "Sound check" });
     expect(within(dialog).getByText(/read a sentence aloud/)).toBeInTheDocument();
 
@@ -91,7 +100,10 @@ describe("sound check", () => {
     expect(runner.run).toHaveBeenCalledWith(expect.objectContaining({ echo: true }));
     expect(screen.getByRole("heading", { name: "Opening the microphone…" })).toBeInTheDocument();
 
+    expect(controller.calls.micAllowed).toBe(0);
     act(() => runner.step("quiet"));
+    // The microphone is open: Start will not ask for it again.
+    expect(controller.calls.micAllowed).toBe(1);
     expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Stay quiet" })).toBeInTheDocument();
 
@@ -131,7 +143,7 @@ describe("sound check", () => {
   test("a noisy room says what is wrong and what to do; the microphone check leaves the speaker out", async () => {
     const user = userEvent.setup();
     const runner = fakeRunner(HARD_ROOM);
-    render(<AudioCheckSheet mode="mic" onClose={() => undefined} createRunner={() => runner} />);
+    renderSheet(<AudioCheckSheet mode="mic" onClose={() => undefined} createRunner={() => runner} />);
     await user.click(within(screen.getByRole("dialog", { name: "Microphone check" })).getByRole("button", { name: "Start the check" }));
     await act(async () => runner.finish());
 
@@ -148,7 +160,7 @@ describe("sound check", () => {
   test("the speaker question weighs the answer against what the microphone heard", async () => {
     const user = userEvent.setup();
     const runner = fakeRunner(HARD_ROOM);
-    render(<AudioCheckSheet mode="full" onClose={() => undefined} createRunner={() => runner} />);
+    renderSheet(<AudioCheckSheet mode="full" onClose={() => undefined} createRunner={() => runner} />);
     await user.click(screen.getByRole("button", { name: "Start the check" }));
     await act(async () => runner.finish());
     const question = await screen.findByRole("group", { name: "Did you hear three short hisses?" });
@@ -171,9 +183,10 @@ describe("sound check", () => {
     };
     const runner = fakeRunner(QUIET_ROOM);
     const make = vi.fn<() => AudioCheckRunner>().mockReturnValueOnce(blocked).mockReturnValue(runner);
-    render(<AudioCheckSheet mode="full" onClose={() => undefined} createRunner={make} />);
+    const { controller } = renderSheet(<AudioCheckSheet mode="full" onClose={() => undefined} createRunner={make} />);
     await user.click(screen.getByRole("button", { name: "Start the check" }));
     expect(await screen.findByRole("heading", { name: "Microphone is blocked" })).toHaveFocus();
+    expect(controller.calls.micAllowed).toBe(0);
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(blocked.dispose).toHaveBeenCalled();
     expect(runner.run).toHaveBeenCalled();
@@ -182,7 +195,7 @@ describe("sound check", () => {
   test("closing the sheet lets go of the microphone", async () => {
     const user = userEvent.setup();
     const runner = fakeRunner(QUIET_ROOM);
-    const view = render(<AudioCheckSheet mode="mic" onClose={() => undefined} createRunner={() => runner} />);
+    const view = renderSheet(<AudioCheckSheet mode="mic" onClose={() => undefined} createRunner={() => runner} />);
     await user.click(screen.getByRole("button", { name: "Start the check" }));
     act(() => runner.step("quiet"));
     view.unmount();

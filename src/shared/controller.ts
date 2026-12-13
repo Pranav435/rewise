@@ -50,6 +50,11 @@ export interface SessionController {
    * the tap, as iOS requires), re-acquires the wake lock, then dispatches RESUMED.
    */
   resume(): void;
+  /**
+   * The microphone was allowed outside a session (the sound check opened it): the next Start skips the microphone
+   * screen, as it would had the permission been granted when the app loaded.
+   */
+  micAllowed(): void;
   /** Retry analysis of a failed (saved) session. */
   retryAnalysis(): void;
 

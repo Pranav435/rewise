@@ -85,6 +85,11 @@ export interface EngineDeps {
   wakeLock: WakeLockController;
   /** Current microphone permission without prompting; "unknown" when unsupported. */
   queryMicPermission(): Promise<MicPermission>;
+  /**
+   * Calls back whenever the browser's microphone permission changes (allowed in the sound check or the browser's
+   * settings, or taken away); returns an unsubscribe. Optional: not every browser reports changes.
+   */
+  watchMicPermission?(listener: (permission: MicPermission) => void): () => void;
   /** Triggers the browser prompt (getUserMedia). Resolves with the granted stream (kept for capture) or null. Rejects when refused. */
   requestMic(): Promise<MediaStream | null>;
   /** Called inside the PRIME_CONTINUE tap: creates the AudioContext and starts loading the worklet (iOS gesture rule). */
@@ -1118,6 +1123,14 @@ export function createSessionController(deps: EngineDeps): EngineController {
         .then((p) => {
           if (permission === "unknown") permission = p;
         }),
+      // Read once at load, the permission would go stale: allowed later in the sound check, Start would still show
+      // the microphone screen; taken away in the browser's settings, Start would skip it and fail.
+      Promise.resolve().then(() => {
+        const stop = deps.watchMicPermission?.((p) => {
+          if (p !== "unknown") permission = p;
+        });
+        if (stop) unsubscribers.push(stop);
+      }),
       fetchConfig(),
       memory.load(),
     ]);
@@ -1625,6 +1638,9 @@ export function createSessionController(deps: EngineDeps): EngineController {
       void old?.stop().catch(() => undefined);
       startCapture(Math.max(1, deps.clock.now() - state.startedAtMs));
       void deps.wakeLock.acquire().catch(() => undefined);
+    },
+    micAllowed() {
+      permission = "granted";
     },
     retryAnalysis() {
       dispatch({ type: "RETRY" });

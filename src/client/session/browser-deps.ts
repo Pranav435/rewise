@@ -151,6 +151,26 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
         return "unknown";
       }
     },
+    watchMicPermission(listener) {
+      let status: PermissionStatus | null = null;
+      let stopped = false;
+      const onChange = () => {
+        if (!status) return;
+        listener(status.state === "granted" ? "granted" : status.state === "denied" ? "denied" : "prompt");
+      };
+      navigator.permissions
+        ?.query({ name: "microphone" as PermissionName })
+        .then((s) => {
+          if (stopped) return;
+          status = s;
+          s.addEventListener("change", onChange);
+        })
+        .catch(() => undefined);
+      return () => {
+        stopped = true;
+        status?.removeEventListener("change", onChange);
+      };
+    },
     async requestMic() {
       // Kept open: capture reuses this stream instead of calling getUserMedia again.
       return navigator.mediaDevices.getUserMedia({

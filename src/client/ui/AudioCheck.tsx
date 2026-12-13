@@ -9,6 +9,7 @@ import {
   type SpeakerVerdict,
 } from "../../core/audio-check";
 import { createAudioCheck, QUIET_MS, SPEAK_MIN_MS, type AudioCheckRunner, type AudioCheckStep } from "../capture/audio-check";
+import { useSessionController } from "../session/context";
 import { announce } from "./announce";
 import { IconMic, IconMissed, IconPartial, IconPause, IconPlay, IconSolid, IconWrong } from "./icons";
 import { Sheet } from "./Sheet";
@@ -186,6 +187,7 @@ interface Props {
 }
 
 export function AudioCheckSheet({ mode, onClose, createRunner = createAudioCheck }: Props) {
+  const controller = useSessionController();
   const [phase, setPhase] = useState<Phase>({ kind: "intro" });
   const runnerRef = useRef<AudioCheckRunner | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -205,7 +207,15 @@ export function AudioCheckSheet({ mode, onClose, createRunner = createAudioCheck
     runnerRef.current = runner;
     const mine = () => runnerRef.current === runner;
     runner
-      .run({ echo: true, onStep: (step) => mine() && setPhase({ kind: "running", step, runner }) })
+      .run({
+        echo: true,
+        onStep: (step) => {
+          if (!mine()) return;
+          // Listening to the room means the browser gave the check the microphone: Start need not ask again.
+          if (step === "quiet") controller.micAllowed();
+          setPhase({ kind: "running", step, runner });
+        },
+      })
       .then((rec) => {
         if (!mine()) return;
         const result = analyseAudioCheck(rec);

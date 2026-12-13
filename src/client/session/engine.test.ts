@@ -42,6 +42,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   let nowMs = 1_000_000;
   const tickers: Array<() => void> = [];
   const onlineListeners: Array<() => void> = [];
+  const permissionListeners = new Set<(p: MicPermission) => void>();
   let online = opts.online ?? true;
   const captures: Array<{ options: CaptureOptions; start: ReturnType<typeof vi.fn>; rebase: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; ping: ReturnType<typeof vi.fn> }> = [];
   const speeches: FakeSpeech[] = [];
@@ -98,6 +99,10 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     online: { isOnline: () => online, subscribe: (l) => { onlineListeners.push(l); return () => undefined; } },
     wakeLock: { acquire: vi.fn(async () => undefined), release: vi.fn(async () => undefined) },
     queryMicPermission: async () => opts.permission ?? "granted",
+    watchMicPermission: (l) => {
+      permissionListeners.add(l);
+      return () => permissionListeners.delete(l);
+    },
     requestMic: vi.fn(async () => stream),
     prepareAudio: vi.fn(() => prepared),
     randomId: () => `id-${++n}`,
@@ -112,6 +117,8 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     controller, repo, deps, timers, stream, prepared, speechOptions,
     fire: (ms?: number) => { for (const t of timers.filter((x) => !x.cancelled && (ms === undefined || x.ms === ms))) { t.cancelled = true; t.fn(); } }, captures, speeches, announce, vibrate, tickers, analyseCalls, learnCalls,
     setNow: (v: number) => (nowMs = v),
+    permissionChanged: (p: MicPermission) => permissionListeners.forEach((l) => l(p)),
+    permissionListeners,
     setOnline: (v: boolean) => { online = v; if (v) onlineListeners.forEach((l) => l()); },
     status: () => controller.getState().status,
     waitStatus: (s: string) => until(() => expect(controller.getState().status).toBe(s)),
@@ -182,6 +189,37 @@ describe("session engine", () => {
     h.controller.dispatch({ type: "PRIME_CONTINUE" });
     await h.waitStatus("listening");
     expect(h.captures).toHaveLength(1);
+  });
+
+  it("the sound check allowing the microphone: the next Start skips the microphone screen", async () => {
+    h = setup({ permission: "prompt" });
+    await h.controller.ready;
+    h.controller.micAllowed();
+    h.controller.start();
+    expect(h.status()).toBe("listening");
+    expect(h.captures).toHaveLength(1);
+  });
+
+  it("follows the browser's permission after load: allowed later skips the screen, taken away shows how to allow it", async () => {
+    h = setup({ permission: "prompt" });
+    await h.controller.ready;
+    h.permissionChanged("granted");
+    h.controller.start();
+    expect(h.status()).toBe("listening");
+    h.controller.dispose();
+
+    h = setup({ permission: "granted" });
+    await h.controller.ready;
+    h.permissionChanged("denied");
+    h.controller.start();
+    expect(h.status()).toBe("priming");
+    expect(h.controller.getState().permission).toBe("denied");
+    expect(h.captures).toHaveLength(0);
+    // An "unknown" from a confused browser changes nothing.
+    h.permissionChanged("unknown");
+    expect(h.controller.getState().permission).toBe("denied");
+    h.controller.dispose();
+    expect(h.permissionListeners.size).toBe(0);
   });
 
   it("denied mic in priming shows the denied state", async () => {

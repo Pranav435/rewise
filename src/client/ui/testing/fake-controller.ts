@@ -32,6 +32,7 @@ export interface FakeController extends SessionController {
     start: number;
     stop: number;
     resume: number;
+    micAllowed: number;
     retryAnalysis: number;
     openSampleReport: number;
     finishOrphan: number;
@@ -132,6 +133,7 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
       start: 0,
       stop: 0,
       resume: 0,
+      micAllowed: 0,
       retryAnalysis: 0,
       openSampleReport: 0,
       finishOrphan: 0,
@@ -274,6 +276,9 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
     },
     resume() {
       c.calls.resume++;
+    },
+    micAllowed() {
+      c.calls.micAllowed++;
     },
     retryAnalysis() {
       c.calls.retryAnalysis++;
