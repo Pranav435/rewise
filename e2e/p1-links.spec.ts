@@ -2,7 +2,7 @@ import { expect, ONE_BROWSER, test } from "./helpers/test";
 import type { Page } from "@playwright/test";
 import { G11_LAST_LINE, onboard, openNotes, peekUntil, startSession, stopSession } from "./helpers/steps";
 
-const linkInput = (page: Page) => page.getByLabel("or paste a link (web page or YouTube)");
+const linkInput = (page: Page) => page.getByLabel("or paste a link to a web page");
 
 test("P1 links: a pasted link becomes ready notes and reaches /api/analyse as kind link", ONE_BROWSER, async ({ page }) => {
   await onboard(page, "/?fixture=g11-elodea-material&speech=fast");

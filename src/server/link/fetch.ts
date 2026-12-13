@@ -23,7 +23,7 @@ export const refused = (): LinkError => new LinkError(400, "bad_request", LINK_R
 export const unreachable = (): LinkError =>
   new LinkError(502, "upstream_unavailable", "Rewise couldn't load that link. Try again in a moment.", true);
 export const noCaptions = (): LinkError =>
-  new LinkError(415, "unsupported_media", "This video has no captions Rewise can read.");
+  new LinkError(415, "unsupported_media", "Rewise couldn't read this video's captions. Add a photo or PDF of your notes instead.");
 /** The site answered, and said no: trying again will not help, so the message says what will. */
 export const blocked = (): LinkError =>
   new LinkError(502, "upstream_unavailable", "That site doesn't let Rewise read it. Add a photo or PDF of your notes instead.");

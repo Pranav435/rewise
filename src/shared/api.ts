@@ -95,7 +95,7 @@ export type MaterialResponse = z.infer<typeof MaterialResponseSchema>;
  * JSON `{ url, sessionId, level }`. The server fetches the URL itself and digests it like a file:
  * - YouTube (youtube.com/watch, youtu.be, youtube.com/shorts): the video's caption track (English first,
  *   then Hindi, then any other language; auto-generated allowed) becomes the text; no captions → 415 unsupported_media
- *   "This video has no captions Rewise can read."
+ *   "Rewise couldn't read this video's captions. Add a photo or PDF of your notes instead."
  * - Any other http(s) URL: text/html or text/plain only, ≤ LINK_MAX_BYTES, readable text extracted
  *   (scripts, styles, nav, footer removed), capped at LINK_MAX_TEXT_CHARS.
  * Safety: http/https only; no credentials in the URL; hosts that are localhost, *.local, *.internal,

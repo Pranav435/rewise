@@ -312,8 +312,18 @@ describe("YouTube", () => {
     await expect(readLink(yt, { fetch: make(), signal: signal() })).rejects.toMatchObject({
       status: 415,
       code: "unsupported_media",
-      message: "This video has no captions Rewise can read.",
+      message: "Rewise couldn't read this video's captions. Add a photo or PDF of your notes instead.",
     });
+  });
+
+  it("YouTube refusing the watch page (a server is throttled) says what to do instead, not \"try again\"", async () => {
+    for (const status of [403, 429, 503]) {
+      await expect(readLink(yt, { fetch: async () => new Response("no", { status }), signal: signal() })).rejects.toMatchObject({
+        status: 415,
+        message: "Rewise couldn't read this video's captions. Add a photo or PDF of your notes instead.",
+        retryable: false,
+      });
+    }
   });
 
   it("never fetches a caption URL on another host", async () => {

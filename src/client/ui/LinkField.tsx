@@ -2,7 +2,11 @@ import { useId, useState } from "react";
 import { isPlausibleLink } from "../api";
 import { useSessionController } from "../session/context";
 
-/** `retry` (after a failed link) relabels the button "Try another link". "Or paste a link (web page or YouTube)": a labelled URL field plus an Add link button. */
+/**
+ * `retry` (after a failed link) relabels the button "Try another link". "Or paste a link to a web page": a labelled URL
+ * field plus an Add link button. YouTube is not offered: its captions could not be read (2026-12-13, not from this Mac
+ * nor from the Worker), so the screen does not promise it.
+ */
 export function LinkField({ disabled = false, retry = false }: { disabled?: boolean; retry?: boolean }) {
   const controller = useSessionController();
   const id = useId();
@@ -24,7 +28,7 @@ export function LinkField({ disabled = false, retry = false }: { disabled?: bool
   return (
     <form className="link-field" onSubmit={submit} noValidate>
       <label htmlFor={`${id}-url`} className="link-field__label">
-        or paste a link (web page or YouTube)
+        or paste a link to a web page
       </label>
       <div className="link-field__row">
         <input

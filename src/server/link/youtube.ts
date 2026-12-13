@@ -1,7 +1,8 @@
 /**
  * YouTube captions: watch page -> ytInitialPlayerResponse -> caption track -> text.
  * Unofficial and fragile by nature; anything unexpected (consent page, bot check, no tracks,
- * empty caption body) is reported as "no captions Rewise can read".
+ * empty caption body, the watch page refused) is reported as "couldn't read this video's captions". The screen no
+ * longer offers YouTube: on 2026-12-13 no video's captions could be read, not even a captioned one.
  */
 import { LINK_MAX_BYTES, LINK_MAX_TEXT_CHARS } from "@shared/material";
 import { fetchGuarded, LinkError, noCaptions, type LinkFetchDeps } from "./fetch";
@@ -139,10 +140,18 @@ export interface YoutubeResult {
 
 export async function readYoutube(id: string, deps: LinkFetchDeps): Promise<YoutubeResult> {
   const page = parseSafeUrl(`https://www.youtube.com/watch?v=${id}&hl=en`)!;
-  const watch = await fetchGuarded(page, {
-    ...deps,
-    headers: { ...deps.headers, cookie: "CONSENT=YES+1; SOCS=CAI" },
-  });
+  let watch;
+  try {
+    watch = await fetchGuarded(page, {
+      ...deps,
+      headers: { ...deps.headers, cookie: "CONSENT=YES+1; SOCS=CAI" },
+    });
+  } catch (e) {
+    // YouTube refusing or throttling a server (it answered the Worker so, 2026-12-13) will not pass on a retry: say
+    // what to do instead rather than "try again in a moment".
+    if (e instanceof LinkError && e.code === "upstream_unavailable" && !deps.signal.aborted) throw noCaptions();
+    throw e;
+  }
   if (!YT_HOSTS.has(watch.url.hostname)) throw noCaptions(); // redirected to a consent page
   const html = new TextDecoder().decode(watch.bytes);
   const player = extractPlayerResponse(html);

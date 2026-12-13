@@ -125,7 +125,7 @@ export function NotesPanel({ mode, canAdd = true }: Props) {
             <p className="empty__title">No notes yet</p>
             <p className="small muted">
               {mode === "home"
-                ? "Snap a notebook page, add a chapter PDF, or paste a web page or YouTube link."
+                ? "Snap a notebook page, add a chapter PDF, or paste a link to a web page."
                 : "This report was made from what you said alone."}
             </p>
           </div>
