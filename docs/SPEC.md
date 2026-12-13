@@ -165,7 +165,7 @@ AudioContext → `addModule` → `getUserMedia({echoCancellation, noiseSuppressi
 Talk it through shows **No internet** (worded for a paused conversation while paused) and **Reconnecting…** (the recogniser down 3 s) the same way, as plain text in the sheet.
 
 ### Limits (server)
-Max session 30 min (`MAX_SESSION_MS = 1_800_000`), transcript max 12 000 words. Talk it through: a turn ≤ 2,000 characters, 24 turns a request, 30 tutor turns a minute per IP. Material: up to 8 notes per session; PDF ≤ 25 MB and ≤ 150 pages (read in parts of 80,000 characters, at most 8); images downscaled client-side to ≤ 2000 px long edge, JPEG, ≤ 4 MB. No rate limits (decision 19). No transcript text in logs.
+Max session 30 min (`MAX_SESSION_MS = 1_800_000`), transcript max 12 000 words. Talk it through: a turn ≤ 2,000 characters, 24 turns a request, 30 tutor turns a minute per IP. Material: up to 8 notes per session; PDF ≤ 25 MB and ≤ 150 pages (read in parts of 24,000 characters, about 6 pages, at most 32; it keeps 80 facts up to about 20 pages, then one per 1,000 characters up to 160, each part asked for its share; every topic keeps a fair share, and so does every note of a session's 160); images downscaled client-side to ≤ 2000 px long edge, JPEG, ≤ 4 MB. No rate limits (decision 19). No transcript text in logs.
 
 ## 5. Golden evals
 `evals/golden/*.json` (authored by the orchestrator only). Runner: `npm run eval` (Workers AI over REST with the wrangler login or `CLOUDFLARE_API_TOKEN`; `--llm fake` for a plumbing check). Scoring in `evals/score.ts`. Thresholds: verdict agreement ≥ 85%, zero false `wrong` on informal-correct traps, every parked doubt found, no false doubts, fixture 1 exact.

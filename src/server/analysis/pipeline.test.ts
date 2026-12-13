@@ -23,6 +23,8 @@ import {
   PDF_PART_CHARS,
   countPdfPages,
   digestMaterial,
+  factsPerPart,
+  pdfFactBudget,
   hasSplitPrefix,
   splitText,
   practiceFeedback,
@@ -1012,9 +1014,10 @@ describe("digestMaterial: a PDF read from its text", () => {
     expect(llm.calls.map((c) => /This is part (\d) of 3 of its text/.exec(c.text)?.[1]).sort()).toEqual(["1", "2", "3"]);
     expect(digest.title).toBe("Part 1");
     expect(digest.topics).toEqual(["Topic 1", "Shared", "Topic 2", "Topic 3"]);
-    expect(digest.facts).toHaveLength(MAX_MATERIAL_FACTS);
+    const budget = pdfFactBudget(text.length);
+    expect(digest.facts).toHaveLength(budget);
     for (const part of [1, 2, 3]) {
-      expect(digest.facts.filter((f) => f.text.startsWith(`part ${part} `)).length).toBeGreaterThanOrEqual(Math.floor(MAX_MATERIAL_FACTS / 3));
+      expect(digest.facts.filter((f) => f.text.startsWith(`part ${part} `)).length).toBeGreaterThanOrEqual(Math.floor(budget / 3));
     }
     expect(new Set(digest.facts.map((f) => f.id)).size).toBe(digest.facts.length);
   });
@@ -1030,11 +1033,10 @@ describe("digestMaterial: a PDF read from its text", () => {
     });
     const digest = await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => text });
     const count = (t: string) => digest.facts.filter((f) => f.topicHint === t).length;
-    expect(digest.facts).toHaveLength(MAX_MATERIAL_FACTS);
-    expect(count("Respiration")).toBe(25);
-    expect(count("1857")).toBe(19);
-    expect(count("Photosynthesis")).toBe(36);
-    expect(count("Aftermath")).toBe(80);
+    // About 12 pages keep 80 facts, 40 a part; part 1's go to its three sections in turn.
+    expect(digest.facts).toHaveLength(80);
+    expect([count("Photosynthesis"), count("Respiration"), count("1857")]).toEqual([14, 13, 13]);
+    expect(count("Aftermath")).toBe(40);
   });
 
   it("a photo's facts are kept the same way: every topic, at most 80", async () => {
@@ -1044,6 +1046,26 @@ describe("digestMaterial: a PDF read from its text", () => {
     expect(digest.facts).toHaveLength(80);
     expect(digest.facts.map((f) => f.text)).toContain("the last topic's fact");
     expect(digest.facts.map((f) => f.id)).toEqual(Array.from({ length: 80 }, (_, i) => `f${i + 1}`));
+  });
+
+  it("a PDF keeps as many facts as before, whatever its parts; each part is asked for its share, not 80", async () => {
+    expect([10_000, 80_000, 120_000, 153_429, 600_000].map(pdfFactBudget)).toEqual([80, 80, 120, 154, MAX_MATERIAL_FACTS]);
+    expect(factsPerPart(20_000, 1)).toBe(80);
+    expect(factsPerPart(48_000, 2)).toBe(40);
+    expect(factsPerPart(153_429, 7)).toBe(22);
+    expect(factsPerPart(600_000, 32)).toBe(10);
+    const text = Array.from({ length: 3 }, (_, i) => `Chapter ${i + 1}\n\n${"word ".repeat(PDF_PART_CHARS / 5 - 10)}`).join("\n\n");
+    const systems: string[] = [];
+    const llm = scriptedLlm((req) => {
+      systems.push(req.system);
+      return { title: "T", topics: [], facts: facts(1, 1) };
+    });
+    await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => text });
+    expect(systems).toHaveLength(3);
+    for (const system of systems) expect(system).toContain(`in English, up to ${factsPerPart(text.length, 3)}.`);
+    expect(factsPerPart(text.length, 3)).toBe(Math.ceil(80 / 3));
+    await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => "Light travels straight." });
+    expect(systems[3]).toContain("in English, up to 80.");
   });
 
   it(`reads at most ${MAX_PDF_PARTS} parts`, async () => {

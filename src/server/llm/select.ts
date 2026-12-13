@@ -40,7 +40,7 @@ export async function pdfBytesToMarkdown(ai: AiBinding, bytes: Uint8Array<ArrayB
 
 /**
  * Notes' text sent to the model in one call: about 20 pages of dense notes. Only a PDF sent as a document block (mock
- * builds and tests) is held to it; uploaded notes are read in parts of this size (PDF_PART_CHARS in pipeline.ts).
+ * builds and tests) is held to it; uploaded notes are read in smaller parts (PDF_PART_CHARS in pipeline.ts).
  */
 export const MAX_NOTES_PDF_CHARS = 80_000;
 

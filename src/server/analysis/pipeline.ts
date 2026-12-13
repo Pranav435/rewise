@@ -755,16 +755,37 @@ export function countPdfPages(bytes: Uint8Array): number | null {
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
 /**
- * A PDF's text read in one model call: what one call has always read (MAX_NOTES_PDF_CHARS in src/server/llm/select.ts,
- * about 20 pages of dense notes). A longer PDF is read in parts of this size.
+ * A PDF's text read in one model call, about 6 pages of dense notes; a longer PDF is read in parts of this size. Given
+ * 20 pages (80,000 characters, until 2026-12-13) a model lists the facts of the first ones and skims the rest: on a
+ * 43-page PDF Workers AI's gpt-oss-120b gave part 1's photosynthesis 11 facts and its respiration and 1857 pages none,
+ * covered about 7 pages of a 10-page part, and all of a 6-page one (26 respiration facts, 4 on 1857). Smaller parts
+ * also keep the Mac Studio's model, which answers one call at a time, from leaving the third part waiting past its
+ * 120 s limit.
  */
-export const PDF_PART_CHARS = 80_000;
-/** The most parts a PDF is read in (MAX_PDF_PAGES of dense text); text past them is left out. */
-export const MAX_PDF_PARTS = 8;
+export const PDF_PART_CHARS = 24_000;
+/** The most parts a PDF is read in: 640,000 characters, MAX_PDF_PAGES of dense text. Text past them is left out. */
+export const MAX_PDF_PARTS = 32;
 /** Parts read at once: a long PDF should not hold every lane of the model. */
 const PDF_PART_CONCURRENCY = 3;
 /** Facts kept from one model call, as its prompt asks (it often lists more): a fair share of each topic it gives. */
 const FACTS_PER_CALL = 80;
+
+/**
+ * Facts kept from a PDF: what one call has always kept (FACTS_PER_CALL) up to 80,000 characters (about 20 pages), then
+ * one per 1,000 characters, up to MAX_MATERIAL_FACTS. Reading in smaller parts does not change how many there are:
+ * every report pass reads them all.
+ */
+export function pdfFactBudget(chars: number): number {
+  return Math.min(MAX_MATERIAL_FACTS, Math.max(FACTS_PER_CALL, Math.ceil(chars / 1000)));
+}
+
+/**
+ * Facts each of a PDF's parts is asked for: its share of the budget, at least 10. Asking every part for 80 would have
+ * the Studio's model, which writes about 3 facts a second, write several times what is kept.
+ */
+export function factsPerPart(chars: number, parts: number): number {
+  return parts <= 1 ? FACTS_PER_CALL : Math.min(FACTS_PER_CALL, Math.max(10, Math.ceil(pdfFactBudget(chars) / parts)));
+}
 
 /**
  * `text` in pieces of at most `size` characters, each cut at a paragraph break, else a line break, a sentence end or
@@ -829,7 +850,7 @@ async function digestPdfText(
       level,
       fileName: file.fileName,
       kind: "pdf",
-      ...(parts.length > 1 ? { part: { index: i + 1, count: parts.length } } : {}),
+      ...(parts.length > 1 ? { part: { index: i + 1, count: parts.length }, maxFacts: factsPerPart(text.length, parts.length) } : {}),
     });
     const out = await structured(
       deps,
@@ -856,7 +877,7 @@ async function digestPdfText(
   if (read.length === 0) throw firstError ?? new LlmError("could not read the PDF", false);
   const facts = shareFacts(
     read.map((o) => cleanFacts(o.facts)),
-    MAX_MATERIAL_FACTS,
+    pdfFactBudget(text.length),
   ).map((f, i) => ({ id: `f${i + 1}`, ...f }));
   const counted = countPdfPages(file.bytes);
   if (counted === null) deps.log?.("page_count_unknown", { bytes: file.bytes.length });
