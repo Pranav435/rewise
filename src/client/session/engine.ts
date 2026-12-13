@@ -42,7 +42,7 @@ import { toApiError } from "../api/errors";
 import { normaliseLinkInput } from "../api/link";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import type { WakeLockController } from "../capture/wake-lock";
-import { NO_VOICE_ANNOUNCEMENT, sessionReducer } from "./reducer";
+import { analysingNow, NO_VOICE_ANNOUNCEMENT, sessionReducer } from "./reducer";
 import { SAMPLE_RECAP_SPEECH_FILE, sampleResourceFile } from "./sample-resources";
 import { splitParagraphs } from "../audio/recap-player";
 import { createMemoryEngine } from "./memory";
@@ -419,8 +419,9 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const prev = state;
     const result = sessionReducer(state, event);
     state = result.state;
-    if (event.type === "REANALYSE" && prev.status === "report" && state.status === "analysing" && state.sessionId) {
-      // Saved as pending first, so a CLOSE during the re-check leaves it to processPending.
+    if (event.type === "REANALYSE" && prev.recheck !== "checking" && analysingNow(state) && state.sessionId) {
+      // Saved as pending first, so a CLOSE during the re-check (or the app closing) leaves it to processPending. The
+      // library shows a pending session that has a report as updating, and still opens that report meanwhile.
       const id = state.sessionId;
       write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
     }
@@ -596,6 +597,12 @@ export function createSessionController(deps: EngineDeps): EngineController {
       case "persistAnalysisPending": {
         const id = state.sessionId;
         if (id) write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
+        return;
+      }
+      case "keepEarlierReport": {
+        // Its saved report is the one still on screen: the session is analysed again, not left waiting to update.
+        const id = state.sessionId;
+        if (id) write(() => deps.repo.updateSession(id, { status: "analysed" }), true);
         return;
       }
       case "requestAnalysis":
@@ -938,7 +945,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     } catch (e) {
       if (e instanceof IdleTimeout) {
         abort.abort();
-        if (state.sessionId === sessionId && state.status === "analysing") {
+        if (state.sessionId === sessionId && analysingNow(state)) {
           dispatch({
             type: "ANALYSIS_FAILED",
             error: { error: "upstream_unavailable", message: "The report is taking too long. Try again.", retryable: true },
@@ -946,7 +953,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
         }
         return;
       }
-      if (abort.signal.aborted || state.sessionId !== sessionId || state.status !== "analysing") return;
+      if (abort.signal.aborted || state.sessionId !== sessionId || !analysingNow(state)) return;
       dispatch({ type: "ANALYSIS_FAILED", error: toApiError(e) });
     }
   }
@@ -988,7 +995,8 @@ export function createSessionController(deps: EngineDeps): EngineController {
   async function processPending(): Promise<void> {
     await writeChain;
     const pending = await deps.repo.listPendingAnalysis().catch(() => [] as SessionRecord[]);
-    const onScreen = state.status === "analysing" || state.status === "failed" || state.status === "stopping" ? state.sessionId : null;
+    const onScreen =
+      analysingNow(state) || state.status === "failed" || state.status === "stopping" ? state.sessionId : null;
     for (const record of pending) {
       if (record.id === onScreen) continue;
       if (!deps.online.isOnline()) return;
@@ -998,7 +1006,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
   }
 
   function onBackOnline(): void {
-    if (state.status === "failed") dispatch({ type: "ONLINE" });
+    if (state.status === "failed" || state.recheck === "failed") dispatch({ type: "ONLINE" });
     void fetchConfig();
     void processPending();
   }

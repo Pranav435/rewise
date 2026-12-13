@@ -35,6 +35,25 @@ describe("report", () => {
     expect(c.calls.dispatch).toContainEqual({ type: "REANALYSE" });
   });
 
+  test("checking a report again keeps it on screen; if that fails it says so, keeps it, and Try again checks again", async () => {
+    const user = userEvent.setup();
+    const checking = createFakeController({ status: "report", report: fixture, sessionId: fixture.sessionId, recheck: "checking" });
+    const view = setup(checking);
+    await screen.findByRole("meter");
+    expect(screen.getByRole("heading", { level: 2, name: "Photosynthesis" })).toBeInTheDocument();
+    expect(screen.getByText(/Checking your report again. This one stays here/)).toBeInTheDocument();
+    expect(screen.queryByText("Preparing your report")).toBeNull();
+    view.unmount();
+
+    const { c } = setup(createFakeController({ status: "report", report: fixture, sessionId: fixture.sessionId, recheck: "failed" }));
+    await screen.findByRole("meter");
+    expect(screen.getByRole("heading", { level: 2, name: "Photosynthesis" })).toBeInTheDocument();
+    const note = screen.getByRole("region", { name: "Couldn't update your report" });
+    expect(note).toHaveTextContent("This is your report from before.");
+    await user.click(within(note).getByRole("button", { name: "Try again" }));
+    expect(c.calls.dispatch).toContainEqual({ type: "REANALYSE" });
+  });
+
   test("a report with every topic checked has no such note", async () => {
     setup(createFakeController({ status: "report", report: fixture, sessionId: fixture.sessionId }));
     await screen.findByRole("meter");

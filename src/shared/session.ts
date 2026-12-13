@@ -44,8 +44,15 @@
  *               (network off at Stop, timeout, 5xx; the session and its segments are already saved)
  * failed      RETRY → analysing; partial cleared; effects: requestAnalysis
  * failed      ONLINE → same as RETRY when error.retryable
- * report      REANALYSE → analysing; report cleared, partial cleared; effects: requestAnalysis
- *               (used after material is attached from the report screen)
+ * report      REANALYSE → report; the report stays on screen while it is checked again, recheck = "checking",
+ *               partial cleared; effects: requestAnalysis (after notes are added on the report, or Check again on
+ *               topics it could not finish; owner, 2026-12-13: the report must never vanish while that happens)
+ * report      REPORT_EVENT while recheck = "checking": outline/topic/doubt update partial (not shown);
+ *               "done" → the new report replaces the old, recheck cleared; effects: persistReport,
+ *               announce("Your report is updated.")
+ *               "error", or ANALYSIS_FAILED → recheck = "failed", error set, the old report kept;
+ *               effects: keepEarlierReport, announce(...)
+ * report      ONLINE while recheck = "failed" and error.retryable → checks again, as REANALYSE
  * report|failed|analysing CLOSE → idle (fresh context). From analysing, the session is already saved as
  *               pending-analysis; the engine aborts the on-screen stream and its pending queue finishes it.
  * idle        RECOVER_ORPHAN{session, segments, gaps, nowMs} → analysing with that session's data;
@@ -115,6 +122,11 @@ export interface SessionState {
   partial: PartialReport | null;
   report: Report | null;
   error: ApiError | null;
+  /**
+   * The report on screen being checked again (notes added to it, or Check again): it stays shown meanwhile. "failed"
+   * when that did not work: the report shown is still the earlier one. Null otherwise.
+   */
+  recheck: "checking" | "failed" | null;
 }
 
 export const INITIAL_SESSION_STATE: SessionState = {
@@ -134,6 +146,7 @@ export const INITIAL_SESSION_STATE: SessionState = {
   partial: null,
   report: null,
   error: null,
+  recheck: null,
 };
 
 export type SessionEvent =
@@ -184,6 +197,8 @@ export type SessionEffect =
   | { type: "persistSessionEnded" }
   | { type: "persistReport"; report: Report }
   | { type: "persistAnalysisPending" }
+  /** Checking a report again failed: its saved session goes back to the report it already had. */
+  | { type: "keepEarlierReport" }
   | { type: "requestAnalysis" }
   | { type: "acknowledgeDoubt" }
   /** Ping, buzz and let go of the microphone, then say so: listening paused because nothing was heard. */

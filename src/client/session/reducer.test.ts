@@ -263,10 +263,55 @@ describe("failed and report", () => {
     expect(stay.effects).toEqual([]);
   });
 
-  it("REANALYSE clears report and partial and requests analysis", () => {
-    const r = step(run(analysing(), { type: "REPORT_EVENT", event: { type: "done", report } }), { type: "REANALYSE" });
-    expect(r.state).toMatchObject({ status: "analysing", report: null, partial: null });
-    expect(r.effects).toEqual([{ type: "requestAnalysis" }]);
+  describe("checking a report again (notes added on it, or Check again)", () => {
+    const onReport = () => run(analysing(), { type: "REPORT_EVENT", event: { type: "done", report } });
+    const checking = () => run(onReport(), { type: "REANALYSE" });
+    const newer: Report = { ...report, durationMs: 9000 };
+
+    it("REANALYSE keeps the report on screen while it is checked again", () => {
+      const r = step(onReport(), { type: "REANALYSE" });
+      expect(r.state).toMatchObject({ status: "report", report, recheck: "checking", partial: null, error: null });
+      expect(r.effects).toEqual([{ type: "requestAnalysis" }]);
+    });
+
+    it("the new report's partial events change nothing on screen; done replaces the report and says so", () => {
+      const mid = run(checking(), { type: "REPORT_EVENT", event: { type: "outline", topics: [{ id: "t1", title: "T" }], doubts: [] } });
+      expect(mid).toMatchObject({ status: "report", report, recheck: "checking" });
+      const r = step(mid, { type: "REPORT_EVENT", event: { type: "done", report: newer } });
+      expect(r.state).toMatchObject({ status: "report", report: newer, recheck: null, partial: null });
+      expect(r.effects).toEqual([
+        { type: "persistReport", report: newer },
+        { type: "announce", message: "Your report is updated." },
+      ]);
+    });
+
+    it.each([
+      ["a report stream error", { type: "REPORT_EVENT", event: { type: "error", error: fatal } }],
+      ["a failed request", { type: "ANALYSIS_FAILED", error: fatal }],
+    ] as const)("%s keeps the earlier report on screen and saved, and says it couldn't update it", (_, event) => {
+      const r = step(checking(), event);
+      expect(r.state).toMatchObject({ status: "report", report, recheck: "failed", error: fatal });
+      expect(types(r.effects)).toEqual(["keepEarlierReport", "announce"]);
+      expect(r.effects[1]).toEqual({ type: "announce", message: "Couldn't update your report. Your earlier report is still here." });
+    });
+
+    it("Try again checks it again; a second REANALYSE while checking is ignored", () => {
+      const failedOnce = run(checking(), { type: "ANALYSIS_FAILED", error: fatal });
+      expect(step(failedOnce, { type: "REANALYSE" }).state).toMatchObject({ report, recheck: "checking", error: null });
+      expect(step(checking(), { type: "REANALYSE" }).effects).toEqual([]);
+    });
+
+    it("back online retries a check that failed for being offline, not one that failed for good", () => {
+      const offline = run(checking(), { type: "ANALYSIS_FAILED", error: retryable });
+      const back = step(offline, { type: "ONLINE" });
+      expect(back.state).toMatchObject({ status: "report", report, recheck: "checking" });
+      expect(back.effects).toEqual([{ type: "requestAnalysis" }]);
+      expect(step(run(checking(), { type: "ANALYSIS_FAILED", error: fatal }), { type: "ONLINE" }).effects).toEqual([]);
+    });
+
+    it("closing while it is checked again leaves no trace of the check", () => {
+      expect(step(checking(), { type: "CLOSE" }).state).toEqual(INITIAL_SESSION_STATE);
+    });
   });
 
   it("CLOSE from report or failed resets to the initial state", () => {
