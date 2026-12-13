@@ -1034,7 +1034,14 @@ div.session-row__main { flex-direction: column; justify-content: flex-start; gap
 .stat__value { margin: 0; font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
 
 /* Pick up where you left off: the latest session and what its report says to go over, marked as the report marks. */
-.pickup { gap: var(--space-3); }
+.pickup { gap: var(--space-3); position: relative; }
+/* The whole card is the button's tap area: a tap anywhere on it opens the report. */
+.pickup__open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-xl); }
+/* Pressed, the card gives (as the sample card does), not the button: a transform on the button would hold its tap
+   area to the button's own box mid-press, and the release would land outside it. */
+.pickup__open:active { transform: none; }
+.pickup:has(.pickup__open:active) { transform: scale(0.99); }
+@media (hover: hover) { .pickup:has(.pickup__open:hover) { box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line-strong); } }
 .pickup__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
 .pickup__kicker { font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); }
 .pickup__when { font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }

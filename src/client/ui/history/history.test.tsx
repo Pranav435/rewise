@@ -168,6 +168,9 @@ describe("Your sessions: where the app opens", () => {
     expect(items.length).toBeGreaterThan(0);
     expect(items.length).toBeLessThanOrEqual(3);
     expect(items[0]).toHaveTextContent(/^(Missed|Wrong): /);
+    // The whole card is the button's tap area; it is still the one button.
+    expect(within(card).getAllByRole("button")).toHaveLength(1);
+    expect(within(card).getByRole("button", { name: "Open the report" })).toHaveClass("pickup__open");
     await user.click(within(card).getByRole("button", { name: "Open the report" }));
     await waitFor(() => expect(c.calls.dispatch[0]).toMatchObject({ type: "OPEN_REPORT", report: { sessionId: fixture.sessionId } }));
   });

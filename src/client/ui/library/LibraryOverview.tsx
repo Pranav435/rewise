@@ -110,7 +110,9 @@ export function PickUp({
         ))}
       </ul>
       <div className="row">
-        <button type="button" className="btn btn--outline" onClick={onOpen}>
+        {/* Its tap area covers the whole card (owner, 2026-12-13): a tap anywhere on it opens the report, and it is
+            still one button for a keyboard or screen reader. */}
+        <button type="button" className="btn btn--outline pickup__open" onClick={onOpen}>
           Open the report
         </button>
       </div>
