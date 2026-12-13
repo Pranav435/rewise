@@ -22,14 +22,18 @@ import {
 import { extractReadableText } from "../link/html";
 import type { AccountStore } from "../accounts/store";
 import { mockSyllabus } from "./fixtures";
+import { bundledSyllabus } from "./bundled";
 import { sourcesFor, type SyllabusSourceEntry } from "./sources";
 
 export const SYLLABUS_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const CACHE_VERSION = "v1";
 const DOWNLOAD_TIMEOUT_MS = 20_000;
 const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
-/** Text sent to the model per subject document; syllabus PDFs that cover two classes fit comfortably. */
-const MAX_DOCUMENT_CHARS = 48_000;
+/**
+ * Text sent to the model per subject document. CBSE's 2026-27 Class 9 documents are competency tables of 38,000 to
+ * 59,000 characters: at 48,000 the last chapters (Science's "Sound") were cut off.
+ */
+const MAX_DOCUMENT_CHARS = 80_000;
 // Up to 12 documents per class (CBSE Classes 11-12); Workers allow six open connections per request.
 const SUBJECT_CONCURRENCY = 4;
 
@@ -64,6 +68,8 @@ export interface SyllabusDeps {
   pdfToText?: (bytes: Uint8Array) => Promise<string>;
   log: (event: string, data: Record<string, number | string | boolean>) => void;
   now: () => number;
+  /** The copies shipped with the Worker (bundled.ts). Default: bundledSyllabus; none in the scripts that make them. */
+  bundled?: (board: BoardId, level: Level) => Syllabus | null;
 }
 
 export const syllabusKey = (board: BoardId, level: Level): string => `${board}:${level}:${CACHE_VERSION}`;
@@ -102,6 +108,9 @@ export async function getSyllabus(
   } catch {
     deps.log("syllabus.cache_failed", { board });
   }
+  // Nothing fresh cached: the copy shipped with the Worker, for the boards and classes that have one (bundled.ts).
+  const bundled = (deps.bundled ?? bundledSyllabus)(board, level);
+  if (bundled) return { status: "ready", syllabus: bundled };
   const fallback: SyllabusResponse = stale ? { status: "ready", syllabus: stale } : { status: "unavailable" };
   if (read === "cache-only") return fallback;
 

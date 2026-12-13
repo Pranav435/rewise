@@ -413,9 +413,9 @@ export default function HomeScreen() {
 /** Where a session's results are kept: this phone (no accounts wired), the student's account, or nowhere (guest). */
 type Kept = "phone" | "account" | "nothing";
 const KEPT_TEXT: Record<Kept, string> = {
-  phone: "transcripts, reports and what Rewise learns about you stay on this phone.",
-  account: "transcripts stay on this phone; your reports and what Rewise learns about you are saved to your account.",
-  nothing: "without an account nothing is kept after you close Rewise.",
+  phone: "the transcript is kept only on this phone, with your reports and what Rewise learns about you.",
+  account: "the transcript is kept only on this phone; your reports and what Rewise learns about you are saved to your account.",
+  nothing: "without an account nothing is kept: it's cleared the next time you open Rewise.",
 };
 
 function PrivacyNote({ onDismiss, kept }: { onDismiss: () => void; kept: Kept }) {
@@ -423,7 +423,7 @@ function PrivacyNote({ onDismiss, kept }: { onDismiss: () => void; kept: Kept })
     <section className="card card--note" aria-label="Privacy">
       <p className="small">
         Rewise listens only while a session is running. Your voice goes to a speech service to become text and is not
-        kept; {KEPT_TEXT[kept]}
+        kept. Your words go to Rewise's AI to be checked, and {KEPT_TEXT[kept]}
       </p>
       <div className="row">
         <button type="button" className="btn btn--outline" onClick={onDismiss}>

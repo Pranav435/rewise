@@ -28,7 +28,7 @@ describe("report", () => {
     const { c } = setup(createFakeController({ status: "report", report: partial, sessionId: partial.sessionId }));
     await screen.findByRole("meter");
     const note = screen.getByRole("region", { name: "Not checked yet" });
-    expect(note).toHaveTextContent("Rewise ran out of time before checking this topic: Respiration.");
+    expect(note).toHaveTextContent("Rewise couldn't finish checking this topic: Respiration.");
     // What was checked is all there.
     expect(screen.getByRole("heading", { level: 2, name: "Photosynthesis" })).toBeInTheDocument();
     await user.click(within(note).getByRole("button", { name: "Check again" }));

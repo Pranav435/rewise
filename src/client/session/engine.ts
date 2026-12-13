@@ -103,6 +103,11 @@ export interface EngineDeps {
    * at launch. Default: the device, keeping history (as before accounts existed).
    */
   account?: { owner: string; keepHistory: boolean };
+  /**
+   * Marks this visit as started and says whether it is a new one: false for a reload of the same tab (pull to
+   * refresh, an update, a discarded tab coming back), whose guest report must not vanish. Absent: every start is new.
+   */
+  startVisit?(): boolean;
   /** A signed-in account's saved reports (src/client/account/api.ts). Absent without an account. */
   remote?: RemoteHistory;
 }
@@ -140,6 +145,14 @@ export type EngineController = SessionController & {
   dispose(): void;
 };
 
+/**
+ * With a live model, learning from a new report waits this long, or until its Talk it through sheet closes: the
+ * learning call (up to 34 s on the Mac Studio) would otherwise start just as the student taps Talk it through, and
+ * queue in front of the opening reply (F3). The report's "What Rewise learned" card shows once it has run. A learning
+ * that never runs (the app closed first) is retried at the next launch (retryPending). Demo mode has no model to
+ * share: it learns at once.
+ */
+export const LEARN_AFTER_REPORT_MS = 90_000;
 const SAMPLE_CHUNK_CHARS = 30;
 /** The resource route's transcript cap (src/server/app.ts MAX_RESOURCE_WORDS). */
 const MAX_RESOURCE_WORDS = 6000;
@@ -393,6 +406,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       // A different report is now on screen: an upload that began elsewhere must not attach to it.
       materialGen++;
       if (material.status === "uploading") setMaterial({ status: "none" });
+      if (event.type === "OPEN_REPORT") void showSavedNotes(event.report.sessionId);
     }
     if (event.type === "CLOSE" && prev.status !== state.status) {
       materialGen++;
@@ -530,7 +544,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       }
       case "persistReport":
         write(() => deps.repo.saveReport(effect.report), true);
-        void memory.learnFrom(effect.report.sessionId);
+        learnLater(effect.report.sessionId);
         void writeChain.then(() => pushReport(effect.report.sessionId));
         return;
       case "persistAnalysisPending": {
@@ -900,7 +914,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           if (event.type === "done") {
             await deps.repo.saveReport(event.report);
             notify(historyListeners);
-            void memory.learnFrom(record.id);
+            learnLater(record.id);
             void pushReport(record.id);
           }
         }
@@ -938,6 +952,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
   function setMaterial(next: MaterialAttachState): void {
     material = next;
     notify(materialListeners);
+  }
+
+  /**
+   * A report opened again shows the notes it was checked against, and its tools and Talk it through use them (C10,
+   * 2026-12-13: a reopened notes-backed report said it was "made from what you said alone").
+   */
+  async function showSavedNotes(sessionId: string): Promise<void> {
+    if (isSampleId(sessionId)) return;
+    const gen = materialGen;
+    const record = await deps.repo.getSession(sessionId).catch(() => null);
+    if (!record?.material || gen !== materialGen || state.sessionId !== sessionId || material.status !== "none") return;
+    setMaterial({ status: "ready", digest: record.material });
   }
 
   /** Shared lifecycle for a file or a link: uploading, then ready or error, then REANALYSE when a report is open. */
@@ -987,14 +1013,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
       memory.load(),
     ]);
     config ??= c ?? deps.configCache.load();
-    if (!keepHistory) await forgetEarlierVisits();
+    // A guest's reports go at the next visit, not at a reload of this one (C7, 2026-12-13: pull to refresh wiped the
+    // report the student had just got).
+    const newVisit = deps.startVisit?.() ?? true;
+    if (!keepHistory && newVisit) await forgetEarlierVisits();
     await rescanOrphans();
     await processPending();
   }
 
   /**
-   * Without an account nothing is kept: reports finished on an earlier visit are removed at launch. Sessions still
-   * recording or waiting for analysis stay, so a crash or an offline stop never loses the session in progress.
+   * Without an account nothing is kept: reports finished on an earlier visit are removed at launch (a reload is the
+   * same visit). Sessions still recording or waiting for analysis stay, so a crash or an offline stop never loses the
+   * session in progress.
    */
   async function forgetEarlierVisits(): Promise<void> {
     try {
@@ -1394,6 +1424,31 @@ export function createSessionController(deps: EngineDeps): EngineController {
     };
   }
 
+  /** Report learnings waiting their turn (LEARN_AFTER_REPORT_MS), by session: each one's canceller. */
+  const learnWaits = new Map<string, () => void>();
+  function learnLater(sessionId: string): void {
+    if (config?.analysis !== "live") {
+      void memory.learnFrom(sessionId);
+      return;
+    }
+    learnWaits.get(sessionId)?.();
+    learnWaits.set(
+      sessionId,
+      deps.clock.after(() => {
+        learnWaits.delete(sessionId);
+        void memory.learnFrom(sessionId);
+      }, LEARN_AFTER_REPORT_MS),
+    );
+  }
+  /** A waiting learning for the session runs now. */
+  function learnNow(sessionId: string): void {
+    const cancel = learnWaits.get(sessionId);
+    if (!cancel) return;
+    cancel();
+    learnWaits.delete(sessionId);
+    void memory.learnFrom(sessionId);
+  }
+
   const talk: SessionController["talk"] = {
     async load(sessionId) {
       if (isSampleId(sessionId)) return null;
@@ -1408,7 +1463,11 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
     turn: talkTurn,
     listen: talkListen,
-    learn: (sessionId) => memory.learnFromTalk(sessionId),
+    learn: (sessionId) => {
+      // The sheet closed: the report's own learning, if it is still waiting, goes first.
+      learnNow(sessionId);
+      return memory.learnFromTalk(sessionId);
+    },
   };
 
   // ------------------------------------------------------------------ controller
@@ -1418,6 +1477,9 @@ export function createSessionController(deps: EngineDeps): EngineController {
     dispose() {
       unsubscribers.forEach((u) => u());
       cancelWatchdog();
+      // Learnings still waiting run at the next launch (retryPending), under whoever is signed in then.
+      learnWaits.forEach((cancel) => cancel());
+      learnWaits.clear();
       const c = capture;
       capture = null;
       void c?.stop().catch(() => undefined);
@@ -1498,11 +1560,13 @@ export function createSessionController(deps: EngineDeps): EngineController {
       },
     },
     history: {
-      // Only the current owner's sessions; without an account, none (nothing is kept).
-      list: async () =>
-        keepHistory
-          ? (await deps.repo.listSessions()).filter((r) => ownedBy(r) && (r.status === "analysed" || r.status === "pending-analysis"))
-          : [],
+      // Only the current owner's sessions. Without an account, this visit's: earlier visits' are removed at launch
+      // (forgetEarlierVisits), waited for here so none shows for a moment, and a reload must not lose the report the
+      // student just got (C7).
+      list: async () => {
+        if (!keepHistory) await ready.catch(() => undefined);
+        return (await deps.repo.listSessions()).filter((r) => ownedBy(r) && (r.status === "analysed" || r.status === "pending-analysis"));
+      },
       getReport: (id) => deps.repo.getReport(id),
       getLatestReport: () => deps.repo.getLatestReport(),
       async delete(id) {

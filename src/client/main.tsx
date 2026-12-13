@@ -4,6 +4,8 @@ import App, { preloadScreens } from "./App";
 import { accountApi } from "./account/api";
 import { pullMemory, syncedMemories } from "./account/memory-sync";
 import { reconcileLibrary, syncedLibrary } from "./account/library-sync";
+import { forgetAccountOnThisPhone } from "./account/local-data";
+import { createIdbRepository } from "./storage/idb";
 import { AccountContext, createAccountStore, ownerFor, readAccountBoot } from "./account/store";
 import { createSessionController } from "./session/engine";
 import { createBrowserDeps, preloadSessionChunks } from "./session/browser-deps";
@@ -35,7 +37,7 @@ if (!root) throw new Error("Missing #root");
 const reactRoot = createRoot(root);
 
 async function boot(): Promise<void> {
-  const accounts = createAccountStore({ api: accountApi });
+  const accounts = createAccountStore({ api: accountApi, forgetLocal: (owner) => forgetAccountOnThisPhone(createIdbRepository(), owner) });
   // Back from Google: the server set the session cookie; find out who signed in before anything else.
   if (accounts.get().signInOutcome === "ok") await accounts.verify();
   if (accounts.get().signInOutcome) history.replaceState(history.state, "", location.pathname);

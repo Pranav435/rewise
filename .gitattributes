@@ -1,0 +1,19 @@
+# Text files are checked out with LF everywhere: fixtures are compared byte for byte, and a Windows checkout with
+# CRLF failed two tests that read them (F14).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.wav binary
+*.ogg binary
+*.mp3 binary
+*.mp4 binary
+*.pdf binary
+*.docx binary
+*.pptx binary
+*.wasm binary
+*.data binary
+*.onnx binary

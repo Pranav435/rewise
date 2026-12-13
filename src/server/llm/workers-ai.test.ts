@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ANALYSIS_MODEL, LOCAL_MODEL, STRUCTURED_SEED, STRUCTURED_TEMPERATURE, VISION_MODEL } from "@shared/config";
-import { LlmError } from "@shared/llm";
+import { LlmError, LlmQuotaError } from "@shared/llm";
 import { toJsonSchema } from "./json-schema";
 import { pdfToMarkdown, resolveLlm } from "./select";
 import {
@@ -196,6 +196,8 @@ describe("workers ai adapter: streamText", () => {
 describe("workers ai transports and errors", () => {
   it("maps Workers AI codes and HTTP statuses", () => {
     expect(workersAiError(4006)).toMatchObject({ message: "Workers AI daily free allocation used up (4006)", retryable: false });
+    expect(workersAiError(4006)).toBeInstanceOf(LlmQuotaError);
+    expect(workersAiError(3040)).not.toBeInstanceOf(LlmQuotaError);
     expect(workersAiError(3040)).toMatchObject({ message: "Workers AI error 3040", retryable: true });
     expect(workersAiError(undefined, 429).retryable).toBe(true);
     expect(workersAiError(undefined, 500).retryable).toBe(true);

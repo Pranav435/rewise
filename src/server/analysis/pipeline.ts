@@ -30,7 +30,7 @@ import type {
 import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS, RECAP_MAX_WORDS, RECAP_MIN_WORDS, REPORT_DEADLINE_MS } from "@shared/config";
 import { FIRST_LEARNED_KINDS, LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
 import type { Level } from "@shared/level";
-import { LlmError, type LlmClient, type LlmContent } from "@shared/llm";
+import { LlmError, LlmQuotaError, QUOTA_MESSAGE, type LlmClient, type LlmContent } from "@shared/llm";
 import type { MaterialDigest } from "@shared/material";
 import {
   KEY_POINTS_MAX,
@@ -114,6 +114,8 @@ const timeLeft = (deadlineAt: number | undefined): number => (deadlineAt === und
 
 export const DOUBT_FALLBACK_ANSWER = "Rewise couldn't answer this one. Try asking it again in your next session.";
 const MORE_KEY_POINTS = "Return at least 3 key points.";
+const QUOTE_VERBATIM =
+  "Most of your evidence quotes are not in the transcript. Copy each evidence quote character for character from the transcript, in the transcript's own script (Devanagari stays Devanagari), even where you write corrections in Roman script.";
 const MAX_TOPICS = 6;
 
 const MAX_TOKENS = { outline: 8_000, topic: 16_000, doubts: 8_000, material: 16_000, resource: 8_000, check: 2_000, speech: 4_000, memory: 6_000, cut: 3_000 } as const;
@@ -125,6 +127,14 @@ const analysisFailed = (): ReportEvent => ({
   type: "error",
   error: { error: "analysis_failed", message: "The analysis did not finish. Try again.", retryable: true },
 });
+
+/** The model's daily allowance is used up: the session stays saved, and the student is told when to try again. */
+const quotaUsedUp = (): ReportEvent => ({
+  type: "error",
+  error: { error: "upstream_unavailable", message: QUOTA_MESSAGE, retryable: true },
+});
+/** The analysis failed: why, for the student, when it is something they can act on. */
+const failedBecause = (error: unknown): ReportEvent => (error instanceof LlmQuotaError ? quotaUsedUp() : analysisFailed());
 
 /** The deadline came before anything could be shown: the session stays saved for another try. */
 const analysisBusy = (): ReportEvent => ({
@@ -372,19 +382,47 @@ async function runTopic(
       if (signal.aborted) throw error;
     }
   }
-  const keyPoints = toKeyPoints(output, outlineTopic.id, deps.log);
-  if (keyPoints.length === 0) throw new LlmError("topic pass returned no key points", false);
-
-  const checked = checkTopicEvidence(request.segments, outlineTopic.segmentIds, joined, keyPoints);
-  const outcomes = { exact: 0, repaired: 0, rejected: 0 };
-  for (const o of checked.outcomes) if (o !== "not-applicable") outcomes[o]++;
+  const check = (from: TopicOutput) => {
+    const keyPoints = toKeyPoints(from, outlineTopic.id, deps.log);
+    if (keyPoints.length === 0) throw new LlmError("topic pass returned no key points", false);
+    const checked = checkTopicEvidence(request.segments, outlineTopic.segmentIds, joined, keyPoints);
+    const outcomes = { exact: 0, repaired: 0, rejected: 0 };
+    for (const o of checked.outcomes) if (o !== "not-applicable") outcomes[o]++;
+    return { keyPoints: checked.keyPoints, outcomes };
+  };
+  let checked = check(output);
+  // Quotes that are not in the transcript turn their verdicts into missed. Most of a topic's quotes failing means the
+  // model did not copy the transcript (C1, 2026-12-13: Devanagari Hinglish quoted back in Roman script, a correct
+  // explanation graded all missed), not that the student left everything out: ask once more, then rather than show
+  // a silent "missed" for what the student said, leave the topic "Not checked yet".
+  if (quotesFailed(checked.outcomes)) {
+    deps.log?.("topic.evidence_failed", { rejected: checked.outcomes.rejected, retry: timeLeft(deadlineAt) >= SECOND_TRY_MIN_MS });
+    if (timeLeft(deadlineAt) >= SECOND_TRY_MIN_MS) {
+      retried = true;
+      try {
+        const again = await call([{ type: "text", text: QUOTE_VERBATIM }]);
+        const second = check(again);
+        if (second.outcomes.rejected < checked.outcomes.rejected) {
+          output = again;
+          checked = second;
+        }
+      } catch (error) {
+        if (signal.aborted) throw error;
+      }
+    }
+    if (quotesFailed(checked.outcomes)) throw new LlmError("topic evidence did not match the transcript", false);
+  }
   return {
     topic: finaliseTopic({ id: outlineTopic.id, title: outlineTopic.title, keyPoints: checked.keyPoints }),
-    outcomes,
+    outcomes: checked.outcomes,
     rationaleChars: output.keyPoints.reduce((sum, k) => sum + k.rationale.length, 0),
     retried,
   };
 }
+
+/** At least two quotes, and more than half of the topic's quotes, not found in the transcript. */
+const quotesFailed = (o: { exact: number; repaired: number; rejected: number }): boolean =>
+  o.rejected >= 2 && o.rejected * 2 > o.exact + o.repaired + o.rejected;
 
 // ------------------------------------------------------------------ doubts pass
 
@@ -489,7 +527,7 @@ export async function* analyseSession(
         );
       } catch (error) {
         log("analysis.failed", { pass: "outline", ms: now() - t, reason: timedOut ? "deadline" : failureReason(error) });
-        if (!signal?.aborted) yield timedOut ? analysisBusy() : analysisFailed();
+        if (!signal?.aborted) yield timedOut ? analysisBusy() : failedBecause(error);
         return;
       }
       const known = new Set(request.segments.map((s) => s.id));
@@ -547,22 +585,38 @@ export async function* analyseSession(
     const doubtsById = new Map<string, Doubt>();
     const stats = { solid: 0, partial: 0, missed: 0, wrong: 0, exact: 0, repaired: 0, rejected: 0, retried: 0 };
 
-    type Job = () => Promise<{ topic: TopicResult } | { doubts: Doubt[]; ms: number }>;
+    // A pass that fails (and is not stopped) leaves the rest of the report standing: a failed topic is named
+    // "Not checked yet" with Check again, as at the deadline, and failed doubts get the fallback answer. The report
+    // fails only when no topic could be checked.
+    type Job = () => Promise<{ topic: TopicResult } | { doubts: Doubt[]; ms: number } | { failed: "topic" | "doubts"; error: unknown }>;
     const jobs: Job[] = [];
     if (outlineDoubts.length > 0) {
       jobs.push(async () => {
         const t = now();
-        return { doubts: await runDoubts(request, outlineDoubts, language, deps, internal.signal, deadlineAt), ms: now() - t };
+        try {
+          return { doubts: await runDoubts(request, outlineDoubts, language, deps, internal.signal, deadlineAt), ms: now() - t };
+        } catch (error) {
+          if (internal.signal.aborted) throw error;
+          return { failed: "doubts" as const, error };
+        }
       });
     }
     const titles = outlineTopics.map((t) => t.title);
     for (const topic of outlineTopics) {
-      jobs.push(async () => ({
-        topic: await runTopic(request, topic, titles.filter((t) => t !== topic.title), joined, language, deps, internal.signal, deadlineAt),
-      }));
+      jobs.push(async () => {
+        try {
+          return {
+            topic: await runTopic(request, topic, titles.filter((t) => t !== topic.title), joined, language, deps, internal.signal, deadlineAt),
+          };
+        } catch (error) {
+          if (internal.signal.aborted) throw error;
+          return { failed: "topic" as const, error };
+        }
+      });
     }
 
     const t2 = now();
+    let lastFailure: unknown;
     for await (const settled of pool(jobs, (deps.concurrency ?? 4) + (outlineDoubts.length > 0 ? 1 : 0))) {
       if (!settled.ok) {
         // Past the deadline: the passes still out were stopped, and what is done is the report.
@@ -573,7 +627,17 @@ export async function* analyseSession(
         return;
       }
       const value = settled.value;
-      if ("topic" in value) {
+      if ("failed" in value) {
+        lastFailure = value.error;
+        log("analysis.pass_failed", { pass: value.failed, ms: now() - t2, reason: failureReason(value.error) });
+        if (value.failed === "doubts") {
+          for (const d of outlineDoubts) {
+            const doubt = { ...d, answer: DOUBT_FALLBACK_ANSWER };
+            doubtsById.set(d.id, doubt);
+            yield { type: "doubt", doubt };
+          }
+        }
+      } else if ("topic" in value) {
         const { topic, outcomes, rationaleChars, retried } = value.topic;
         topicsById.set(topic.id, topic);
         for (const kp of topic.keyPoints) stats[kp.verdict]++;
@@ -603,11 +667,12 @@ export async function* analyseSession(
     const unfinished = outlineTopics.filter((t) => !topicsById.has(t.id)).map(({ id, title }) => ({ id, title }));
     if (timedOut) {
       log("analysis.deadline", { topics: topics.length, of: outlineTopics.length, doubts: doubtsById.size, ms: now() - started });
-      // Nothing checked to show (as opposed to a session too short to judge): the session stays saved for another try.
-      if (topics.length === 0 && outlineTopics.length > 0) {
-        yield analysisBusy();
-        return;
-      }
+    }
+    // Nothing checked to show (as opposed to a session too short to judge): the session stays saved for another try.
+    if (topics.length === 0 && outlineTopics.length > 0) {
+      if (!timedOut) log("analysis.failed", { pass: "topics", ms: now() - t2, reason: failureReason(lastFailure) });
+      yield timedOut ? analysisBusy() : failedBecause(lastFailure);
+      return;
     }
     const doubts = outlineDoubts
       .map((d) => doubtsById.get(d.id) ?? (timedOut ? { ...d, answer: DOUBT_FALLBACK_ANSWER } : undefined))
@@ -619,7 +684,7 @@ export async function* analyseSession(
       topics,
       doubts,
       gaps: request.gaps,
-      ...(timedOut && unfinished.length > 0 ? { unfinished } : {}),
+      ...(unfinished.length > 0 ? { unfinished } : {}),
     };
     const valid = ReportSchema.safeParse(report);
     const problems = valid.success ? checkReportIntegrity(report) : ["schema"];
@@ -631,7 +696,7 @@ export async function* analyseSession(
       };
       return;
     }
-    log("analysis.done", { status: report.status, topics: topics.length, doubts: doubts.length, ...stats, ms: now() - started });
+    log("analysis.done", { status: report.status, topics: topics.length, unfinished: unfinished.length, doubts: doubts.length, ...stats, ms: now() - started });
     yield { type: "done", report };
   } finally {
     clearTimeout(deadline);

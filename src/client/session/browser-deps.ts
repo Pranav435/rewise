@@ -51,6 +51,19 @@ function lazySpeech(kind: "deepgram" | "fake", make: () => Promise<SpeechProvide
 }
 
 const CONFIG_KEY = "rewise:config";
+/** Set in sessionStorage at a visit's first start: it survives a reload of the tab, not a new tab or a relaunch. */
+const VISIT_KEY = "rewise:visit";
+
+/** True at this tab's first start, false on a reload of it. True when sessionStorage is unusable: privacy first. */
+function startVisit(): boolean {
+  try {
+    if (sessionStorage.getItem(VISIT_KEY)) return false;
+    sessionStorage.setItem(VISIT_KEY, "1");
+    return true;
+  } catch {
+    return true;
+  }
+}
 
 const first = <T>(o: Record<string, T>): T => {
   const v = Object.values(o)[0];
@@ -77,6 +90,7 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
     local: repo,
     ...(options.account ? { account: options.account } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
+    startVisit,
     repo,
     memories: options.wrapMemories ? options.wrapMemories(repo) : repo,
     library: options.wrapLibrary ? options.wrapLibrary(repo) : repo,

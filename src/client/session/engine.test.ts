@@ -14,7 +14,7 @@ import { DEFAULT_SETTINGS, type SessionRecord } from "@shared/storage";
 import { DEVICE_OWNER } from "@shared/memory";
 import { createIdbRepository } from "../storage/idb";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
-import { ANALYSIS_IDLE_MS, createSessionController, SPEECH_STOP_LIMIT_MS, type EngineDeps } from "./engine";
+import { ANALYSIS_IDLE_MS, createSessionController, LEARN_AFTER_REPORT_MS, SPEECH_STOP_LIMIT_MS, type EngineDeps } from "./engine";
 
 const kp = { id: "k", statement: "s", importance: "core", verdict: "solid", evidence: "e", correction: null, source: "general" } as const;
 const makeReport = (sessionId: string, status: Report["status"] = "complete"): Report => ({
@@ -32,7 +32,7 @@ class FakeSpeech implements SpeechProvider {
   stop = vi.fn(async () => { this.stopped = true; });
 }
 
-function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; recapSpeech?: ApiClient["recapSpeech"]; learn?: ApiClient["learnMemory"]; tutor?: ApiClient["tutor"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository> } = {}) {
+function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?: "live" | "mock"; analyse?: ApiClient["analyse"]; upload?: ApiClient["uploadMaterial"]; link?: ApiClient["attachLinkMaterial"]; recapSpeech?: ApiClient["recapSpeech"]; learn?: ApiClient["learnMemory"]; tutor?: ApiClient["tutor"]; tokenFails?: boolean; configFails?: boolean; configHangs?: boolean; cached?: "mock" | "live"; repo?: ReturnType<typeof createIdbRepository>; account?: EngineDeps["account"]; startVisit?: () => boolean; analysisMode?: "live" | "mock" } = {}) {
   const repo = opts.repo ?? createIdbRepository(new IDBFactory(), "t" + Math.random());
   const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
   const stream = { getTracks: () => [] } as unknown as MediaStream;
@@ -49,7 +49,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const learnCalls: Array<Parameters<ApiClient["learnMemory"]>[0]> = [];
   let n = 0;
   const api: ApiClient = {
-    getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS }; },
+    getConfig: async () => { if (opts.configHangs) return new Promise<never>(() => undefined); if (opts.configFails) throw new Error("offline"); return { speech: opts.speechMode ?? "mock", analysis: opts.analysisMode ?? "mock", maxSessionMs: MAX_SESSION_MS }; },
     mintSpeechToken: async () => { throw new Error("no"); },
     uploadMaterial: opts.upload ?? (async (file) => ({ id: "m1", kind: "pdf", fileName: file.name, title: "T", topics: [], facts: [], pages: 1 })),
     attachLinkMaterial: opts.link ?? (async (url) => ({ id: "m2", kind: "link", fileName: "example.com", url, title: "Linked notes", topics: [], facts: [], pages: null })),
@@ -74,6 +74,8 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
   const speechOptions: unknown[] = [];
   const deps: EngineDeps = {
     repo, memories: repo, talk: repo, api,
+    ...(opts.account ? { account: opts.account } : {}),
+    ...(opts.startVisit ? { startVisit: opts.startVisit } : {}),
     createCapture: (options) => {
       const start = vi.fn(async () => undefined);
       const rebase = vi.fn();
@@ -1006,6 +1008,29 @@ describe("session engine", () => {
   });
 });
 
+describe("without an account (guest)", () => {
+  const guest = { owner: "device", keepHistory: false };
+  async function analysedSession(repo: ReturnType<typeof createIdbRepository>, id: string) {
+    await repo.createSession({ id, startedAt: 5, endedAt: 9, durationMs: 4000, level: "class-9", status: "analysed", gaps: [], material: null, doubtCount: 0, title: null });
+    await repo.saveReport(makeReport(id));
+  }
+
+  it("a reload of the same visit keeps the report; the next visit starts clean (C7)", async () => {
+    const repo = createIdbRepository(new IDBFactory(), "guest" + Math.random());
+    await analysedSession(repo, "earlier");
+    const reloaded = setup({ repo, account: guest, startVisit: () => false });
+    await reloaded.controller.ready;
+    expect(await repo.getSession("earlier")).not.toBeNull();
+    // ...and the student can get back to it: a guest sees this visit's sessions.
+    expect((await reloaded.controller.history.list()).map((r) => r.id)).toEqual(["earlier"]);
+    reloaded.controller.dispose();
+
+    const next = setup({ repo, account: guest, startVisit: () => true });
+    expect(await next.controller.history.list()).toEqual([]); // waits for the launch's clean-up: nothing flashes
+    expect(await repo.getSession("earlier")).toBeNull();
+  });
+});
+
 describe("recap voice", () => {
   const paragraphs = [["Ye core idea hai.", "Well done."]];
   const script = [["ये core idea है.", "Well done."]];
@@ -1110,6 +1135,28 @@ describe("memory: learning about the student", () => {
       usualLanguage: expect.objectContaining({ words: expect.any(Number) }),
     });
     expect(second).not.toBe(first);
+  });
+
+  it("with a live model, learning waits a while after the report, so it never queues in front of Talk it through; closing Talk runs it at once", async () => {
+    const h = setup({ learn: learnsOneNote, analysisMode: "live" });
+    await h.controller.ready;
+    const before = h.speeches.length;
+    h.controller.start();
+    await until(() => expect(h.speeches[before]?.start).toHaveBeenCalled());
+    h.speeches[before]!.events.onSegment(seg(0, LONG));
+    const id = h.controller.getState().sessionId as string;
+    h.controller.stop();
+    await h.waitStatus("report");
+    await until(() => expect(h.timers.some((t) => !t.cancelled && t.ms === LEARN_AFTER_REPORT_MS)).toBe(true));
+    await flush();
+    expect(h.learnCalls).toHaveLength(0);
+    // The Talk sheet closes before the wait is over: the report's learning goes now, and only once.
+    await h.controller.talk.learn(id);
+    await learned(h, id);
+    expect(h.learnCalls).toHaveLength(1);
+    h.fire(LEARN_AFTER_REPORT_MS);
+    await flush();
+    expect(h.learnCalls).toHaveLength(1);
   });
 
   it("memory off: nothing is learned or sent, and the session is marked skipped", async () => {
@@ -1236,6 +1283,21 @@ describe("memory: learning about the student", () => {
     const sent = stream.mock.calls[0]![0];
     expect(sent.transcript).toBe(LONG);
     expect(sent.language?.words).toBeGreaterThan(8);
+  });
+
+  it("a reopened report shows the notes it was checked against; closing it clears them for the next session (C10)", async () => {
+    const h = setup();
+    await h.controller.ready;
+    const id = await sessionToReport(h);
+    h.controller.dispatch({ type: "CLOSE" });
+    await flush();
+    const digest = { id: "m9", kind: "pdf" as const, fileName: "newton.pdf", title: "Newton's laws", topics: ["Inertia"], facts: [{ id: "f1", text: "A body stays at rest unless a force acts.", topicHint: "Inertia" }], pages: 2 };
+    await h.repo.updateSession(id, { material: digest });
+    expect(h.controller.getMaterial()).toEqual({ status: "none" });
+    h.controller.dispatch({ type: "OPEN_REPORT", report: (await h.repo.getReport(id))! });
+    await until(() => expect(h.controller.getMaterial()).toEqual({ status: "ready", digest }));
+    h.controller.dispatch({ type: "CLOSE" });
+    expect(h.controller.getMaterial()).toEqual({ status: "none" });
   });
 });
 

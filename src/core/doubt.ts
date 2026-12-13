@@ -8,6 +8,7 @@ import {
   DOUBT_CUE_STOPS,
   DOUBT_NEGATIONS,
   DOUBT_QUESTION_WORDS,
+  DOUBT_SOFT_TRIGGERS,
   DOUBT_TRIGGERS,
   type DetectParkedDoubts,
   type ParkedDoubt,
@@ -222,14 +223,27 @@ const claim = (claimed: Claimed, seg: number, from: number, to: number) => {
   for (let i = from; i < to; i++) claimed.add(key(seg, i));
 };
 
-/** Rule 1: the trigger word. Unchanged since the first build. */
+const SOFT_TRIGGERS = new Set<string>(DOUBT_SOFT_TRIGGERS.map(norm));
+
+/** A soft trigger ("Down." for a lone "Doubt.") at token `at`: the segment's first word, alone or cut off by punctuation. */
+const softTriggerAt = (seg: Seg, at: number): boolean =>
+  at === 0 && SOFT_TRIGGERS.has(seg.tokens[0]?.norm ?? "") && (seg.tokens.length === 1 || seg.clauseEnd[0] === true);
+
+/** True when tokens [from, to) of `seg` hold a question word or a question mark. */
+const asksIn = (seg: Seg, from: number, to: number): boolean => {
+  for (let i = from; i < to; i++) if (QUESTION_WORDS.has(seg.tokens[i]!.norm) || seg.asked[i]) return true;
+  return false;
+};
+
+/** Rule 1: the trigger word (and a soft trigger, before a question). */
 function triggerDoubts(segments: readonly Segment[], segs: readonly Seg[], claimed: Claimed): Found[] {
   const found: Found[] = [];
   segs.forEach((seg, index) => {
     const segment = segments[index]!;
     const { tokens } = seg;
     tokens.forEach((token, at) => {
-      if (!TRIGGERS.has(token.norm) || isNegated(tokens, at)) return;
+      const soft = !TRIGGERS.has(token.norm) && softTriggerAt(seg, at);
+      if ((!TRIGGERS.has(token.norm) && !soft) || isNegated(tokens, at)) return;
       let next = at + 1;
       while (next < tokens.length && !TRIGGERS.has(tokens[next]!.norm)) next++;
       const sameSegmentWords = next - at - 1;
@@ -237,6 +251,7 @@ function triggerDoubts(segments: readonly Segment[], segs: readonly Seg[], claim
       const quoteEnd = cutAtNextTrigger ? tokens[next]!.start : segment.text.length;
       const sameSegment = segment.text.slice(token.start, quoteEnd).trim();
       if (sameSegmentWords >= MIN_QUESTION_WORDS) {
+        if (soft && !asksIn(seg, at + 1, next)) return;
         found.push({ segmentId: segment.id, quote: sameSegment, seg: index, at });
         claim(claimed, index, at, next);
         return;
@@ -246,6 +261,7 @@ function triggerDoubts(segments: readonly Segment[], segs: readonly Seg[], claim
       if (!following) return;
       const followingWords = segs[index + 1]!.tokens.length;
       if (sameSegmentWords + followingWords < MIN_QUESTION_WORDS) return;
+      if (soft && !asksIn(seg, at + 1, tokens.length) && !asksIn(segs[index + 1]!, 0, followingWords)) return;
       found.push({ segmentId: segment.id, quote: `${sameSegment} ${following.text.trim()}`, seg: index, at });
       claim(claimed, index, at, tokens.length);
       claim(claimed, index + 1, 0, followingWords);

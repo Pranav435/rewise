@@ -3,7 +3,8 @@ import { BoardSchema } from "@shared/account";
 import { LevelSchema } from "@shared/level";
 import type { LlmClient, LlmStructuredRequest } from "@shared/llm";
 import { createMemoryStore } from "../accounts/store";
-import { createSyllabusReads, FAILED_READ_RETRY_MS, getSyllabus, type SyllabusDeps } from "./service";
+import { bundledSyllabus } from "./bundled";
+import { createSyllabusReads, FAILED_READ_RETRY_MS, getSyllabus, syllabusKey, type SyllabusDeps } from "./service";
 import { SYLLABUS_SOURCES, sourcesFor } from "./sources";
 
 describe("syllabus sources", () => {
@@ -70,10 +71,36 @@ describe("reading a syllabus", () => {
       pdfToText: async () => SYLLABUS_HTML.replace(/<[^>]+>/g, " "),
       log: () => undefined,
       now: () => 1_000,
+      // These tests read the board's documents; the copies shipped with the Worker have their own tests.
+      bundled: () => null,
       ...overrides,
     };
     return { d, calls, fetches: () => fetches };
   }
+
+  it("CBSE Class 9 and 10 have a copy shipped with the Worker, read from the board's current documents (C12)", async () => {
+    for (const level of ["class-9", "class-10"] as const) {
+      const shipped = bundledSyllabus("cbse", level);
+      expect(shipped, level).not.toBeNull();
+      expect(shipped!.subjects.map((s) => s.source.url).sort()).toEqual(sourcesFor("cbse", level).map((s) => s.url).sort());
+      for (const s of shipped!.subjects) expect(s.units.length, s.subject).toBeGreaterThan(0);
+    }
+    expect(bundledSyllabus("cbse", "class-11")).toBeNull();
+  });
+
+  it("without a fresh cached copy, a session and the profile get the shipped copy at once, with no download (C12)", async () => {
+    const { d, fetches } = deps({ bundled: bundledSyllabus });
+    for (const read of ["cache-only", "fetch", "warm"] as const) {
+      const got = await getSyllabus("cbse", "class-9", d, read);
+      expect(got.status, read).toBe("ready");
+      if (got.status === "ready") expect(got.syllabus.subjects.map((s) => s.subject)).toContain("Science");
+    }
+    expect(fetches()).toBe(0);
+    // A board's own fresh cached read still comes first.
+    const cached = { board: "cbse" as const, level: "class-9" as const, subjects: [], fetchedAt: 900 };
+    await d.store!.putSyllabus(syllabusKey("cbse", "class-9"), JSON.stringify(cached), 900);
+    expect(await getSyllabus("cbse", "class-9", d, "cache-only")).toEqual({ status: "ready", syllabus: cached });
+  });
 
   it("a session never waits on a board's site: cache-only on a miss is unavailable, with no download", async () => {
     const { d, fetches } = deps();

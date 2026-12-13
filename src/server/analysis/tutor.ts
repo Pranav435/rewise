@@ -23,7 +23,7 @@
 import type { TutorEvent, TutorRequest } from "@shared/api";
 import { TALK_MAX_REPLY_WORDS } from "@shared/config";
 import { MIN_PROFILE_WORDS, VOICE_SCRIPTS, isRecapVoiceLang, lookalike, ownScriptVoiceLang, type LanguageProfile, type RecapVoiceLang } from "@shared/language";
-import { LlmError } from "@shared/llm";
+import { LlmError, LlmQuotaError, QUOTA_MESSAGE } from "@shared/llm";
 import { blendProfiles, languageProfileOfText, onlyLanguages } from "../../core/language";
 import { PlainTextFilter } from "../../core/plain-text";
 import { SentenceStream, countWords } from "../../core/sentences";
@@ -60,8 +60,13 @@ const SPEECH_MAX_TOKENS = 1_500;
  * came in 1.6 s). Speech lines stay on the Studio: Workers AI took 4 to 7 s for each.
  */
 export const TUTOR_FIRST_WORD_MS = 4_500;
-/** A speech script slower than this is skipped: the sentence is read as shown rather than late. */
-export const TUTOR_SPEECH_TIMEOUT_MS = 8_000;
+/**
+ * A speech script slower than this is skipped: the sentence is read as shown (by the phone's voice) rather than late.
+ * Measured on the Studio 2026-12-13: 0.9 to 1.9 s for a sentence when it is free, 18 s when it was not. At 8 s a busy
+ * Studio held each sentence of a reply up for the whole wait, one after another (C4: a median 7 s and up to 15 s
+ * before Rewise spoke).
+ */
+export const TUTOR_SPEECH_TIMEOUT_MS = 2_500;
 /** Speech scripts written at once: one, so the first sentence's is never slowed by the next ones'. */
 const SPEECH_CONCURRENCY = 1;
 
@@ -234,10 +239,13 @@ async function speechFor(
   }
 }
 
-const failed = (retryable: boolean): TutorEvent => ({
-  type: "error",
-  error: { error: "analysis_failed", message: "Rewise couldn't answer just now. Try again.", retryable },
-});
+const failed = (failure: unknown): TutorEvent =>
+  failure instanceof LlmQuotaError
+    ? { type: "error", error: { error: "upstream_unavailable", message: QUOTA_MESSAGE, retryable: false } }
+    : {
+        type: "error",
+        error: { error: "analysis_failed", message: "Rewise couldn't answer just now. Try again.", retryable: failure instanceof LlmError ? failure.retryable : true },
+      };
 
 /**
  * One tutor turn: `voice` (the language of the voice that should read it, decided from the first sentence and the
@@ -266,6 +274,9 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
   const chosen: { voice: Voice | null } = { voice: tutorVoice(language) };
   let words = 0;
   let ended = false;
+  // Set when the reply is written by the backup model (the Studio busy, slow to start, or down): its speech scripts
+  // would go there too, at 4 to 7 s each, so the sentences are read as shown instead.
+  const served = { backup: false };
   let failure: unknown = null;
   let wake: (() => void) | null = null;
   const notify = () => {
@@ -282,7 +293,7 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
     if (ready.length > 0 && words + n > TALK_MAX_REPLY_WORDS) return false;
     words += n;
     chosen.voice ??= recapVoice({ paragraphs: [[text]], language });
-    ready.push(speechFor(text, chosen.voice, deps, internal.signal, acquire));
+    ready.push(served.backup ? Promise.resolve({ text, speech: text }) : speechFor(text, chosen.voice, deps, internal.signal, acquire));
     notify();
     return true;
   };
@@ -295,6 +306,9 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
       effort: "low" as const,
       maxTokens: TUTOR_MAX_TOKENS,
       firstWordMs: TUTOR_FIRST_WORD_MS,
+      onBackup: () => {
+        served.backup = true;
+      },
     };
     try {
       for (let attempt = 0; ; attempt++) {
@@ -327,11 +341,15 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
 
   void produce();
   let sent = 0;
+  let firstMs = 0;
   try {
     for (;;) {
       if (sent < ready.length) {
         const s = await ready[sent]!;
-        if (sent === 0) yield { type: "voice", lang: chosen.voice?.lang ?? "en" };
+        if (sent === 0) {
+          firstMs = now() - t;
+          yield { type: "voice", lang: chosen.voice?.lang ?? "en" };
+        }
         sent++;
         yield { type: "sentence", text: s.text, speech: s.speech };
         continue;
@@ -342,7 +360,7 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
     if (sent === 0) {
       if (internal.signal.aborted) return;
       deps.log?.("tutor.failed", { opening, reason: failure ? failureReason(failure) : "empty", ms: now() - t });
-      yield failed(failure instanceof LlmError ? failure.retryable : true);
+      yield failed(failure);
       return;
     }
     deps.log?.("tutor.done", {
@@ -352,6 +370,8 @@ export async function* streamTutorTurn(request: TutorRequest, deps: AnalysisDeps
       words,
       lang: chosen.voice?.lang ?? "en",
       broke: failure !== null,
+      backup: served.backup,
+      firstMs,
       ms: now() - t,
     });
     yield { type: "done" };

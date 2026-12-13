@@ -1,0 +1,583 @@
+{
+ "board": "cbse",
+ "level": "class-9",
+ "subjects": [
+  {
+   "subject": "Mathematics",
+   "units": [
+    {
+     "title": "Number System",
+     "topics": [
+      "Introduction to rational numbers",
+      "Representation of rational numbers on the number line",
+      "Density of rational numbers and its proof",
+      "Finding rational numbers between any two rational numbers",
+      "Decimal representation of rational numbers",
+      "Introduction to irrational numbers",
+      "Proof of irrationality of √2 and √3",
+      "The square root spiral"
+     ]
+    },
+    {
+     "title": "Introduction to Polynomials",
+     "topics": [
+      "Algebraic expressions",
+      "Definition of a polynomial",
+      "Degree of a polynomial",
+      "Introduction to linear polynomials and applications",
+      "Exploring linear patterns",
+      "Modelling linear growth and linear decay",
+      "Linear relationships",
+      "Visualising linear relationships",
+      "Slope and y-intercept of a line y = ax + b"
+     ]
+    },
+    {
+     "title": "Sequences and Progressions",
+     "topics": [
+      "Introduction to sequences",
+      "Explicit or general rule of a sequence",
+      "Recursive rule of a sequence",
+      "Arithmetic Progressions (AP): nth term, visualising an AP, and practical contexts leading to APs",
+      "Sum of the first n natural numbers",
+      "Geometric Progressions (GP): nth term, visualising a GP, and practical contexts leading to GPs",
+      "Applications of GP in fractals",
+      "Tower of Hanoi puzzle"
+     ]
+    },
+    {
+     "title": "Exploring Algebraic Identities",
+     "topics": [
+      "Revisiting algebraic identities",
+      "Visualising identities using geometrical models",
+      "Factorisation of algebraic expressions using identities",
+      "More identities and their applications",
+      "Visualising factorisation of quadratic expressions through algebra tiles and without using algebra tiles",
+      "Finding new identities",
+      "Simplifying rational expressions"
+     ]
+    },
+    {
+     "title": "Linear Equations in Two Variables",
+     "topics": [
+      "Introduction to linear equations in two variables through practical examples",
+      "Solution of linear equation in two variables: graphical representation",
+      "Slope-intercept form of linear equation in two variables",
+      "Drawing graphs of linear equations when x and y assume only certain values",
+      "Pair of linear equations in two variables",
+      "Graphical method for solving a pair of linear equations in two variables",
+      "Nature of solutions: consistency and inconsistency",
+      "Algebraic methods of solving a pair of linear equations: substitution and elimination method"
+     ]
+    },
+    {
+     "title": "Coordinate Geometry",
+     "topics": [
+      "Brief history of coordinate geometry",
+      "The 2-D Cartesian coordinate system",
+      "Distance between two points in the 2-D plane",
+      "Midpoint of the line-segment between two points in the 2-D plane"
+     ]
+    },
+    {
+     "title": "Introduction to Euclid’s Geometry: Axioms and Postulates",
+     "topics": [
+      "History of geometry",
+      "Constructing a square with a given side as described in the Baudhayana’s Sulbasutras",
+      "Discovering Euclid’s definitions",
+      "Axioms: Axioms of measurement and rules for geometric objects"
+     ]
+    },
+    {
+     "title": "Lines and Angles",
+     "topics": [
+      "Rays and angles",
+      "Measures of angles",
+      "Intersecting lines and angles",
+      "Pairs of angles",
+      "Theorems and examples on intersecting lines",
+      "Theorems and examples on parallel lines"
+     ]
+    },
+    {
+     "title": "Triangles – Congruence Theorems",
+     "topics": [
+      "Practical applications of triangles",
+      "Proofs of conditions of congruence of triangles",
+      "Theorems on triangles",
+      "Propositions and their converse",
+      "Problems based on applications of theorems on triangles"
+     ]
+    },
+    {
+     "title": "4-gons (Quadrilaterals)",
+     "topics": [
+      "Properties of parallelograms",
+      "Important theorems related to parallelograms and their proof",
+      "Midpoint theorem and its applications",
+      "Understanding the notion of central symmetry in the context of parallelograms"
+     ]
+    },
+    {
+     "title": "Circles",
+     "topics": [
+      "Practical applications and uses of circles",
+      "Definitions related to a circle — centre, diameter, and radius",
+      "Chords and the angles they subtend",
+      "Midpoints and perpendicular bisectors of chords",
+      "Distance of chords from the centre",
+      "Subtended angles by an arc",
+      "Cyclicity of points"
+     ]
+    },
+    {
+     "title": "Area and Perimeter",
+     "topics": [
+      "Perimeter of shapes",
+      "Perimeter of a circle: Introduction to Pi and its irrationality",
+      "Length of an arc",
+      "Area of shapes: rectangles, parallelograms, and triangles",
+      "Heron’s formula",
+      "Squaring a rectangle: Proof from Baudhayana’s Sulbasutras",
+      "Area of a circle: derivation",
+      "Area of the sector of a circle",
+      "Brahmagupta’s formula for area of a cyclic 4-gon",
+      "Heron’s formula as a special case of Brahmagupta’s formula"
+     ]
+    },
+    {
+     "title": "Surface Area and Volume",
+     "topics": [
+      "Surface areas and volumes of spheres (including hemispheres) and right circular cones"
+     ]
+    },
+    {
+     "title": "Statistics",
+     "topics": [
+      "Graphical representation of data",
+      "Measures of central tendency"
+     ]
+    },
+    {
+     "title": "Introduction to Probability",
+     "topics": [
+      "Concept of probability and randomness",
+      "The probability scale",
+      "Empirical probability: analysing statistical data and performing experiments",
+      "Theoretical probability: sample space and events",
+      "Representing probability through tree diagrams and tables"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/Maths_SecP1IX_2026-27.pdf",
+    "title": "CBSE Curriculum: Mathematics",
+    "year": "2026-27"
+   }
+  },
+  {
+   "subject": "Science",
+   "units": [
+    {
+     "title": "Cell",
+     "topics": [
+      "Discovery of cell",
+      "Plant and animal cells",
+      "Prokaryotic and eukaryotic cells",
+      "Cell as a structural and functional unit of life",
+      "Structure and function of key organelles (nucleus, mitochondria, chloroplast, endoplasmic reticulum, vacuoles, plasma membrane, cell wall)",
+      "Permeability of cell membranes",
+      "Cellular division and cancer",
+      "Recent advancement in cell biology"
+     ]
+    },
+    {
+     "title": "Tissues",
+     "topics": [
+      "Level of organisation in the living organisms",
+      "Plant and animal tissues",
+      "Types of plant tissues",
+      "Meristematic tissues (types and function of each)",
+      "Permanent tissues (types, structure and function of each)",
+      "Animal tissues (epithelial, connective, muscular and nervous tissues)",
+      "Elementary idea of musculoskeletal system",
+      "Care of musculoskeletal system: injuries, postural care, nutrition and exercise"
+     ]
+    },
+    {
+     "title": "Reproduction",
+     "topics": [
+      "Introduction to different forms of reproduction — sexual and asexual",
+      "Types of asexual reproduction with examples",
+      "Sexual reproduction in flowering plants (flower and its parts, pollination, fertilisation, seed dispersal)",
+      "Sexual reproduction in humans: male and female reproductive systems",
+      "Formation of gametes, sperm and egg, fertilisation, pregnancy and development of embryo, menstrual cycle",
+      "Reproductive health and hygiene",
+      "Introduction to birth control methods and importance"
+     ]
+    },
+    {
+     "title": "Diversity",
+     "topics": [
+      "Importance of classification",
+      "Five kingdoms and their key features with examples",
+      "Major division of animals and plants",
+      "Binomial nomenclature",
+      "Acellular entities: viruses"
+     ]
+    },
+    {
+     "title": "Exploring Mixtures and their Separation",
+     "topics": [
+      "Homogeneous and heterogeneous mixtures",
+      "Solutions, suspensions, colloids and their properties",
+      "Various ways to express concentration of solutions",
+      "Separation techniques based on the physical properties of components (crystallisation, distillation, paper chromatography, sublimation, centrifugation and coagulation)"
+     ]
+    },
+    {
+     "title": "Structure of an Atom",
+     "topics": [
+      "Atoms are the basic units of elements",
+      "Atoms consist of subatomic particles",
+      "Atomic Models (Thomson's Model, Rutherford's Model, and Bohr's Model)",
+      "Distribution of electrons in elements (up to 18 elements)",
+      "Symbols",
+      "Valency as the combining capacity",
+      "Atomic number",
+      "Mass number",
+      "Isotopes",
+      "Isobars"
+     ]
+    },
+    {
+     "title": "Atoms and Molecules",
+     "topics": [
+      "Law of conservation of mass",
+      "Law of constant proportion",
+      "Dalton's Atomic theory",
+      "Molecules of elements",
+      "Molecules of covalent compounds and their properties",
+      "Ions, Ionic compounds and their properties",
+      "Writing chemical formulae",
+      "Molecular mass",
+      "Formula unit mass"
+     ]
+    },
+    {
+     "title": "Earth as a System: Energy, Matter & Life",
+     "topics": [
+      "Earth as interconnected system",
+      "Nature of solar energy: solar radiation, electromagnetic spectrum, and speed of light",
+      "Solar energy interaction with the Earth's Surface and differential heating of the Earth",
+      "Differential warming of the Earth causes winds",
+      "Biogeochemical cycles (water cycle, carbon cycle, nitrogen cycle, oxygen cycle)",
+      "Human impact on Earth's system"
+     ]
+    },
+    {
+     "title": "Motion",
+     "topics": [
+      "Motion — displacement, velocity, acceleration",
+      "Graphical representation of motion for an object moving in a straight line in one direction",
+      "Kinematic equations for motion in a straight line with constant acceleration (by graphical method)",
+      "Elementary idea of uniform circular motion"
+     ]
+    },
+    {
+     "title": "Force and Laws of Motion",
+     "topics": [
+      "Force; balanced and unbalanced forces",
+      "Force of friction",
+      "Newton's first law of motion",
+      "Newton's second law of motion",
+      "Newton's third law of motion"
+     ]
+    },
+    {
+     "title": "Work, Energy and Simple Machines",
+     "topics": [
+      "Concept of work; work done by a constant force",
+      "Work-Energy theorem",
+      "Mechanical energy, kinetic and potential energy, and conversion between potential energy and kinetic energy",
+      "Conservation of energy",
+      "Power",
+      "Simple machines and their mechanical advantage (pulley, inclined plane, lever)"
+     ]
+    },
+    {
+     "title": "Sound",
+     "topics": [
+      "Production of sound",
+      "Propagation of sound (as a longitudinal wave through a medium)",
+      "Graphical representation of sound wave",
+      "Characteristics of sound wave (wavelength, frequency, time period, amplitude, intensity, speed)",
+      "Human perception of sound (pitch, loudness)",
+      "Propagation of sound in different media (solid, liquid)",
+      "Reflection of sound (echo, reverberation), echolocation"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/ScienceSt_SecP1_2026-27.pdf",
+    "title": "CBSE Curriculum: Science",
+    "year": "2026-27"
+   }
+  },
+  {
+   "subject": "Social Science",
+   "units": [
+    {
+     "title": "Understanding Social Science",
+     "topics": [
+      "Meaning, scope and relevance of Social Science",
+      "Understanding Social Science from an Indian perspective"
+     ]
+    },
+    {
+     "title": "Shaping of the Earth's Surface",
+     "topics": [
+      "Theory of plate tectonics",
+      "Interior of the Earth",
+      "Role of weathering and erosion; agents of gradation — river, waves and currents, wind, glaciers, and underground water",
+      "Landforms and disasters: earthquakes, landslides, avalanches, Glacial Lake Outburst Flood (GLOF) and dust storms"
+     ]
+    },
+    {
+     "title": "Atmosphere and Climate",
+     "topics": [
+      "Structure and composition",
+      "Elements of weather and climate",
+      "Seasons of India and monsoons",
+      "Climate change",
+      "Floods",
+      "Carbon footprint"
+     ]
+    },
+    {
+     "title": "Early Humans and Beginning of Civilisation",
+     "topics": [
+      "Cultural development from 2 million years ago",
+      "Early human history, periodisation: Archaeological ages",
+      "Who are human ancestors?",
+      "Palaeolithic hunter-gatherers and use of stone tools",
+      "Mesolithic transition to food production: Mesolithic sites and tools",
+      "Neolithic and the beginning of farming: Neolithic revolution, domestication of plants and animals",
+      "Harappan and contemporary cultures",
+      "Mesopotamian, Egyptian, and Chinese civilisation"
+     ]
+    },
+    {
+     "title": "State and Society (upto 1000 CE)",
+     "topics": [
+      "Vedic Age — geography; rituals; political institutions, and social order",
+      "Administrative structure of early empires",
+      "Quest for knowledge — educational heritage, institutions, knowledge traditions, and cultural practices",
+      "Traders and trade routes, guilds and merchants, crafts and industries"
+     ]
+    },
+    {
+     "title": "Democracy",
+     "topics": [
+      "Meaning features and types of democracy",
+      "Roots of democracy in India",
+      "Challenges to democracy in India",
+      "Democratic systems in the world"
+     ]
+    },
+    {
+     "title": "Elections",
+     "topics": [
+      "Factors of importance of elections",
+      "Electoral systems",
+      "Delimitation Commission",
+      "Election Commission of India and its role",
+      "Constituency, electoral rolls, enumerators",
+      "Party system in India"
+     ]
+    },
+    {
+     "title": "Building Blocks in Economics",
+     "topics": [
+      "Scarcity of resources, opportunity cost and the need for making choice. What do economists do?",
+      "What to produce, how to produce, and for whom to produce?",
+      "Difference between market, centrally planned, and mixed economic systems",
+      "Welfare economy"
+     ]
+    },
+    {
+     "title": "The Price Puzzle: What Drives the Market",
+     "topics": [
+      "Laws of demand and supply",
+      "Real-world deviations from textbook theory, such as in case of necessities, luxury goods, perishable items, expectations",
+      "Some related concepts — price ceilings and market failures (externalities, information asymmetry, public goods)"
+     ]
+    },
+    {
+     "title": "Oceans and Life",
+     "topics": [
+      "Introduction to ocean relief, movement of ocean water - waves, tides and currents",
+      "Marine resources and their significance; open seas, navigation fishing, and livelihood concerns",
+      "Cyclones and Tsunamis — early warning systems",
+      "International maritime rules and regulations"
+     ]
+    },
+    {
+     "title": "Life on Earth",
+     "topics": [
+      "Biomes: Distribution and characteristics; biosphere reserves in India",
+      "Forest and ecotourism; forest dwellers, their livelihoods, and challenges",
+      "Forest and wildlife conservation",
+      "Government efforts to support forest dwellers"
+     ]
+    },
+    {
+     "title": "Resistance and Resilience (1000 CE – 1700 CE)",
+     "topics": [
+      "Safeguarding sovereignty: resistance, alliances and confederacies",
+      "Development of art and architecture, languages and literature",
+      "The Bhakti tradition",
+      "Forts and fortifications",
+      "Expansion of Indian economy and state"
+     ]
+    },
+    {
+     "title": "India and the World-I (1900 BCE-1200 CE)",
+     "topics": [
+      "Trade and commerce — trade with Mesopotamia, Greece, Roman Empire, China and Southeast Asia",
+      "Cultural Connections — Interactions with Greece and Rome, in Central Asia, China, and Influence on South East Asia",
+      "Indian Knowledge Systems — Medicine, Mathematics and Astronomy, Medicine, Religion"
+     ]
+    },
+    {
+     "title": "Authority",
+     "topics": [
+      "The Roots of Authority: in Kautilya and shukraniti - danda and relationship with nyaya and bala; the types of nyaya and bala",
+      "Constitutional status of justice and security since ancient times",
+      "Links the role of citizens with the elections and the democratic institutions",
+      "Types of authority — discipline, functional, sensitive, and welfare-oriented"
+     ]
+    },
+    {
+     "title": "From Ideas to Startups",
+     "topics": [
+      "What is entrepreneurship and explain the resources required to start a business",
+      "Case studies of successful entrepreneurs",
+      "Creative destruction with examples",
+      "Start-up ecosystem in India",
+      "Make in India initiative, role of MSMEs and the unorganised sector in India's economic growth",
+      "Stages of starting and executing a business idea through a business plan",
+      "Some basic accounting concepts"
+     ]
+    },
+    {
+     "title": "Smart Ways to Manage Your Finances",
+     "topics": [
+      "Relevance of personal financial management in daily life",
+      "Inflation and its impact on purchasing power",
+      "Simple vs. compound interest rate",
+      "Budgeting",
+      "Various savings and investment options like fixed deposit, stocks, bonds, mutual funds, etc.",
+      "Risk and insurance",
+      "Personal income tax"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/SocialScience_SecP1IX_2026-27.pdf",
+    "title": "CBSE Curriculum: Social Science",
+    "year": "2026-27"
+   }
+  },
+  {
+   "subject": "English",
+   "units": [
+    {
+     "title": "Reading",
+     "topics": [
+      "Read and comprehend a variety of literary and non-literary texts with understanding",
+      "Identify main ideas, supporting details and key information in written texts",
+      "Analyse, interpret and evaluate ideas presented in different texts",
+      "Distinguish between facts and opinions and identify cause–effect relationships",
+      "Infer meanings and draw conclusions from textual evidence",
+      "Understand the author's perspective, tone and style of writing",
+      "Interpret information presented in different forms such as diagrams, charts and tables",
+      "Connect ideas from the text with personal experiences and social contexts",
+      "Develop critical reading skills through close reading and discussion",
+      "Read independently and engage with texts from diverse cultures and contexts"
+     ]
+    },
+    {
+     "title": "Writing",
+     "topics": [
+      "Write clearly and coherently using appropriate grammar, vocabulary and organisation",
+      "Write in different styles such as narrative, descriptive, expository and persuasive",
+      "Present ideas with a clear beginning, middle and conclusion",
+      "Describe experiences, events and observations in a logical manner",
+      "Express opinions and viewpoints with appropriate reasoning and examples",
+      "Write for real-life purposes such as notices, invitations, advertisements, speeches and messages",
+      "Gather ideas from different sources and organise them effectively in writing",
+      "Write reports, articles and pieces for school magazines, newsletters and journals",
+      "Use technology and digital tools to present ideas through written and visual formats",
+      "Review, edit and improve written work through feedback and self-assessment"
+     ]
+    },
+    {
+     "title": "Listening & Speaking",
+     "topics": [
+      "Listen attentively to conversations, discussions and audio material",
+      "Identify the main ideas and important details in spoken texts",
+      "Analyse and interpret information presented through speeches, discussions and media sources",
+      "Distinguish between key points and supporting information",
+      "Understand instructions, explanations and viewpoints expressed by others",
+      "Note important details and organise information appropriately",
+      "Express ideas clearly and confidently in different situations",
+      "Present opinions, viewpoints and arguments with logical reasoning",
+      "Participate actively in discussions, debates and conversations",
+      "Communicate effectively in formal and informal contexts",
+      "Present ideas through speeches, presentations and oral reports",
+      "Respond appropriately to questions and viewpoints of others",
+      "Interact respectfully with others during discussions and collaborative activities"
+     ]
+    },
+    {
+     "title": "Structures (Grammar) & Vocabulary",
+     "topics": [
+      "Use the sequence of tenses correctly in different contexts of communication",
+      "Identify and apply modal auxiliaries to express ability, obligation, permission, possibility, and advice",
+      "Transform and use reported speech in extended texts including statements, questions, commands, and requests",
+      "Construct sentences using Conditional Clauses (Type 1) to express real and possible situations",
+      "Apply the rules of subject–verb concord to ensure grammatical accuracy in sentences",
+      "Use appropriate determiners to provide clarity and precision in communication",
+      "Identify and construct clauses, including noun clauses and relative clauses",
+      "Expand vocabulary through contextual reading and writing",
+      "Understand meanings of unfamiliar words through context and reference tools such as dictionaries",
+      "Use appropriate words and expressions to communicate ideas clearly",
+      "Apply vocabulary effectively in speaking and writing tasks",
+      "Grammar and vocabulary learning reinforced through editing tasks, sentence transformation, contextual exercises and communicative activities"
+     ]
+    },
+    {
+     "title": "Literature — Prose & Poetry",
+     "topics": [
+      "Read and appreciate a variety of literary texts from different genres",
+      "Analyse characters, themes and ideas presented in literary works",
+      "Interpret events, conflicts and relationships in stories and poems",
+      "Recognise the influence of context, culture and background on literary texts",
+      "Identify literary devices such as simile, metaphor, imagery, repetition and symbolism",
+      "Interpret meanings beyond the literal level through critical reading",
+      "Evaluate characters' actions and motivations",
+      "Express personal responses and interpretations through discussion and creative activities",
+      "Develop an appreciation of the aesthetic and cultural aspects of literature"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/English_LL_SecP1IX_2026-27.pdf",
+    "title": "CBSE Curriculum: English",
+    "year": "2026-27"
+   }
+  }
+ ],
+ "fetchedAt": 1797133809361
+}

@@ -87,6 +87,26 @@ describe("detectParkedDoubts", () => {
     expect(detectParkedDoubts(segs("(dout) stomata kya karte hain"))).toHaveLength(1);
   });
 
+  it("knows Deepgram's Marathi and Tamil spellings of the word (C9)", () => {
+    expect(detectParkedDoubts(segs("माझा डाऊट आहे की बाष्पीभवन कसं होतं"))).toHaveLength(1);
+    expect(detectParkedDoubts(segs("एक डाऊट्स आहे पाणी कसं वाफ होतं"))).toHaveLength(1);
+    expect(detectParkedDoubts(segs("தவுட் இது எப்படி நடக்குது"))).toHaveLength(1);
+    expect(detectParkedDoubts(segs("आता काही डाऊट नाही सगळं कळलं"))).toHaveLength(0);
+  });
+
+  it('a lone "Doubt." heard as "Down." parks a doubt, but only before a question (C3)', () => {
+    // As Deepgram heard it: the bare keyword is a whole utterance.
+    expect(detectParkedDoubts(segs("Down.", "Stomata kya karte hain?"))).toEqual([
+      { segmentId: "s0", quote: "Down. Stomata kya karte hain?" },
+    ]);
+    expect(detectParkedDoubts(segs("Down, why does the moon not fall?"))).toHaveLength(1);
+    // "down" in its everyday sense: not first, or no question, or not cut off.
+    expect(detectParkedDoubts(segs("The ball falls down. Why does it fall?"))).toHaveLength(0);
+    expect(detectParkedDoubts(segs("Down.", "The ball comes back to the ground."))).toHaveLength(0);
+    expect(detectParkedDoubts(segs("Down the hill the water flows, why is that?"))).toHaveLength(0);
+    expect(detectParkedDoubts(segs("Down, the water flows to the sea."))).toHaveLength(0);
+  });
+
   it("is word-bounded: doubtful is not a trigger", () => {
     expect(detectParkedDoubts(segs("ye answer doubtful hai kya sach mein"))).toHaveLength(0);
   });

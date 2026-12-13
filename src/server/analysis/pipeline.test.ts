@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReportEvent } from "@shared/api";
 import { ReportEventSchema } from "@shared/api";
-import { LlmError } from "@shared/llm";
+import { LlmError, LlmQuotaError, QUOTA_MESSAGE } from "@shared/llm";
 import type { Report } from "@shared/report";
 import { createFakeLlm } from "../llm/fake";
 import { BACKUP_RESERVE_MS, createFallbackLlm } from "../llm/fallback";
@@ -264,6 +264,14 @@ describe("pipeline rules", () => {
     expect(events[0]?.type).toBe("error");
   });
 
+  it("the daily allowance used up says so, and when to try again; the session stays saved", async () => {
+    const llm = scriptedLlm(() => {
+      throw new LlmQuotaError();
+    });
+    const events = await collect(analyseSession(requestFrom(segments), { llm, retryDelayMs: 0 }));
+    expect(events).toEqual([{ type: "error", error: { error: "upstream_unavailable", message: QUOTA_MESSAGE, retryable: true } }]);
+  });
+
   it("fails the session when a topic pass fails after the outline", async () => {
     const llm = scriptedLlm((req) => {
       if (req.purpose === "outline") return outline;
@@ -271,6 +279,98 @@ describe("pipeline rules", () => {
     });
     const events = await collect(analyseSession(requestFrom(segments), { llm, retryDelayMs: 0 }));
     expect(events.map((e) => e.type)).toEqual(["outline", "error"]);
+  });
+});
+
+describe("a pass that fails leaves the rest of the report standing (F2)", () => {
+  const segs = segmentsFromLines([TEXT, "Respiration mein glucose todke energy banti hai. Doubt: ATP kya hai?"]);
+  const kp = { statement: "A fact.", importance: "core", source: "general", rationale: "r", verdict: "solid", evidence: "plant sunlight use karke CO2", correction: null, needs: needsFor("solid") };
+  const outline = {
+    topics: [
+      { id: "t1", title: "Photosynthesis", segmentIds: ["s0"] },
+      { id: "t2", title: "Respiration", segmentIds: ["s1"] },
+    ],
+    doubts: [{ id: "d1", question: "What is ATP?", quote: "Doubt: ATP kya hai?", topicId: "t2" }],
+  };
+  const isTopic = (req: LlmStructuredRequest<unknown>, title: string) =>
+    req.purpose === "topic" && JSON.stringify(req.content).includes(`Topic to check: \\"${title}\\"`);
+
+  it("a failed topic is named Not checked yet, and the checked one stands", async () => {
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return outline;
+      if (req.purpose === "doubts") return { answers: [{ doubtId: "d1", answer: "ATP stores energy." }] };
+      if (isTopic(req, "Photosynthesis")) return { keyPoints: [kp, kp, kp] };
+      throw new LlmError("finish_reason length", false);
+    });
+    const report = doneReport(await collect(analyseSession(requestFrom(segs), { llm, retryDelayMs: 0 })));
+    expect(report.status).toBe("complete");
+    expect(report.topics.map((t) => t.title)).toEqual(["Photosynthesis"]);
+    expect(report.unfinished).toEqual([{ id: "t2", title: "Respiration" }]);
+    expect(report.doubts).toEqual([expect.objectContaining({ id: "d1", answer: "ATP stores energy." })]);
+  });
+
+  it("a failed doubts pass gives the fallback answer; the topics stand", async () => {
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return outline;
+      if (req.purpose === "doubts") throw new LlmError("content_filter", false);
+      return { keyPoints: [kp, kp, kp] };
+    });
+    const report = doneReport(await collect(analyseSession(requestFrom(segs), { llm, retryDelayMs: 0 })));
+    expect(report.topics).toHaveLength(2);
+    expect(report.unfinished).toBeUndefined();
+    expect(report.doubts).toEqual([expect.objectContaining({ id: "d1", answer: DOUBT_FALLBACK_ANSWER })]);
+  });
+
+  it("every topic failing fails the report, with a retryable error", async () => {
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return outline;
+      if (req.purpose === "doubts") return { answers: [] };
+      throw new LlmError("finish_reason length", false);
+    });
+    const events = await collect(analyseSession(requestFrom(segs), { llm, retryDelayMs: 0 }));
+    expect(events.at(-1)).toEqual({ type: "error", error: expect.objectContaining({ error: "analysis_failed", retryable: true }) });
+  });
+});
+
+describe("quotes that are not in the transcript (C1)", () => {
+  const segs = segmentsFromLines([TEXT]);
+  const outline = { topics: [{ id: "t1", title: "Photosynthesis", segmentIds: ["s0"] }], doubts: [] };
+  const point = (evidence: string) => ({ statement: "A fact.", importance: "core", source: "general", rationale: "r", verdict: "solid", evidence, correction: null, needs: needsFor("solid") });
+  const romanised = { keyPoints: [point("paudha dhoop se khana banata"), point("hawa se gas leta"), point("patte hare hote"), point("plant sunlight use karke CO2")] };
+  const verbatim = { keyPoints: [point("plant sunlight use karke CO2"), point("paani se glucose banata hai"), point("the oxygen goes out")] };
+
+  it("asks once more for verbatim quotes when most are not in the transcript, and keeps the better answer", async () => {
+    let topicCalls = 0;
+    const nudges: string[] = [];
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return outline;
+      topicCalls++;
+      nudges.push(JSON.stringify(req.content));
+      return topicCalls === 1 ? romanised : verbatim;
+    });
+    const report = doneReport(await collect(analyseSession(requestFrom(segs), { llm, retryDelayMs: 0 })));
+    expect(topicCalls).toBe(2);
+    expect(nudges[1]).toContain("character for character");
+    expect(report.topics[0]!.keyPoints.map((k) => k.verdict)).toEqual(["solid", "solid", "solid"]);
+  });
+
+  it("never shows a silent all-missed: still unmatched after the second ask, the topic is Not checked yet", async () => {
+    const llm = scriptedLlm((req) => (req.purpose === "outline" ? outline : romanised));
+    const events = await collect(analyseSession(requestFrom(segs), { llm, retryDelayMs: 0 }));
+    // The only topic could not be checked: the report fails retryably rather than grade what was said as missed.
+    expect(events.at(-1)).toEqual({ type: "error", error: expect.objectContaining({ error: "analysis_failed", retryable: true }) });
+  });
+
+  it("one unmatched quote among good ones is just that point missed, with no second ask", async () => {
+    let topicCalls = 0;
+    const llm = scriptedLlm((req) => {
+      if (req.purpose === "outline") return outline;
+      topicCalls++;
+      return { keyPoints: [...verbatim.keyPoints, point("hawa se gas leta")] };
+    });
+    const report = doneReport(await collect(analyseSession(requestFrom(segs), { llm, retryDelayMs: 0 })));
+    expect(topicCalls).toBe(1);
+    expect(report.topics[0]!.keyPoints.map((k) => k.verdict)).toEqual(["solid", "solid", "solid", "missed"]);
   });
 });
 

@@ -132,13 +132,22 @@ describe("fallback llm", () => {
     };
     const backup = client("backup");
     const llm = createFallbackLlm(busy, backup.llm, { breaker, onFallback: (_p, reason) => reasons.push(reason) });
-    expect(await collect(llm.streamText({ ...text, purpose: "tutor", firstWordMs: 20 }))).toBe("backup");
+    let backups = 0;
+    const onBackup = () => backups++;
+    expect(await collect(llm.streamText({ ...text, purpose: "tutor", firstWordMs: 20, onBackup }))).toBe("backup");
     expect(reasons).toEqual(["primary slow to start"]);
     expect(breaker.openUntil).toBe(0);
+    expect(backups).toBe(1); // the caller is told the backup wrote it
 
     // In time: the primary's words, and no deadline left running.
     const quick = createFallbackLlm(client("local").llm, client("backup").llm, { breaker });
-    expect(await collect(quick.streamText({ ...text, firstWordMs: 1000 }))).toBe("local");
+    expect(await collect(quick.streamText({ ...text, firstWordMs: 1000, onBackup }))).toBe("local");
+    expect(backups).toBe(1);
+
+    // Skipped while cooling down: told as well.
+    const cooling = createFallbackLlm(client("local").llm, client("backup").llm, { breaker: { openUntil: Date.now() + 60_000 } });
+    expect(await collect(cooling.streamText({ ...text, onBackup }))).toBe("backup");
+    expect(backups).toBe(2);
   });
 
   it("the caller leaving while the primary is slow does not go to the backup", async () => {

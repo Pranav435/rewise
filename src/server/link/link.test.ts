@@ -146,9 +146,29 @@ describe("fetchGuarded", () => {
     await expect(fetchGuarded(start, { fetch: fetcher, signal: aborted })).rejects.toMatchObject({ status: 502, code: "upstream_unavailable", retryable: true });
   });
 
-  it("maps a non-2xx answer to 502", async () => {
-    const fetcher: typeof fetch = async () => new Response("no", { status: 404 });
-    await expect(fetchGuarded(start, { fetch: fetcher, signal: signal() })).rejects.toBeInstanceOf(LinkError);
+  it("maps a non-2xx answer to an honest error: retry only when retrying can help", async () => {
+    const answer = (status: number) => fetchGuarded(start, { fetch: async () => new Response("no", { status }), signal: signal() });
+    await expect(answer(404)).rejects.toBeInstanceOf(LinkError);
+    await expect(answer(404)).rejects.toMatchObject({ status: 400, code: "bad_request", message: "Rewise couldn't find that page. Check the link.", retryable: false });
+    await expect(answer(410)).rejects.toMatchObject({ status: 400, retryable: false });
+    for (const refused of [401, 403, 451]) {
+      await expect(answer(refused)).rejects.toMatchObject({ status: 502, code: "upstream_unavailable", message: expect.stringMatching(/doesn't let Rewise read it.*photo or PDF/), retryable: false });
+    }
+    for (const passing of [408, 429, 500, 503]) {
+      await expect(answer(passing)).rejects.toMatchObject({ status: 502, code: "upstream_unavailable", retryable: true });
+    }
+  });
+
+  it("names itself: sites such as Wikipedia refuse a request without a user agent (C5)", async () => {
+    const agents: Array<string | null> = [];
+    const fetcher: typeof fetch = async (_u, init) => {
+      agents.push(new Headers(init?.headers).get("user-agent"));
+      return html("<p>ok</p>");
+    };
+    await fetchGuarded(start, { fetch: fetcher, signal: signal() });
+    await readLink(new URL("https://youtu.be/dQw4w9WgXcQ"), { fetch: fetcher, signal: signal() }).catch(() => undefined);
+    expect(agents.length).toBeGreaterThanOrEqual(2);
+    for (const agent of agents) expect(agent).toMatch(/^Mozilla\/5\.0 \(compatible; RewiseBot\/1\.0; \+https:\/\//);
   });
 });
 
@@ -388,6 +408,22 @@ describe("POST /api/material/link", () => {
     const timeout = await post(mk(hang, { linkTimeoutMs: 20 }), { ...base, url }, live);
     expect(timeout.status).toBe(502);
     expect(await timeout.json()).toMatchObject({ error: "upstream_unavailable", retryable: true });
+  });
+
+  it("a page with nothing to study is refused, not attached as empty notes (C6)", async () => {
+    const empty = { title: "Example Domain", topics: [], facts: [] };
+    const ai = {
+      run: async () => ({ choices: [{ message: { content: JSON.stringify(empty) }, finish_reason: "stop" }] }),
+      toMarkdown: async () => ({ format: "error" }),
+    } as unknown as Ai;
+    const app = createApp({ fetch: async () => html("<title>Example Domain</title><p>This domain is for use in documentation examples.</p>"), log: () => undefined });
+    const res = await post(app, { ...base, url: "https://example.com/" }, { AI: ai });
+    expect(res.status).toBe(415);
+    expect(await res.json()).toEqual({
+      error: "unsupported_media",
+      message: "That page has no study content Rewise can use. Try a photo or PDF of your notes instead.",
+      retryable: false,
+    });
   });
 
   it("logs only the host, byte count and timing", async () => {

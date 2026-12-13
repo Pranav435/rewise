@@ -54,6 +54,8 @@ export interface LlmTextRequest {
    * then (busy with other work), the call goes to the backup instead. Only the fallback client reads it.
    */
   firstWordMs?: number;
+  /** Called when the call goes to the backup model instead of the primary. Only the fallback client calls it. */
+  onBackup?: () => void;
 }
 
 export class LlmError extends Error {
@@ -66,6 +68,20 @@ export class LlmError extends Error {
     this.name = "LlmError";
   }
 }
+
+/**
+ * The model's provider has no allowance left today (Workers AI 4006: the account's daily Neurons are used up; they
+ * come back at 00:00 UTC, 05:30 in India). Retrying today does not help, so the student is told when it will.
+ */
+export class LlmQuotaError extends LlmError {
+  constructor(message = "Workers AI daily free allocation used up (4006)") {
+    super(message, false);
+    this.name = "LlmQuotaError";
+  }
+}
+
+/** What the student is told when the daily allowance is used up (LlmQuotaError). */
+export const QUOTA_MESSAGE = "Rewise has reached its daily limit. Your session is saved: try again after 5:30 am.";
 
 export interface LlmClient {
   readonly kind: "workers-ai" | "local" | "fake";

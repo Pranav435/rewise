@@ -137,10 +137,11 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
         <h2 id="set-privacy-h">Privacy</h2>
         <p className="small muted">
           Rewise listens only while a session is running. Your voice goes to a speech service to become text and is not
-          kept; transcripts stay on this phone.{" "}
+          kept. Your words are sent to Rewise's AI to be checked; the server doesn't keep the transcript, which stays only on
+          this phone.{" "}
           {session
-            ? "Reports, your profile and what Rewise knows about you are kept with your account; deleting it deletes them."
-            : "Without an account nothing is kept after you close Rewise."}
+            ? "Reports, your profile and what Rewise knows about you are kept with your account; deleting it deletes them. Signing out takes them off this phone."
+            : "Without an account nothing is kept: it's cleared the next time you open Rewise."}
         </p>
       </section>
     </div>

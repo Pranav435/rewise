@@ -105,6 +105,33 @@ describe("languageProfile", () => {
     expect(Object.fromEntries(p.mix.map((m) => [m.lang, m.share]))).toEqual({ ta: 0.5, en: 0.5 });
   });
 
+  test("an English word tagged with a language the session writes in its own script is English (C1)", () => {
+    const at = (text: string, lang: string, i: number) => ({ text, startMs: i, endMs: i + 1, lang });
+    // Deepgram tags code-mixed speech by the utterance: every word here came back "hi".
+    const p = languageProfile([
+      { text: "", words: [at("state", "hi", 0), at("government", "hi", 1), at("का", "hi", 2), at("revision", "hi", 3), at("होगा.", "hi", 4)] },
+      { text: "", words: [at("Chief", "hi", 5), at("Minister", "hi", 6)] },
+      { text: "", words: [at("hai", "hi", 7)] },
+    ]);
+    expect(Object.fromEntries(p.mix.map((m) => [m.lang, m.share]))).toEqual({ en: 0.63, hi: 0.38 });
+    // Without any Devanagari, a Latin word's Indian-language tag is still all there is to go on.
+    const roman = languageProfile([{ text: "", words: [at("state", "hi", 0), at("sarkar", "hi", 1)] }]);
+    expect(roman.mix).toEqual([{ lang: "hi", share: 1 }]);
+  });
+
+  test("the real Hinglish civics recording measures as Hindi and English, not 100% Hindi (C1)", async () => {
+    const fixture = (await import(/* @vite-ignore */ "../../fixtures/segments/c1-civics-real.json")) as {
+      default: { analyseRequest: { segments: Parameters<typeof languageProfile>[0] } };
+    };
+    const segments = fixture.default.analyseRequest.segments;
+    // As Deepgram sent it: every word, English ones included, tagged "hi".
+    expect(segments.flatMap((s) => s.words ?? []).every((w) => w.lang === "hi")).toBe(true);
+    const p = languageProfile(segments);
+    expect(p.mix.map((m) => m.lang).sort()).toEqual(["en", "hi"]);
+    expect(shareOf(p, "en")).toBeGreaterThanOrEqual(0.25);
+    expect(shareOf(p, "hi")).toBeGreaterThanOrEqual(0.5);
+  });
+
   test("a Bengali tag beats the Romanised Hindi list on words both share (ki, ke)", () => {
     const words = ["tumi", "ki", "kore", "ami", "ki", "ke"].map((text, i) => ({ text, startMs: i, endMs: i + 1, lang: "bn" }));
     expect(languageProfile([{ text: "", words }]).mix).toEqual([{ lang: "bn", share: 1 }]);

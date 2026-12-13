@@ -118,6 +118,8 @@ export interface AccountStoreDeps {
   navigate?: (url: string) => void;
   /** A session is recording (default: what App.tsx reports). A restart the student did not ask for waits for it. */
   isRecording?: () => boolean;
+  /** Takes an account's copy off this phone at sign-out (src/client/account/local-data.ts). */
+  forgetLocal?: (owner: string) => Promise<void>;
 }
 
 /** How often a restart the student did not ask for checks whether the recording has ended. */
@@ -196,9 +198,12 @@ export function createAccountStore(deps: AccountStoreDeps, boot: AccountSnapshot
     },
 
     async signOut() {
+      const owner = ownerFor(snap);
       try {
         await deps.api.logout();
       } finally {
+        // A shared phone: the next person must not find this student's sessions, notes or conversations.
+        await deps.forgetLocal?.(owner).catch(() => undefined);
         writeCachedSession(null);
         reload();
       }

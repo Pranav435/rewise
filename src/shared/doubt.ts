@@ -5,7 +5,8 @@
  *
  * Rule 1, the trigger word: a doubt is parked where a trigger token appears (case-insensitive, word-bounded)
  * AND it is not inside a negation phrase AND at least 2 words of question content follow the
- * trigger, either later in the same segment or at the start of the next segment.
+ * trigger, either later in the same segment or at the start of the next segment. A soft trigger (DOUBT_SOFT_TRIGGERS,
+ * "Down." for a lone "Doubt.") counts only at the start of its segment and only before a question.
  * Each trigger occurrence parks at most one doubt. "doubt clear ho gaya" is not a parked doubt.
  *
  * Rule 2, natural language (decision 27): a doubt is also parked where a cue (DOUBT_CUES) says the student does not
@@ -41,6 +42,9 @@ export const DOUBT_TRIGGERS = [
   "डाउट",
   "डाउट्स",
   "डौट",
+  // Deepgram's spelling in a Marathi sentence, 2026-12-13 (C9).
+  "डाऊट",
+  "डाऊट्स",
   "ডাউট",
   "ডাউটস",
   "ડાઉટ",
@@ -49,8 +53,10 @@ export const DOUBT_TRIGGERS = [
   "டவுட்டு",
   "டவுட்ஸ்",
   "டௌட்",
-  // Deepgram's spelling of a spoken "doubt" in a Tamil sentence, 2026-11-29.
+  // Deepgram's spellings of a spoken "doubt" in a Tamil sentence, 2026-11-29 and 2026-12-13 (C9).
   "டவுத்",
+  "தவுட்",
+  "தவுட்டு",
   "డౌట్",
   "డౌటు",
   "డౌట్స్",
@@ -58,6 +64,14 @@ export const DOUBT_TRIGGERS = [
   "ಡೌಟು",
   "ಡೌಟ್ಸ್",
 ] as const;
+
+/**
+ * "Doubt." said on its own is heard as "Down." (C3, 2026-12-13: with endpointing at 100 ms the lone keyword is a
+ * whole utterance). Such a word parks a doubt only as the first word of its segment, said alone or cut off by
+ * punctuation ("Down." / "Down,"), and only when a question follows it (a question word or "?"), in the rest of the
+ * segment or the next one: "down" is an everyday word.
+ */
+export const DOUBT_SOFT_TRIGGERS = ["down"] as const;
 
 /**
  * Phrases that contain a trigger but park nothing. Matched case-insensitively after
@@ -87,10 +101,15 @@ export const DOUBT_NEGATIONS = [
   "कोई डाउट नहीं",
   "डाउट नहीं",
   "डाउट क्लियर",
+  "कोई डाऊट नहीं",
+  "डाऊट नहीं",
+  "डाऊट क्लियर",
   // Marathi ("doubt nahi" as in Hindi)
   "kahi doubt nahi",
   "डाउट नाही",
   "काही डाउट नाही",
+  "डाऊट नाही",
+  "काही डाऊट नाही",
   // Bengali
   "doubt nei",
   "kono doubt nei",
@@ -110,6 +129,8 @@ export const DOUBT_NEGATIONS = [
   "டவுட் இல்ல",
   "டவுட் இல்லை",
   "டவுட்டு இல்ல",
+  "தவுட் இல்ல",
+  "தவுட் இல்லை",
   "டவுட் க்ளியர்",
   // "without a doubt"
   "doubt illama",

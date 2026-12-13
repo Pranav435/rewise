@@ -1,0 +1,422 @@
+{
+ "board": "cbse",
+ "level": "class-10",
+ "subjects": [
+  {
+   "subject": "Mathematics (Standard 041 & Basic 241)",
+   "units": [
+    {
+     "title": "UNIT I: NUMBER SYSTEMS",
+     "topics": [
+      "REAL NUMBERS",
+      "Fundamental Theorem of Arithmetic",
+      "Proofs of irrationality of √2, √3, √5"
+     ]
+    },
+    {
+     "title": "UNIT II: ALGEBRA",
+     "topics": [
+      "POLYNOMIALS",
+      "Zeros of a polynomial",
+      "Relationship between zeros and coefficients of quadratic polynomials",
+      "PAIR OF LINEAR EQUATIONS IN TWO VARIABLES",
+      "Pair of linear equations in two variables and graphical method of their solution, consistency/inconsistency",
+      "Algebraic conditions for number of solutions",
+      "Solution of a pair of linear equations in two variables algebraically – by substitution, by elimination",
+      "QUADRATIC EQUATIONS",
+      "Standard form of a quadratic equation ax² + bx + c = 0, (a ≠ 0)",
+      "Solutions of quadratic equations (only real roots) by factorization, and by using quadratic formula",
+      "Relationship between discriminant and nature of roots",
+      "Situational problems based on quadratic equations related to day-to-day activities",
+      "ARITHMETIC PROGRESSIONS",
+      "Motivation for studying Arithmetic Progression",
+      "Derivation of the nth term and sum of the first n terms of AP and their application in solving daily life problems"
+     ]
+    },
+    {
+     "title": "UNIT III: COORDINATE GEOMETRY",
+     "topics": [
+      "Coordinate Geometry",
+      "Review: Concepts of coordinate geometry. Distance formula. Section formula (internal division)"
+     ]
+    },
+    {
+     "title": "UNIT IV: GEOMETRY",
+     "topics": [
+      "TRIANGLES",
+      "Definitions, examples, counter examples of similar triangles",
+      "(Prove) If a line is drawn parallel to one side of a triangle to intersect the other two sides in distinct points, the other two sides are divided in the same ratio",
+      "State (without proof) If a line divides two sides of a triangle in the same ratio, the line is parallel to the third side",
+      "State (without proof) If in two triangles, the corresponding angles are equal, their corresponding sides are proportional and the triangles are similar",
+      "State (without proof) If the corresponding sides of two triangles are proportional, their corresponding angles are equal and the two triangles are similar",
+      "State (without proof) If one angle of a triangle is equal to one angle of another triangle and the sides including these angles are proportional, the two triangles are similar",
+      "CIRCLES",
+      "Tangent to a circle at point of contact",
+      "(Prove) The tangent at any point of a circle is perpendicular to the radius through the point of contact",
+      "(Prove) The lengths of tangents drawn from an external point to a circle are equal"
+     ]
+    },
+    {
+     "title": "UNIT V: TRIGONOMETRY",
+     "topics": [
+      "INTRODUCTION TO TRIGONOMETRY",
+      "Trigonometric ratios of an acute angle of a right-angled triangle. Proof of their existence (well defined)",
+      "Motivate the ratios whichever are defined at 0° and 90°. Values of the trigonometric ratios of 30°, 45° and 60°",
+      "Relationships between the ratios",
+      "TRIGONOMETRIC IDENTITIES",
+      "Proof and applications of the identity sin²A + cos²A = 1",
+      "Only simple identities to be given",
+      "HEIGHTS AND DISTANCES: Angle of elevation, Angle of Depression",
+      "Simple problems on heights and distances. Problems should not involve more than two right triangles. Angles of elevation/depression should be only 30°, 45°, and 60°"
+     ]
+    },
+    {
+     "title": "UNIT VI: MENSURATION",
+     "topics": [
+      "AREAS RELATED TO CIRCLES",
+      "Area of sectors and segments of a circle",
+      "Problems based on areas and perimeter/circumference of the above said plane figures (central angle restricted to 60°, 90° and 120°)",
+      "SURFACE AREAS AND VOLUMES",
+      "Surface areas and volumes of combinations of any two of the following: cubes, cuboids, spheres, hemispheres and right circular cylinders/cones"
+     ]
+    },
+    {
+     "title": "UNIT VII: STATISTICS AND PROBABILITY",
+     "topics": [
+      "STATISTICS",
+      "Mean, median and mode of grouped data (bimodal situation to be avoided)",
+      "PROBABILITY",
+      "Classical definition of probability",
+      "Simple problems on finding the probability of an event"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/Maths_SecP1X_2026-27.pdf",
+    "title": "CBSE Curriculum: Mathematics (Standard 041 & Basic 241)",
+    "year": "2026-27"
+   }
+  },
+  {
+   "subject": "Science",
+   "units": [
+    {
+     "title": "Unit I: Chemical Substances - Nature and Behaviour",
+     "topics": [
+      "Chemical Reactions and Equations: Chemical reactions, Chemical equation, Balanced chemical equation",
+      "Types of chemical reactions: combination, decomposition, displacement, double displacement, precipitation",
+      "Endothermic exothermic reactions, oxidation and reduction",
+      "Periodic Classification of Elements: Döbereiner’s Triads, Newlands’ Law of Octaves, Mendeléev’s Periodic Table, Modern Periodic Table and the Modern, Metallic and Non-metallic Properties",
+      "Acids, Bases and Salts: Acids and Bases – definitions in terms of furnishing of H+ and OH– ions, identification using indicators, chemical properties, examples and uses, neutralization",
+      "Concept of pH scale (Definition relating to logarithm not required), importance of pH in everyday life",
+      "Preparation and uses of Sodium Hydroxide, Bleaching Powder, Baking soda, Washing soda and Plaster of Paris",
+      "Metals and Non-metals: Properties of metals and non-metals; Reactivity series",
+      "Formation and properties of ionic compounds; Basic metallurgical processes; Corrosion and its prevention",
+      "Carbon and its Compounds: Covalent bonds – formation and properties of covalent compounds, Versatile nature of carbon",
+      "Hydrocarbons – saturated and unsaturated, Homologous series",
+      "Nomenclature of alkanes, alkenes, alkyne and carbon compounds containing functional groups (halogens, alcohol, ketones, aldehydes)",
+      "Chemical properties of carbon compounds (combustion, oxidation, addition and substitution reaction)",
+      "Ethanol and Ethanoic acid (only properties and uses), soaps and detergents"
+     ]
+    },
+    {
+     "title": "Unit II: World of Living",
+     "topics": [
+      "Life processes: ‘Living Being’",
+      "Basic concept of nutrition, respiration, transport and excretion in plants and animals",
+      "Control and co-ordination in animals and plants: Tropic movements in plants",
+      "Introduction of plant hormones",
+      "Control and co-ordination in animals: Nervous system",
+      "Voluntary, involuntary and reflex action",
+      "Chemical co-ordination: animal hormones",
+      "Reproduction: Reproduction in animals and plants (asexual and sexual)",
+      "Reproductive health - need and methods of family planning",
+      "Safe sex vs HIV/AIDS",
+      "Child bearing and women’s health",
+      "Heredity; Mendel’s contribution - Laws for inheritance of traits",
+      "Sex determination; brief introduction",
+      "Evolution: Acquired and Inherited Traits, Speciation, Evolution and Classification, Tracing Evolutionary Relationships, Fossils, Evolution by Stages, Human Evolution"
+     ]
+    },
+    {
+     "title": "Unit III: Natural Phenomena",
+     "topics": [
+      "Reflection of light by curved surfaces; Images formed by spherical mirrors",
+      "Centre of curvature, principal axis, principal focus, focal length, mirror formula (Derivation not required), magnification",
+      "Refraction; Laws of refraction, refractive index",
+      "Refraction of light by spherical lens; Image formed by spherical lenses",
+      "Lens formula (Derivation not required); Magnification; Power of a lens",
+      "Functioning of a lens in human eye, defects of vision and their corrections",
+      "Applications of spherical mirrors and lenses",
+      "Refraction of light through a prism, dispersion of light, scattering of light, applications in daily life (excluding colour of the sun at sunrise and sunset)"
+     ]
+    },
+    {
+     "title": "Unit IV: Effects of Current",
+     "topics": [
+      "Electric current, potential difference and electric current",
+      "Ohm’s law; Resistance, Resistivity, Factors on which the resistance of a conductor depends",
+      "Series combination of resistors, parallel combination of resistors and its applications in daily life",
+      "Heating effect of electric current and its applications in daily life",
+      "Electric power, Interrelation between P, V, I and R",
+      "Magnetic effects of current: Magnetic field, field lines, field due to a current carrying conductor, field due to current carrying coil or solenoid",
+      "Force on current carrying conductor, Fleming’s Left Hand Rule, Direct current",
+      "Alternating current: frequency of AC",
+      "Advantage of AC over DC",
+      "Domestic electric circuits",
+      "Motor, Electromagnetic Induction, Electric Generator"
+     ]
+    },
+    {
+     "title": "Unit V: Natural Resources",
+     "topics": [
+      "Our environment: Eco-system, Environmental problems, Ozone depletion, waste production and their solutions",
+      "Biodegradable and non-biodegradable substances"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/Science_SecP1_2026-27.pdf",
+    "title": "CBSE Curriculum: Science",
+    "year": "2026-27"
+   }
+  },
+  {
+   "subject": "Social Science",
+   "units": [
+    {
+     "title": "History: Chapter I – The Rise of Nationalism in Europe",
+     "topics": [
+      "Impact of the French Revolution on European countries in the making of a nation state",
+      "Nature of the diverse social movements of the time",
+      "Evolution of the idea of nationalism and the formation of nation states in Europe",
+      "Reasons which led to the First World War"
+     ]
+    },
+    {
+     "title": "History: Chapter 2 – Nationalism in India",
+     "topics": [
+      "Facets of nationalistic movements that ushered in the sense of collective belonging",
+      "Effectiveness of the strategies applied by Gandhiji and other leaders",
+      "Effects of the First World War",
+      "Khilafat & Non-Cooperation Movement"
+     ]
+    },
+    {
+     "title": "History: Chapter 3 – The Making of a Global World",
+     "topics": [
+      "Subtopic 1. The pre-modern world",
+      "Subtopic 2. 19th century 1815-1914",
+      "Subtopic 3. The inter-war economy",
+      "Subtopic 4. Rebuilding of world economy: the post war era",
+      "End of Bretton Woods & the beginning of “Globalisation”"
+     ]
+    },
+    {
+     "title": "History: Chapter 4 – The Age of Industrialisation",
+     "topics": [
+      "Economic, political, social features of Pre and Post Industrialization",
+      "How industrialization impacted colonies with specific focus on India"
+     ]
+    },
+    {
+     "title": "History: Chapter 5 – Print Culture and the Modern World",
+     "topics": [
+      "Development of Print from its beginnings in East Asia to its expansion in Europe and India",
+      "Handwritten manuscripts versus print technology",
+      "Role of the Print revolution and its impact"
+     ]
+    },
+    {
+     "title": "Geography: Chapter 1 – Resources and Development",
+     "topics": [
+      "Resources are interdependent",
+      "Planning is essential in judicious utilisation of resources",
+      "Rationale for development of resources",
+      "Non-optimal land utilisation in India",
+      "Remedial measures for optimal utilisation of underutilized resources"
+     ]
+    },
+    {
+     "title": "Geography: Chapter 2 – Forest and Wildlife Resources",
+     "topics": [
+      "Conserving forests and wildlife and their interdependency",
+      "Role of grazing and wood cutting in development and degradation",
+      "Conservation of biodiversity under sustainable development"
+     ]
+    },
+    {
+     "title": "Geography: Chapter 3 – Water Resources",
+     "topics": [
+      "Reasons for conservation of water resource in India",
+      "How multipurpose projects support the requirement of water"
+     ]
+    },
+    {
+     "title": "Geography: Chapter 4 – Agriculture",
+     "topics": [
+      "Role played by agriculture in our economy and society",
+      "Challenges faced by the farming community in India",
+      "Crop production, types of farming"
+     ]
+    },
+    {
+     "title": "Geography: Chapter 5 – Minerals and Energy Resources",
+     "topics": [
+      "Minerals and energy resources"
+     ]
+    },
+    {
+     "title": "Geography: Chapter 6 – Manufacturing Industries",
+     "topics": [
+      "Types of manufacturing industries based on input materials, processes and end products",
+      "Impact of manufacturing industries on the environment",
+      "Relation between availability of raw material and location of the industry"
+     ]
+    },
+    {
+     "title": "Geography: Chapter 7 – Life Lines of National Economy",
+     "topics": [
+      "Lifelines of national economy"
+     ]
+    },
+    {
+     "title": "Political Science: Chapter 1 – Power-sharing",
+     "topics": [
+      "Need for power sharing in democracy",
+      "Challenges faced by Belgium and Sri Lanka in ensuring effective power sharing",
+      "Power sharing of India compared with Sri Lanka and Belgium",
+      "Purpose of power sharing in preserving unity and stability"
+     ]
+    },
+    {
+     "title": "Political Science: Chapter 2 – Federalism",
+     "topics": [
+      "How federalism is being practised in India",
+      "Policies and politics that have strengthened federalism in practice"
+     ]
+    },
+    {
+     "title": "Political Science: Chapter 3 – Gender, Religion and Caste",
+     "topics": [
+      "Role and differences of Gender, religion and Caste in practising democracy",
+      "Expressions based on differences in a democracy"
+     ]
+    },
+    {
+     "title": "Political Science: Chapter 4 – Political Parties",
+     "topics": [
+      "Process of parties getting elected",
+      "Significance of the right to vote and duties as citizens",
+      "Role, purpose and number of political parties in democracy"
+     ]
+    },
+    {
+     "title": "Political Science: Chapter 5 – Outcomes of Democracy",
+     "topics": [
+      "Quality of government, economic well-being, inequality, social differences, conflict, freedom and dignity"
+     ]
+    },
+    {
+     "title": "Economics: Chapter 1 – Development",
+     "topics": [
+      "Processes involved in setting developmental goals",
+      "Per capita income and the economic condition of the nation",
+      "Comparing per capita income of some countries",
+      "Multiple perspectives on the need of development"
+     ]
+    },
+    {
+     "title": "Economics: Chapter 2 – Sectors of the Indian Economy",
+     "topics": [
+      "Economic activities in different sectors",
+      "Organised and unorganised sectors providing employment",
+      "Role of the unorganised sector",
+      "Role of the Public and Private sectors"
+     ]
+    },
+    {
+     "title": "Economics: Chapter 3 – Money and Credit",
+     "topics": [
+      "Money as a medium of exchange in transactions of goods and services",
+      "Various sources of credit",
+      "Significance and role of self-help groups"
+     ]
+    },
+    {
+     "title": "Economics: Chapter 4 – Globalisation and the Indian Economy",
+     "topics": [
+      "What is Globalisation?",
+      "Factors that have enabled Globalisation",
+      "Production across the countries",
+      "World Trade Organisation",
+      "The Struggle for a Fair Globalisation",
+      "Role of G20 and India's role"
+     ]
+    },
+    {
+     "title": "Economics: Chapter 5 – Consumer Rights (Project Work)",
+     "topics": [
+      "Consumer Rights OR Social Issues OR Sustainable Development"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/SocialScience_SecP1X_2026-27.pdf",
+    "title": "CBSE Curriculum: Social Science",
+    "year": "2026-27"
+   }
+  },
+  {
+   "subject": "English Language and Literature",
+   "units": [
+    {
+     "title": "Section A – Reading Skills",
+     "topics": [
+      "Reading Comprehension through Unseen Passage",
+      "Discursive passage of 400-450 words",
+      "Case-based factual passage (with visual input – statistical data, chart etc.) of 200-250 words",
+      "Multiple Choice Questions / Objective Type Questions and Short Answer Questions",
+      "Comprehension, interpretation, analysis, inference, evaluation and vocabulary"
+     ]
+    },
+    {
+     "title": "Section B – Writing Skills and Grammar",
+     "topics": [
+      "Grammar: Determiners",
+      "Tenses",
+      "Modals",
+      "Subject – verb concord",
+      "Reported speech: Commands and requests",
+      "Reported speech: Statements",
+      "Reported speech: Questions",
+      "Gap Filling / Editing / Transformation exercises",
+      "Accurate use of spelling, punctuation and grammar in context",
+      "Writing a Formal Letter based on a given situation",
+      "Writing an Analytical Paragraph on a given Map / Chart / Graph / Cues"
+     ]
+    },
+    {
+     "title": "Section C – Language through Literature",
+     "topics": [
+      "Reference to the Context: extract from Drama / Prose",
+      "Reference to the Context: extract from poetry",
+      "Multiple Choice Questions / Objective Type Questions, Very Short Answer Questions, Short Answer Questions",
+      "Inference, analysis, interpretation, evaluation and vocabulary",
+      "Short Answer Type Questions from First Flight",
+      "Short Answer Type Questions from Footprints Without Feet",
+      "Long Answer Type Questions from First Flight",
+      "Long Answer Type Questions from Footprints Without Feet",
+      "Creativity, imagination and extrapolation beyond the text and across the text"
+     ]
+    }
+   ],
+   "source": {
+    "url": "https://cbseacademic.nic.in/web_material/CurriculumMain27/SecPart1/English_LL_SecP1_2026-27.pdf",
+    "title": "CBSE Curriculum: English Language and Literature",
+    "year": "2026-27"
+   }
+  }
+ ],
+ "fetchedAt": 1797133845560
+}

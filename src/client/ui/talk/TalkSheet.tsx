@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { languageName, likelyRecapLang, type LanguageProfile } from "@shared/language";
 import type { Report } from "@shared/report";
+import { TALK_TURN_MAX_CHARS } from "@shared/config";
 import type { TalkTurn } from "@shared/talk";
 import { browserSpeech } from "../../audio/recap-player";
 import { piperVoices } from "../../audio/piper/client";
@@ -405,7 +406,7 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
               type="text"
               autoComplete="off"
               enterKeyHint="send"
-              maxLength={2000}
+              aria-describedby={draft.length > TALK_TURN_MAX_CHARS ? `${inputId}-long` : undefined}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
             />
@@ -413,6 +414,11 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
               Send
             </button>
           </div>
+          {draft.length > TALK_TURN_MAX_CHARS && (
+            <p id={`${inputId}-long`} className="small muted">
+              That's long: Rewise reads the last {TALK_TURN_MAX_CHARS.toLocaleString("en-IN")} characters, so put your question at the end.
+            </p>
+          )}
         </form>
 
         <p className="talk__note">{HEADPHONES}</p>

@@ -78,6 +78,8 @@ const MEMORY_BODY_LIMIT = 2 * 1024 * 1024;
 const PRACTICE_CHECK_BODY_LIMIT = 32 * 1024;
 const TUTOR_BODY_LIMIT = 512 * 1024;
 const MAX_RESOURCE_WORDS = 6000;
+const STUDIO_PROBE_MS = 3000;
+const NO_STUDY_CONTENT = "That page has no study content Rewise can use. Try a photo or PDF of your notes instead.";
 /** Deepgram temporary token lifetime: it only has to be valid while the socket opens (reconnects fetch a new one). */
 const SPEECH_TOKEN_TTL_SECONDS = 120;
 const DEEPGRAM_GRANT_URL = "https://api.deepgram.com/v1/auth/grant";
@@ -118,7 +120,7 @@ export function createApp(options: AppOptions = {}) {
 
   const fail = (
     c: Context,
-    status: 400 | 404 | 413 | 415 | 429 | 500 | 502 | 503,
+    status: 400 | 403 | 404 | 413 | 415 | 429 | 500 | 502 | 503,
     error: ApiError["error"],
     message: string,
     retryable = false,
@@ -135,9 +137,18 @@ export function createApp(options: AppOptions = {}) {
    * Per-IP rate limit on a route that spends provider credit (an IPv6 visitor's whole /64 counts as one: rate-limit.ts). Skipped in mock mode (nothing is spent) and when the
    * binding is absent (unit tests). If the limiter itself fails, the request goes through: a limiter outage must
    * not take the app down.
+   *
+   * Also refuses a request another website's page sends (F4, F11): the Workers AI Neurons and the Deepgram credit are
+   * for Rewise's own pages. A browser always says where a request comes from (Origin, Sec-Fetch-Site); a request
+   * with neither (a script, a test) is let through, to the rate limit.
    */
   const rateLimit = (pick: (env: Env) => RateLimit | undefined) =>
     createMiddleware<{ Bindings: Env }>(async (c, next) => {
+      const origin = c.req.header("origin");
+      if (c.req.header("sec-fetch-site") === "cross-site" || (origin && origin !== new URL(c.req.url).origin)) {
+        log("origin.blocked", { route: c.req.path });
+        return fail(c, 403, "forbidden", "Cross-site requests are not allowed.");
+      }
       const limiter = pick(c.env);
       if (limiter && c.env.FORCE_MOCK !== "1") {
         let allowed = true;
@@ -219,7 +230,30 @@ export function createApp(options: AppOptions = {}) {
     return c.json(result);
   });
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  /**
+   * `?deep=1` also asks the Mac Studio's gateway whether it is up (F5): a sleeping Studio or a dropped tunnel then shows
+   * before the stage, not in the first report. The gateway's own /health, next to its /v1, within STUDIO_PROBE_MS.
+   */
+  app.get("/api/health", async (c) => {
+    if (c.req.query("deep") !== "1") return c.json({ ok: true });
+    const { mode } = resolveLlm(c.env);
+    const base = c.env.LOCAL_LLM_URL?.trim();
+    let studio: "up" | "down" | "not-configured" = "not-configured";
+    let studioMs = 0;
+    if (base && c.env.FORCE_MOCK !== "1") {
+      const started = now();
+      try {
+        const res = await doFetch(`${base.replace(/\/+$/, "").replace(/\/v1$/, "")}/health`, { signal: AbortSignal.timeout(STUDIO_PROBE_MS) });
+        studio = res.ok ? "up" : "down";
+        await res.body?.cancel().catch(() => undefined);
+      } catch {
+        studio = "down";
+      }
+      studioMs = now() - started;
+    }
+    c.header("cache-control", "no-store");
+    return c.json({ ok: true, analysis: mode, studio, studioMs, workersAi: Boolean(c.env.AI) && c.env.AI_OFFLINE !== "1" });
+  });
 
   app.get("/api/config", (c) => {
     const { mode } = resolveLlm(c.env);
@@ -377,7 +411,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // ------------------------------------------------------------ material from a link (P1)
-  // No auth or rate limiting by design (open URL); a Workers rate-limiting binding (`ratelimit` in wrangler config, checked here before fetching) would go in front of this route.
+  // Open to any URL that passes parseSafeUrl, behind the LLM routes' rate limit (llmLimit).
   app.post(API_ROUTES.materialLink, llmLimit, requireJson, limit(LINK_BODY_LIMIT), async (c) => {
     let json: unknown;
     try {
@@ -403,6 +437,9 @@ export function createApp(options: AppOptions = {}) {
             });
       const digest = await digestLink({ url: url.href, host: link.host, title: link.title, text: link.text }, parsed.data.level, deps, c.req.raw.signal);
       log("material.link", { mode, host: link.host, bytes: link.bytes, ms: now() - started, facts: digest.facts.length });
+      // A page with nothing to study (a home page, a menu of links, example.com) would sit on the session as empty notes
+      // (C6, 2026-12-13).
+      if (digest.facts.length === 0) return fail(c, 415, "unsupported_media", NO_STUDY_CONTENT);
       const body: MaterialResponse = { digest };
       return c.json(body);
     } catch (error) {

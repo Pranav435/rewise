@@ -15,7 +15,7 @@
  * developers.cloudflare.com/workers-ai (pricing, json-mode, markdown-conversion, data-usage).
  */
 import { ANALYSIS_MODEL, STRUCTURED_SEED, STRUCTURED_TEMPERATURE, VISION_MODEL } from "@shared/config";
-import { LlmError, type LlmClient, type LlmContent, type LlmStructuredRequest, type LlmTextRequest } from "@shared/llm";
+import { LlmError, LlmQuotaError, type LlmClient, type LlmContent, type LlmStructuredRequest, type LlmTextRequest } from "@shared/llm";
 
 export const WORKERS_AI_TIMEOUT_MS = 240_000;
 
@@ -104,7 +104,7 @@ const num = (v: unknown): number | undefined => (typeof v === "number" && Number
  * 4006 = the account's daily free Neurons are used up (retrying today does not help); 3040 = capacity, 3007 = timeout.
  */
 export function workersAiError(code: number | undefined, status?: number): LlmError {
-  if (code === 4006) return new LlmError("Workers AI daily free allocation used up (4006)", false);
+  if (code === 4006) return new LlmQuotaError();
   const label = `Workers AI error${code ? ` ${code}` : ""}${status ? ` (HTTP ${status})` : ""}`;
   if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) return new LlmError(label, false);
   return new LlmError(label, true);

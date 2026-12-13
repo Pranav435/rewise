@@ -140,7 +140,17 @@ const SCREEN_READER_WORDS = [
 ];
 
 const meaningful = (text: string): number => talkWords(text).filter((w) => !BACKCHANNEL.has(w)).length;
-const clip = (text: string): string => text.slice(0, TALK_TURN_MAX_CHARS).trim();
+/**
+ * A turn longer than TALK_TURN_MAX_CHARS keeps its end, from the start of a word: the question comes last (C11,
+ * 2026-12-13: a long typed turn kept its start and lost the question at the end).
+ */
+export function clip(text: string): string {
+  const t = text.trim();
+  if (t.length <= TALK_TURN_MAX_CHARS) return t;
+  const tail = t.slice(-(TALK_TURN_MAX_CHARS - 1));
+  const space = tail.search(/\s/);
+  return `…${(space >= 0 && space < 40 ? tail.slice(space) : tail).trim()}`;
+}
 const join = (a: string, b: string): string => (a && b ? `${a} ${b}` : a || b);
 const EMPTY_PENDING = { text: "", segments: [] as Segment[] };
 
@@ -234,6 +244,9 @@ export function createConversation(deps: ConversationDeps): ConversationControll
   function addTurn(turn: Omit<TalkTurn, "id" | "at">): void {
     const text = clip(turn.text);
     if (!text) return;
+    // The same words again, with no answer between (sent again after a failed reply): one turn, asked again (C11).
+    const last = turns.at(-1);
+    if (turn.role === "student" && last?.role === "student" && last.text.toLowerCase() === text.toLowerCase()) return;
     // Strictly increasing times: memory marks how far it has learned by a turn's time.
     const at = Math.max(deps.now(), (turns.at(-1)?.at ?? 0) + 1);
     turns = [...turns, { ...turn, text, id: deps.randomId(), at }];

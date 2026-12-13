@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import type { TutorEvent, TutorRequest } from "@shared/api";
 import { TALK_MAX_REPLY_WORDS, TALK_MAX_TURNS_SENT } from "@shared/config";
-import { LlmError, type LlmClient, type LlmStructuredRequest, type LlmTextRequest } from "@shared/llm";
+import { LlmError, LlmQuotaError, QUOTA_MESSAGE, type LlmClient, type LlmStructuredRequest, type LlmTextRequest } from "@shared/llm";
 import type { Report } from "@shared/report";
 import { createFakeLlm } from "../llm/fake";
 import { SPEECH_LINE_PURPOSE, TUTOR_OPEN_LINE, TUTOR_TURNS_HEADING, openingPoint, recentTurns, speechLinePrompt, tutorPrompt } from "./prompts";
-import { TALK_LANGUAGE_FULL_WORDS, dropStrayScripts, inVoiceScript, streamTutorTurn, tutorLanguage, tutorVoice } from "./tutor";
+import { TALK_LANGUAGE_FULL_WORDS, TUTOR_SPEECH_TIMEOUT_MS, dropStrayScripts, inVoiceScript, streamTutorTurn, tutorLanguage, tutorVoice } from "./tutor";
 
 const kp = (id: string, verdict: "solid" | "partial" | "missed" | "wrong", importance: "core" | "supporting", statement: string) => ({
   id,
@@ -419,7 +419,55 @@ describe("streamTutorTurn", () => {
   });
 });
 
+describe("the daily allowance used up", () => {
+  test("Talk says so, and when to try again", async () => {
+    const events = await collect(streamTutorTurn(request(), { llm: llm({ failBefore: () => new LlmQuotaError() }), retryDelayMs: 0 }));
+    expect(events).toEqual([{ type: "error", error: { error: "upstream_unavailable", message: QUOTA_MESSAGE, retryable: false } }]);
+  });
+});
+
 describe("speech lines", () => {
+  test("a speech line slower than TUTOR_SPEECH_TIMEOUT_MS is skipped: the sentence is read as shown, not late", async () => {
+    const hindi = { words: 120, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] };
+    const model: LlmClient = {
+      kind: "fake",
+      async structured<T>(): Promise<T> {
+        throw new Error("no structured call expected");
+      },
+      async *streamText(r: LlmTextRequest, signal?: AbortSignal) {
+        if (r.purpose !== SPEECH_LINE_PURPOSE) {
+          yield "Chlorophyll light leta hai. Glucose banta hai.";
+          return;
+        }
+        // A busy Studio: no line until the call is given up on.
+        await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
+        throw new LlmError("aborted", false);
+      },
+    };
+    const started = Date.now();
+    const events = await collect(streamTutorTurn(request({ language: hindi }), { llm: model }));
+    const elapsed = Date.now() - started;
+    expect(sentences(events).map((e) => e.speech)).toEqual(["Chlorophyll light leta hai.", "Glucose banta hai."]);
+    // Two sentences, one after the other, each capped: nowhere near the old 8 s apiece.
+    expect(elapsed).toBeGreaterThanOrEqual(TUTOR_SPEECH_TIMEOUT_MS * 2 - 100);
+    expect(elapsed).toBeLessThan(TUTOR_SPEECH_TIMEOUT_MS * 2 + 1500);
+  }, 10_000);
+
+  test("a reply the backup model wrote gets no speech lines (they would wait on the backup too)", async () => {
+    const hindi = { words: 120, mix: [{ lang: "hi", share: 0.6 }, { lang: "en", share: 0.4 }] };
+    const m = llm({ chunks: ["Chlorophyll light leta hai. ", "Glucose banta hai."], respell: () => "क्लोरोफ़िल लाइट लेता है।" });
+    const viaBackup: LlmClient = {
+      ...m,
+      streamText(r: LlmTextRequest, signal?: AbortSignal) {
+        if (r.purpose !== SPEECH_LINE_PURPOSE) r.onBackup?.();
+        return m.streamText(r, signal);
+      },
+    };
+    const events = await collect(streamTutorTurn(request({ language: hindi }), { llm: viaBackup }));
+    expect(m.speech).toEqual([]);
+    expect(sentences(events).map((e) => e.speech)).toEqual(["Chlorophyll light leta hai.", "Glucose banta hai."]);
+  });
+
   test("inVoiceScript: every letter in the voice's script; voices without a script of their own take anything", () => {
     expect(inVoiceScript("क्लोरोफ़िल लाइट लेता है। 3.5", "hi")).toBe(true);
     expect(inVoiceScript("ग्रีน", "hi")).toBe(false);

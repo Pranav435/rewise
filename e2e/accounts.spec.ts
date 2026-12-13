@@ -1,7 +1,7 @@
 import { expect, test } from "./helpers/test";
 import { createAccount, onboard, peekUntil, startSession, stopSession, waitForReport } from "./helpers/steps";
 
-test("accounts: without an account the report says it isn't saved, and it is gone after a reload", async ({ page }) => {
+test("accounts: without an account the report says it isn't saved; it survives a reload, and is gone at the next visit", async ({ page, context }) => {
   await onboard(page, "/?speech=fast");
   await expect(page.getByRole("heading", { name: "You're not signed in" })).toBeVisible();
   await startSession(page);
@@ -10,9 +10,15 @@ test("accounts: without an account the report says it isn't saved, and it is gon
   await waitForReport(page);
   await expect(page.getByRole("heading", { name: "This report isn't saved" })).toBeVisible();
   await page.getByRole("button", { name: "Done" }).click();
+  // Pull to refresh, an update or a discarded tab is the same visit: the report stays (C7).
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Your first session starts here" })).toBeVisible();
-  await expect(page.locator("li[data-session-id]")).toHaveCount(0);
+  await expect(page.locator("li[data-session-id]")).toHaveCount(1);
+  // A new visit (a new tab, or the app opened again) starts clean.
+  await page.close();
+  const next = await context.newPage();
+  await next.goto("/?speech=fast");
+  await expect(next.getByRole("heading", { name: "Your first session starts here" })).toBeVisible();
+  await expect(next.locator("li[data-session-id]")).toHaveCount(0);
 });
 
 test("accounts: Google waits for its keys; email sign-up, profile, sign out and back in", async ({ page }) => {

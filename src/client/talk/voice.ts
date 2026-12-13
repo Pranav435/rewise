@@ -100,8 +100,12 @@ interface Item {
  * reply the student cuts off must not leave a long queue in front of the next reply's first sentence.
  */
 const CLIPS_AHEAD = 2;
-/** A clip not made in this long (a reloading or stuck voice) is said by the phone's voice instead. */
-export const CLIP_TIMEOUT_MS = 8000;
+/**
+ * A clip not made in this long (a reloading, stuck or slow voice) is said by the phone's voice instead, and so is the
+ * rest of that reply. Measured 2026-12-13 (C4): at 8 s, on a phone whose voice was still settling in, each sentence of
+ * the first reply waited the full 8 s before it was said.
+ */
+export const CLIP_TIMEOUT_MS = 2500;
 
 /**
  * iOS does not always fire `end` for an utterance, nor an audio element its `ended` when the system pauses it: past
@@ -228,6 +232,16 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
     playPhone(next, gen);
   }
 
+  /**
+   * The rest of this reply goes to the phone's voice: its neural voice was too slow, and each sentence would
+   * otherwise wait as long again. The next reply tries the neural voice afresh.
+   */
+  function restToPhone(): void {
+    if (!o.phone) return;
+    replyMode = "phone";
+    queue = queue.map((i): Item => (i.mode === "neural" ? { index: i.index, sentence: i.sentence, mode: "phone" } : i));
+  }
+
   /** Starts the clip of each of the next CLIPS_AHEAD sentences that has none yet. */
   function makeClips(): void {
     for (const item of queue.slice(0, CLIPS_AHEAD)) {
@@ -263,8 +277,13 @@ export function createTutorVoice(o: TutorVoiceOptions): TutorVoice {
     if (!audio || !item.speaker) return toPhone(item, gen);
     item.clip ??= item.speaker.speak(item.sentence.speech);
     item.clip.catch(() => undefined);
-    // A clip that does not come (the voice reloading after an idle stop, or stuck) is said by the phone's voice.
-    watchdog = o.setTimeout(() => toPhone(item, gen), CLIP_TIMEOUT_MS);
+    // A clip that does not come (the voice reloading after an idle stop, stuck, or slow) is said by the phone's voice,
+    // with the rest of the reply.
+    watchdog = o.setTimeout(() => {
+      if (gen !== generation || playing !== item) return;
+      restToPhone();
+      toPhone(item, gen);
+    }, CLIP_TIMEOUT_MS);
     item.clip.then(
       (blob) => {
         if (gen !== generation || playing !== item) return;

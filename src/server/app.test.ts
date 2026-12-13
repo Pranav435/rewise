@@ -51,6 +51,20 @@ describe("GET /api/health and /api/config", () => {
     expect(await res.json()).toEqual({ ok: true });
   });
 
+  it("deep health asks the Studio's gateway, and says when it is down or not set up (F5)", async () => {
+    const asked: string[] = [];
+    const up = createApp({ fetch: async (u) => (asked.push(String(u)), new Response('{"ok":true}')), log: () => undefined });
+    const env: Env = { AI: fakeAi, LOCAL_LLM_URL: "https://studio.example/v1", LOCAL_LLM_TOKEN: "t" };
+    const res = await up.request("/api/health?deep=1", {}, env);
+    expect(await res.json()).toEqual({ ok: true, analysis: "live", studio: "up", studioMs: expect.any(Number), workersAi: true });
+    expect(asked).toEqual(["https://studio.example/health"]);
+    expect(JSON.stringify(await (await up.request("/api/health?deep=1", {}, env)).json())).not.toContain("studio.example");
+
+    const down = createApp({ fetch: noNetwork, log: () => undefined });
+    expect(await (await down.request("/api/health?deep=1", {}, env)).json()).toMatchObject({ studio: "down" });
+    expect(await (await down.request("/api/health?deep=1", {}, { AI: fakeAi })).json()).toMatchObject({ studio: "not-configured", workersAi: true });
+  });
+
   it("FORCE_MOCK wins over every key", async () => {
     const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", AI: fakeAi, DEEPGRAM_API_KEY: "d" });
     expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS });
@@ -336,6 +350,23 @@ describe("per-IP rate limits", () => {
     expect(material.status).toBe(429);
     expect(llm.keys).toEqual(Array(4).fill("203.0.113.7"));
     expect(speech.keys).toEqual(["203.0.113.7"]);
+    expect(calls).toEqual([]);
+  });
+
+  it("another website's page cannot spend the credit: cross-site requests to the spending routes are refused (F4, F11)", async () => {
+    const calls: string[] = [];
+    const app = createApp({ fetch: async (u) => (calls.push(String(u)), json({})), log: () => undefined });
+    const crossSite: Array<Record<string, string>> = [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }];
+    for (const headers of crossSite) {
+      for (const path of ["/api/analyse", "/api/material/link", "/api/resource", "/api/speech/token", "/api/tutor", "/api/practice/check"]) {
+        const res = await app.request(`http://rewise.test${path}`, { method: "POST", headers: { ...ip, ...headers }, body: "{}" }, live);
+        expect(res.status, path).toBe(403);
+        expect(ApiErrorSchema.parse(await res.json()).error).toBe("forbidden");
+      }
+    }
+    // Rewise's own page (same origin) is let through to the route.
+    const own = await app.request("http://rewise.test/api/analyse", { method: "POST", headers: { ...ip, origin: "http://rewise.test", "sec-fetch-site": "same-origin" }, body: "{}" }, live);
+    expect(own.status).toBe(400);
     expect(calls).toEqual([]);
   });
 

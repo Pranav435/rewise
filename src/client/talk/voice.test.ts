@@ -296,6 +296,29 @@ describe("review fixes", () => {
     expect(silent.log).toEqual(["start 0", "start 1"]);
   });
 
+  test("after one clip comes too late, the rest of the reply goes straight to the phone's voice; the next reply tries again (C4)", async () => {
+    const t = await neuralReady("en", { stuck: true });
+    t.voice.say(s("One."));
+    t.voice.say(s("Two."));
+    t.voice.say(s("Three."));
+    await flush();
+    t.runTimers(CLIP_TIMEOUT_MS);
+    expect(t.phone!.synth.spoken.map((u) => u.text)).toEqual(["One."]);
+    // No second wait: "Two." is said the moment "One." ends.
+    t.phone!.synth.spoken[0]!.onend!();
+    expect(t.phone!.synth.spoken.map((u) => u.text)).toEqual(["One.", "Two."]);
+    t.voice.say(s("Four.")); // later sentences of this reply too
+    t.phone!.synth.spoken[1]!.onend!();
+    t.phone!.synth.spoken[2]!.onend!();
+    expect(t.phone!.synth.spoken.map((u) => u.text)).toEqual(["One.", "Two.", "Three.", "Four."]);
+    t.voice.stop();
+    const made = t.neural.made.length;
+    t.voice.say(s("New reply."));
+    await flush();
+    expect(t.neural.made.length).toBe(made + 1);
+    expect(t.phone!.synth.spoken).toHaveLength(4);
+  });
+
   test("a sentence the neural voice cannot take falls to the phone's voice and the reply still drains", async () => {
     const t = await neuralReady("hi");
     t.voice.say(s("Chlorophyll light leta hai.", "Chlorophyll light leta hai.")); // Latin letters: phone voice

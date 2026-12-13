@@ -6,7 +6,7 @@ Audit run 2026-12-13, 03:52-06:30 IST, against the live app (rewise.playpapercli
 - `03-research.md` (+ `03a`, `03b`): the research.
 - `04-hackathon.md`: the criteria, scores and demo plan.
 - `screenshots/`: the screenshots.
-- `fixtures/c1-civics-real-with-words.json`: the C1 regression input.
+- `fixtures/segments/c1-civics-real.json` (at the repo root, moved out of `notes/` so the unit test owns it): the C1 regression input.
 
 Status tags: **TESTED** · **PARTIALLY TESTED** · **NOT VERIFIED**. Live reports used: 11 of the agreed 20. Both test accounts are deleted (verified).
 
@@ -147,7 +147,7 @@ Each item lists the **problem**, **why it's worth doing**, **how it improves on 
 - **Improvement:** the same input re-tagged gave 5 solid, 1 partial, 1 wrong, 1 missed, and caught the real error.
 - **Build (S, 1-1.5 h):**
   - **(a) Root cause:** `src/core/language.ts:173-174`. For a Latin-script word that `classifyWord` calls `en` (Romanised Hindi is already caught by `ROMAN_HINDI` → `hi`), let the provider tag win only when it names a Latin-script language (not hi/bn/gu/ta/te/kn/mr/pa/ml/ur…). This is the change I validated live.
-  - **(b) Unit test:** use the fixture `notes/fixtures/c1-civics-real-with-words.json`. Assert the profile is mostly `en`+`hi`, not 100% `hi`.
+  - **(b) Unit test:** use the fixture `fixtures/segments/c1-civics-real.json`. Assert the profile is mostly `en`+`hi`, not 100% `hi`.
   - **(c) Optional defence, only if time allows:** if more than half of a topic's quotes fail the evidence check, retry that topic once and never return all-missed silently. Skip it if it risks the evals.
   - **Re-run** `npm run eval` (golden set) and the live smoke test with `Test audios/civics.ogg` after the owner deploys.
 
@@ -323,3 +323,31 @@ The research facts are cited with URLs in notes/03a and 03b:
 - India market numbers.
 
 Everything in §§5-8 is my recommendation, based on those facts and on the TESTED findings. The official finale date is **13 Dec (24 h, Scaler Bengaluru)**; confirm the demo slot.
+
+---
+
+## 10. Implementation status (2026-12-13, not yet deployed)
+
+Code changes are on `main`, uncommitted. `npm run check` is green (typecheck, lint, 1,249 unit tests). Nothing was deployed: the owner deploys, then re-tests the "Live re-test" items.
+
+| Item | Status | What changed | Live re-test after deploy |
+|---|---|---|---|
+| **C1** Hinglish graded all missed | Done, verified on the real model | `core/language.ts`: an English word tagged with a language this session writes in its own script (Hindi in Devanagari) counts as English. This keeps Romanised Tamil and Bengali tags. Fixture moved to `fixtures/segments/c1-civics-real.json` with a unit test. The real C1 request through the pipeline on the Studio (twice): 5 solid, 1 partial, 1 wrong ("laws apply to the whole country" caught), 7 of 7 quotes exact | `Test audios/civics.ogg` as a signed-in Class 9 CBSE student |
+| C1(c) defence | Done | `pipeline.ts`: if at least 2 and more than half of a topic's quotes are not in the transcript, the topic is asked once more ("copy quotes verbatim, in the transcript's script"). If they still fail, the topic is "Not checked yet", never a silent all-missed | — |
+| **C4** Talk latency | Done | `tutor.ts`: speech line capped at 2.5 s (measured on the Studio: 0.9-1.9 s when free, 18 s when busy). No speech lines when the backup model wrote the reply (`onBackup` from `fallback.ts`). `firstMs` and `backup` logged in `tutor.done`. `voice.ts`: clip wait 8 s → 2.5 s, and after one late clip the rest of that reply goes to the phone voice. `engine.ts`: with a live model, memory learning waits 90 s, or until the Talk sheet closes (so the report's "What Rewise learned" card appears after that; demo mode still learns at once) | Time a Hinglish Talk turn; check `firstMs` in the Worker logs |
+| **C5/C6** Links | Done | `link/fetch.ts`: sends `RewiseBot/1.0` as the User-Agent (Wikipedia returned 403 without one, 200 with it). 404/410 → "couldn't find that page"; other 4xx → "That site doesn't let Rewise read it. Add a photo or PDF…" (not retryable); 408/429/5xx stay "try again". `app.ts`: a link digest with no facts → "That page has no study content…" | Wikipedia, Toppr, BBC Bitesize, a YouTube video with captions, `example.com`. **If YouTube still fails, remove "YouTube" from the Notes copy** |
+| **C7** Guest reload | Done | `engine.ts` + `browser-deps.ts`: a `sessionStorage` visit mark. A reload keeps the guest's report; a new tab or relaunch clears it. A guest's session list now shows this visit's sessions (it was always empty, so even a kept report couldn't be reached), as the guest empty state already promised ("sessions last until you close Rewise"). The e2e test was updated to match | Pull to refresh as a guest |
+| **C3/C9** Doubt variants | Done | `shared/doubt.ts`: डाऊट, डाऊट्स, தவுட், தவுட்டு (+ negations). A lone "Down." starting a segment, followed by a question, parks a doubt. The other forms the report listed were already there | Say "Doubt." alone, then a question |
+| **F2** Partial report | Done | A failed topic becomes "Not checked yet · Check again". A failed doubts pass gets the fallback answer. The report fails only when no topic is checked. The copy now reads "Rewise couldn't finish checking…" | — |
+| "Did you mean" in Talk | Done, manual runs on both models | One line in the tutor prompt: a key term that makes no sense in the subject ("MT" in a civics talk) is checked first. Before the change, Workers AI answered "MT" as if it were MLA; after it, both models ask, and both still answer "MLC" directly. **The golden evals don't cover the tutor prompt** | One misheard abbreviation in Talk |
+| Keyterms for Talk | **Not built** | Deepgram accepts `keyterm` with `language=multi`, but in a test on the fixture audio the boost fixed the misheard term in only 2 of 6 list setups (the English model fixed it every time). The report's condition ("flag off if unsure") applies | — |
+| **C12** CBSE 9 syllabus | Done | The documents open fine from India, and the reader handles all four of them on the Studio, so the Worker's own download or PDF conversion is the likely failure (not confirmed: no Worker logs). CBSE Class 9 and 10 now ship with the Worker (`syllabus/bundled.ts`, made by `scripts/bundle-syllabus.ts` from the board's 2026-27 PDFs) and are used whenever nothing fresh is cached. The input cap went from 48k to 80k characters (Class 9 Science lost "Sound" at 48k) | Profile: CBSE + Class 9 shows the syllabus at once |
+| C11 Typed Talk turn | Done | A turn over 2,000 characters keeps its end (the question). A turn sent again after a failed reply is stored once. The 2,000-character input limit was replaced by a visible note | — |
+| C10 Notes check | Done | Reopening a report restores the notes it was checked against, so the Notes tab, its tools and Talk all see them | Reopen a notes-backed report |
+| F9 / C14 Privacy | Done | The copy now says words go to Rewise's AI and the transcript is kept only on the phone. Sign-out takes the account's sessions, transcripts, conversations, memory and library off the phone (`account/local-data.ts`); the account keeps its reports and memory | Signing out now wipes the phone's sessions: **after recording the golden session, keep the demo phone signed in** |
+| F4/F11 Paid routes | Done | Spending routes refuse a request another website sends (Origin / `Sec-Fetch-Site: cross-site` → 403). Workers AI 4006 → "Rewise has reached its daily limit… try again after 5:30 am" for reports and Talk | — |
+| F5 Health probe | Done | `GET /api/health?deep=1` → `{ studio: up/down/not-configured, studioMs, analysis, workersAi }`, using the gateway's own `/health` with a 3 s timeout | Open it 30 minutes before the slot |
+| F14 `.gitattributes` | Done | `* text=auto eol=lf` + binaries. No tracked file had CRLF, so nothing was renormalised | — |
+| §5.6 Demo package, C13 | Team's job (no code) | — | Runbook in §5.6 |
+
+Changed behaviour to watch: CBSE 9 and 10 sessions now always carry the syllabus block in their prompts (before, it was mostly missing). That is the designed behaviour, but the golden evals don't cover it, so watch the first few live CBSE reports.

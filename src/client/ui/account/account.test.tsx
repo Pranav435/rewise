@@ -110,6 +110,19 @@ describe("account store", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  test("signing out takes the account's copy off this phone, then restarts, even when the server can't be reached", async () => {
+    localStorage.setItem("rewise:account", JSON.stringify(SESSION));
+    const forgetLocal = vi.fn<(owner: string) => Promise<void>>(async () => undefined);
+    const store = createAccountStore(
+      { api: fakeApi({ logout: vi.fn(async () => Promise.reject(new Error("offline"))) }), reload, navigate, forgetLocal },
+      snapshot("signed-in"),
+    );
+    await store.signOut().catch(() => undefined);
+    expect(forgetLocal).toHaveBeenCalledWith(`user:${SESSION.user.id}`);
+    expect(localStorage.getItem("rewise:account")).toBeNull();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
   test("a session that ended elsewhere signs this phone out; offline keeps it", async () => {
     localStorage.setItem("rewise:account", JSON.stringify(SESSION));
     const offline = storeFor(snapshot("signed-in"), fakeApi({ session: vi.fn(async () => Promise.reject(new Error("offline"))) }));

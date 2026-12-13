@@ -152,12 +152,30 @@ function count(counts: Map<string, number>, lang: string | null): void {
 }
 
 /**
+ * The provider tags this session also puts on words written in that language's own (non-Latin) script: "hi" on
+ * Devanagari, "mr" on Devanagari, "ta" on Tamil script. Romanised Hindi from the word list does not count.
+ */
+function writtenNatively(segments: readonly Pick<Segment, "text" | "words">[]): ReadonlySet<string> {
+  const native = new Set<string>();
+  for (const segment of segments) {
+    for (const w of segment.words ?? []) {
+      const tag = baseTag(w.lang);
+      if (!tag || tag === "en" || native.has(tag) || isLatin(w.text)) continue;
+      const script = classifyWord(w.text);
+      if (script && (script === tag || sameScript(script, tag))) native.add(tag);
+    }
+  }
+  return native;
+}
+
+/**
  * The language mix of a session. A word carries the provider's tag when the speech provider gave one; a tag of
  * "en" on a word in another script (or on a Romanised Hindi word) is overruled by what the word itself shows, and a
  * tag naming another language of the word's script ("mr" on Devanagari) overrules the script.
  */
 export function languageProfile(segments: readonly Pick<Segment, "text" | "words">[]): LanguageProfile {
   const counts = new Map<string, number>();
+  const native = writtenNatively(segments);
   for (const segment of segments) {
     if (segment.words?.length && segment.words.some((w) => w.lang)) {
       const devanagari = devanagariLang(segment.words.map((w) => w.text));
@@ -166,8 +184,14 @@ export function languageProfile(segments: readonly Pick<Segment, "text" | "words
         const tag = baseTag(w.lang);
         // The provider knows Latin-script languages (and shared words) we cannot tell apart. A script beats its tag
         // unless the tag names another language of the same script; the Romanised Hindi list beats only an "en"
-        // tag ("ki", "ke" are Bengali too, so a "bn" tag wins).
+        // tag ("ki", "ke" are Bengali too, so a "bn" tag wins). An English word tagged with a language this session
+        // writes in its own script is English: Deepgram tags code-mixed speech by the utterance, so in real Devanagari
+        // Hinglish "state", "government" and "majority" all come tagged "hi" (2026-12-13, C1: measured as 100% Hindi,
+        // the report was told to write Roman Hindi only, its quotes stopped matching the transcript and every key
+        // point came back missed). Where the language never appears in its own script ("romba" in Romanised Tamil),
+        // the tag is all there is to go on, and it is believed.
         if (seen === null) count(counts, tag && hasLetters(w.text) ? tag : null);
+        else if (seen === "en" && tag && tag !== "en" && native.has(tag)) count(counts, "en");
         else count(counts, tag && (seen === "en" || sameScript(seen, tag) || (tag !== "en" && isLatin(w.text))) ? tag : seen);
       }
     } else {

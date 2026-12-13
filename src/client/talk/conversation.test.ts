@@ -1,12 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
 import type { TutorEvent } from "@shared/api";
-import { TALK_IDLE_PAUSE_MS, TALK_MAX_LISTEN_MS } from "@shared/config";
+import { TALK_IDLE_PAUSE_MS, TALK_MAX_LISTEN_MS, TALK_TURN_MAX_CHARS } from "@shared/config";
 import type { TalkListener, TalkListenEvents, TalkTurnRequest } from "@shared/controller";
 import type { Report } from "@shared/report";
 import type { Segment } from "@shared/segment";
 import type { Conversation, TalkTurn } from "@shared/talk";
 import { PREFETCH_MS, TURN_END_MS, prefetchDelay } from "../../core/turn-taking";
-import { ECHO_TAIL_MS, STUCK_INTERIM_MS, createConversation, type ConversationController } from "./conversation";
+import { ECHO_TAIL_MS, STUCK_INTERIM_MS, clip, createConversation, type ConversationController } from "./conversation";
 import type { SpokenSentence, TutorVoice, TutorVoiceEvents } from "./voice";
 
 const report: Report = {
@@ -610,6 +610,27 @@ describe("typing, muting and failures", () => {
     await flush();
     expect(roles(t.c)).toEqual(["tutor: Half an answer."]);
     expect(t.c.getSnapshot().error).toBeNull();
+  });
+
+  test("a turn sent again after a failed reply is one turn, asked again (C11)", async () => {
+    const t = setup();
+    await opened(t);
+    t.c.send("why is the sky blue?");
+    t.last().stream.push({ type: "error", error: { error: "analysis_failed", message: "Rewise couldn't answer just now. Try again.", retryable: true } });
+    await flush();
+    t.c.send("Why is the sky blue?");
+    expect(roles(t.c).filter((r) => r.startsWith("student"))).toEqual(["student: why is the sky blue?"]);
+    expect(t.last().turns.filter((x) => x.role === "student")).toHaveLength(1);
+  });
+
+  test("a turn over the length limit keeps its end, where the question is (C11)", () => {
+    const long = `${"Photosynthesis needs light and water. ".repeat(80)}So why do plants look green?`;
+    const kept = clip(long);
+    expect(kept.length).toBeLessThanOrEqual(TALK_TURN_MAX_CHARS);
+    expect(kept.startsWith("…")).toBe(true);
+    expect(kept.endsWith("So why do plants look green?")).toBe(true);
+    expect(kept).toMatch(/^…(Photosynthesis|needs|light|and|water\.) /); // from the start of a word
+    expect(clip("  short  ")).toBe("short");
   });
 
   test("a blocked microphone: typing only, and Rewise still answers", async () => {

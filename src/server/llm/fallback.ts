@@ -106,6 +106,7 @@ export function createFallbackLlm(primary: LlmClient, backup: LlmClient, options
     async *streamText(request: LlmTextRequest, signal?: AbortSignal): AsyncIterable<string> {
       if (skipPrimary()) {
         options.onFallback?.(request.purpose, "primary cooling down");
+        request.onBackup?.();
         yield* backup.streamText(request, signal);
         return;
       }
@@ -141,6 +142,7 @@ export function createFallbackLlm(primary: LlmClient, backup: LlmClient, options
         if (deadline) clearTimeout(deadline);
         signal?.removeEventListener("abort", forward);
       }
+      request.onBackup?.();
       yield* backup.streamText(request, signal);
     },
   };

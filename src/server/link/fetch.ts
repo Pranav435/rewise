@@ -24,6 +24,17 @@ export const unreachable = (): LinkError =>
   new LinkError(502, "upstream_unavailable", "Rewise couldn't load that link. Try again in a moment.", true);
 export const noCaptions = (): LinkError =>
   new LinkError(415, "unsupported_media", "This video has no captions Rewise can read.");
+/** The site answered, and said no: trying again will not help, so the message says what will. */
+export const blocked = (): LinkError =>
+  new LinkError(502, "upstream_unavailable", "That site doesn't let Rewise read it. Add a photo or PDF of your notes instead.");
+export const notFound = (): LinkError => new LinkError(400, "bad_request", "Rewise couldn't find that page. Check the link.");
+
+/**
+ * Sent with every link request. Without one, Wikipedia answers 403 (its policy asks for a descriptive agent with a
+ * contact) and other sites refuse too (C5, 2026-12-13: Wikipedia, BBC Bitesize, Toppr and YouTube all failed). The
+ * syllabus reader sends its own (src/server/syllabus/service.ts).
+ */
+export const LINK_USER_AGENT = "Mozilla/5.0 (compatible; RewiseBot/1.0; +https://rewise.playpaperclip.workers.dev)";
 
 export interface LinkFetchDeps {
   fetch: typeof fetch;
@@ -83,6 +94,7 @@ export async function fetchGuarded(start: URL, deps: LinkFetchDeps): Promise<Fet
         headers: {
           accept: "text/html,text/plain;q=0.9,*/*;q=0.5",
           "accept-language": "en-IN,en;q=0.9,hi;q=0.7",
+          "user-agent": LINK_USER_AGENT,
           ...deps.headers,
         },
       });
@@ -106,6 +118,10 @@ export async function fetchGuarded(start: URL, deps: LinkFetchDeps): Promise<Fet
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
+      // 404 and 410: no such page. Any other 4xx but 408 and 429: the site refuses readers like Rewise. The rest
+      // (busy, down, a timeout) may pass: try again.
+      if (res.status === 404 || res.status === 410) throw notFound();
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) throw blocked();
       throw unreachable();
     }
     const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
