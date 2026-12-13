@@ -59,6 +59,11 @@ export const ConfigResponseSchema = z.object({
   /** live = Workers AI; mock = fixture reports. */
   analysis: z.enum(["live", "mock"]),
   maxSessionMs: z.number().int().positive(),
+  /**
+   * Talk it through: "live" = one live voice conversation with Gemini (POST /api/talk/live); "classic" = the
+   * recogniser, tutor turns and the phone's voices. Absent (a config cached before 2026-12-13): classic.
+   */
+  talk: z.enum(["live", "classic"]).optional(),
 });
 export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;
 
@@ -314,6 +319,25 @@ export const TutorEventSchema = z.discriminatedUnion("type", [
 ]);
 export type TutorEvent = z.infer<typeof TutorEventSchema>;
 
+// ---------------------------------------------------------------- POST /api/talk/live (Talk it through, live voice)
+
+/**
+ * Opens a live voice conversation: the same body as a tutor turn (the conversation so far, empty for a new one, may
+ * end with either role), answered with a short-lived Gemini Live token whose setup the server has locked: the model,
+ * the voice, and the tutor's instructions (report, memory, syllabus, language), so neither the key nor the prompt
+ * reaches the phone. The phone connects to `url` and streams the microphone. 503 `not_configured` when it is not
+ * set up: the phone uses the classic conversation.
+ */
+export const LiveTalkResponseSchema = z.object({
+  /** Full wss:// URL with the token. */
+  url: z.url({ protocol: /^wss?$/ }),
+  /** The setup message's model ("models/gemini-4-live"); the token's locked setup wins over anything else sent. */
+  model: z.string().min(1),
+  /** Epoch ms after which the token can no longer open a session. */
+  expiresAt: z.number().int(),
+});
+export type LiveTalkResponse = z.infer<typeof LiveTalkResponseSchema>;
+
 // ---------------------------------------------------------------- POST /api/memory/learn
 
 /**
@@ -361,4 +385,5 @@ export const API_ROUTES = {
   memoryLearn: "/api/memory/learn",
   syllabus: "/api/syllabus",
   tutor: "/api/tutor",
+  talkLive: "/api/talk/live",
 } as const;

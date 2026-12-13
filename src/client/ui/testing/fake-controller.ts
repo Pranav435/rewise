@@ -190,6 +190,8 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
           yield e;
         }
       },
+      // The classic conversation: fakes never run the live voice.
+      live: async () => null,
       listen(options): TalkListener {
         c.calls.talkListens++;
         c.talkEvents = options.events;

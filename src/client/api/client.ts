@@ -28,6 +28,8 @@ import {
   type SpeechTokenResponse,
   type TutorEvent,
   type TutorRequest,
+  type LiveTalkResponse,
+  LiveTalkResponseSchema,
 } from "@shared/api";
 import type { Level } from "@shared/level";
 import type { MaterialDigest } from "@shared/material";
@@ -51,6 +53,8 @@ export interface ApiClient {
   learnMemory(request: LearnMemoryRequest, signal?: AbortSignal): Promise<LearnMemoryResponse>;
   /** One tutor turn of Talk it through: `voice`, then each sentence as it is ready, then `done` (or `error`). */
   tutor(request: TutorRequest, signal?: AbortSignal): AsyncIterable<TutorEvent>;
+  /** A token for one live voice conversation (Gemini Live); null when the server has no live voice set up. */
+  talkLive(request: TutorRequest, signal?: AbortSignal): Promise<LiveTalkResponse | null>;
 }
 
 const OFFLINE_MESSAGE = "You seem to be offline. Your session is saved and will be analysed when you are back online.";
@@ -207,6 +211,15 @@ export function createApiClient(fetchImpl: typeof fetch = (...a) => fetch(...a),
         yield* tutorEvents(await call(API_ROUTES.tutor, post(request, signal), w), w, signal);
       } finally {
         w.done();
+      }
+    },
+
+    async talkLive(request, signal) {
+      try {
+        return await json(API_ROUTES.talkLive, post(request, signal), LiveTalkResponseSchema, REQUEST_IDLE_MS.model);
+      } catch (e) {
+        if (e instanceof ApiRequestError && e.error === "not_configured") return null;
+        throw e;
       }
     },
 

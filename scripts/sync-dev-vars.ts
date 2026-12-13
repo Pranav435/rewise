@@ -22,6 +22,10 @@ const KEYS = [
   // Sign in with Google (src/server/accounts/oauth.ts). Blank: the button says it is not set up yet.
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
+  // Talk it through's live voice (src/server/talk/live.ts). Blank: the classic conversation.
+  "GEMINI_API_KEY",
+  "GEMINI_LIVE_MODEL",
+  "GEMINI_LIVE_VOICE",
 ];
 const vars = new Map<string, string>();
 

@@ -41,6 +41,7 @@ import {
   streamResourceText,
   toBase64,
   type AnalysisDeps,
+  curriculumFor,
 } from "./analysis/pipeline";
 import type { Env } from "./env";
 import { pdfBytesToMarkdown, pdfToMarkdown, resolveLlm } from "./llm/select";
@@ -52,7 +53,9 @@ import { createD1Store, type AccountStore } from "./accounts/store";
 import { createSyllabusReads, getSyllabus, type SyllabusDeps } from "./syllabus/service";
 import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText } from "./link";
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
-import { streamTutorTurn } from "./analysis/tutor";
+import { streamTutorTurn, tutorLanguage } from "./analysis/tutor";
+import { tutorPrompt } from "./analysis/prompts";
+import { LIVE_MODEL, LIVE_VOICE, LiveTokenError, liveLanguageCode, liveSetup, mintLiveToken } from "./talk/live";
 import { rateLimitKey } from "./rate-limit";
 
 export interface AppOptions {
@@ -109,6 +112,12 @@ const recapChars = (paragraphs: readonly string[][]): number => paragraphs.flat(
 
 function errorBody(error: ApiError["error"], message: string, retryable: boolean): ApiError {
   return { error, message, retryable };
+}
+
+/** The Gemini key when Talk it through runs live (src/server/talk/live.ts); null for the classic conversation. */
+function liveTalkKey(env: Env): string | null {
+  const key = env.GEMINI_API_KEY?.trim();
+  return key && !key.startsWith("your_") && env.FORCE_MOCK !== "1" ? key : null;
 }
 
 export function createApp(options: AppOptions = {}) {
@@ -267,6 +276,7 @@ export function createApp(options: AppOptions = {}) {
       speech: c.env.DEEPGRAM_API_KEY?.trim() && c.env.FORCE_MOCK !== "1" ? "live" : "mock",
       analysis: mode,
       maxSessionMs: MAX_SESSION_MS,
+      talk: liveTalkKey(c.env) ? "live" : "classic",
     };
     return c.json(body);
   });
@@ -615,6 +625,42 @@ export function createApp(options: AppOptions = {}) {
         "x-content-type-options": "nosniff",
       },
     });
+  });
+
+  // ------------------------------------------------------------ Talk it through: a live voice conversation
+  // Stateless like the tutor route: the phone sends the conversation so far; the answer is a token for one Gemini Live
+  // session whose setup (model, voice, the tutor's instructions) is locked here (src/server/talk/live.ts).
+  app.post(API_ROUTES.talkLive, tutorLimit, requireJson, limit(TUTOR_BODY_LIMIT), async (c) => {
+    const key = liveTalkKey(c.env);
+    if (!key) return fail(c, 503, "not_configured", "Live voice is not set up.");
+    const parsed = TutorRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return fail(c, 400, "bad_request", "The request does not match the tutor contract.");
+    const request = parsed.data;
+    if (request.transcript.split(/\s+/).filter(Boolean).length > MAX_RESOURCE_WORDS) {
+      return fail(c, 413, "too_large", "That transcript is too long.");
+    }
+    const { deps } = analysisDeps(c.env);
+    if (request.curriculum) deps.syllabus = await sessionSyllabus(c, request.curriculum.board, request.level);
+    const language = tutorLanguage(request);
+    const last = request.turns.at(-1)?.text ?? "";
+    const focus = `${request.report.topics.map((x) => x.title).join(" ")} ${last.slice(0, 1000)}`;
+    const prompt = tutorPrompt(request, language, curriculumFor(deps, focus), true);
+    const instruction = [prompt.system, ...prompt.content.flatMap((p) => (p.type === "text" ? [p.text] : []))].join("\n\n");
+    const model = c.env.GEMINI_LIVE_MODEL?.trim() || LIVE_MODEL;
+    const voice = c.env.GEMINI_LIVE_VOICE?.trim() || LIVE_VOICE;
+    const languageCode = liveLanguageCode(language);
+    const started = now();
+    try {
+      const body = await mintLiveToken(doFetch, key, liveSetup({ model, voice, languageCode, instruction }), started);
+      log("talk.live_token", { turns: request.turns.length, memory: !!request.student, syllabus: !!deps.syllabus, languageCode, ms: now() - started });
+      c.header("cache-control", "no-store");
+      return c.json(body);
+    } catch (e) {
+      const status = e instanceof LiveTokenError ? e.status : 0;
+      log("talk.live_token_failed", { status });
+      if (status === 429) return fail(c, 429, "rate_limited", "Rewise's voice is busy right now. Try again in a minute.", true);
+      return fail(c, 502, "upstream_unavailable", "Could not start the live voice.", true);
+    }
   });
 
   // ------------------------------------------------------------ fallthrough

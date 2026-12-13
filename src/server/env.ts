@@ -22,6 +22,15 @@ export interface Env {
   PRACTICE_RATE_LIMIT?: RateLimit;
   /** Per-IP limit on Talk it through's tutor turns (POST /api/tutor), apart from the analysis routes' limit. */
   TUTOR_RATE_LIMIT?: RateLimit;
+  /**
+   * Talk it through as one live voice conversation (Gemini Live, src/server/talk/live.ts). Set: Talk uses it; not set
+   * (or FORCE_MOCK): the classic conversation. Free key: https://aistudio.google.com/apikey
+   */
+  GEMINI_API_KEY?: string;
+  /** Optional. The Live model (default gemini-4-live). */
+  GEMINI_LIVE_MODEL?: string;
+  /** Optional. The Live voice (default in src/server/talk/live.ts). */
+  GEMINI_LIVE_VOICE?: string;
   /** "1" forces mock mode for every provider. */
   FORCE_MOCK?: string;
   /** "1": reports in demo mode because this machine has no Cloudflare login (local dev only; scripts/sync-dev-vars.ts). */

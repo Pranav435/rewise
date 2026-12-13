@@ -8,7 +8,9 @@ import { piperVoices } from "../../audio/piper/client";
 import { prepareAudio } from "../../capture/capture";
 import { useSessionController } from "../../session/context";
 import { createConversation, type ConversationController, type TalkSnapshot } from "../../talk/conversation";
-import { takeTalkPrimer, unlockPhoneVoice } from "../../talk/prime";
+import { createLiveConversation } from "../../talk/live";
+import { createPcmPlayer, type PcmPlayer } from "../../talk/pcm-player";
+import { playbackContext, takeTalkPrimer, unlockPhoneVoice } from "../../talk/prime";
 import { createTalkTimers, type TalkTimers } from "../../talk/timers";
 import { createTutorVoice, type TutorVoice, type VoiceStatus } from "../../talk/voice";
 import { topicNamesLine } from "../gaps";
@@ -123,7 +125,10 @@ function voiceLine(v: VoiceStatus): string | null {
 /** The running conversation, kept across React StrictMode's remount of the effect (development builds). */
 interface Running {
   conversation: ConversationController | null;
-  voice: TutorVoice;
+  /** The classic conversation's voice; null for the live voice, which speaks for itself. */
+  voice: TutorVoice | null;
+  /** The live voice's output and its AudioContext. */
+  live: { player: PcmPlayer; context: AudioContext } | null;
   /** Timers that keep time while another tab or window is in front. */
   timers: TalkTimers;
   closeTimer: number | null;
@@ -135,6 +140,8 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
   const ref = useRef<Running | null>(null);
   const [conversation, setConversation] = useState<ConversationController | null>(null);
   const [voice, setVoice] = useState<TutorVoice | null>(null);
+  // The live voice (Gemini Live) where the server has it; tests that inject a voice get the classic one.
+  const live = !injected && controller.getConfig()?.talk === "live";
 
   useEffect(() => {
     let running = ref.current;
@@ -145,6 +152,38 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
     } else if (!running) {
       const primer = takeTalkPrimer();
       const timers = createTalkTimers();
+      const context = live ? (primer?.playback ?? playbackContext()) : null;
+      if (!context && primer?.playback && primer.playback.state !== "closed") void primer.playback.close().catch(() => undefined);
+      if (context) {
+        const player = createPcmPlayer(context);
+        const r: Running = { conversation: null, voice: null, live: { player, context }, timers, closeTimer: null, ended: false };
+        running = r;
+        ref.current = r;
+        void controller.talk
+          .load(report.sessionId)
+          .catch(() => null)
+          .then((initial) => {
+            if (r.ended) {
+              primer?.prepared?.dispose();
+              return;
+            }
+            const c = createLiveConversation({
+              sessionId: report.sessionId,
+              report,
+              initial,
+              talk: controller.talk,
+              player,
+              connect: (url) => new WebSocket(url),
+              now: () => Date.now(),
+              after: (fn, ms) => timers.after(fn, ms),
+              randomId: () => crypto.randomUUID(),
+              log: (message, error) => console.warn(`[rewise] ${message}`, error ?? ""),
+            });
+            r.conversation = c;
+            setConversation(c);
+            c.start(primer?.prepared ?? null);
+          });
+      } else {
       const v =
         injected ??
         createTutorVoice({
@@ -156,9 +195,11 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
           setTimeout: (fn, ms) => timers.after(fn, ms),
           clearTimeout: (cancel) => (cancel as () => void)(),
         });
-      const r: Running = { conversation: null, voice: v, timers, closeTimer: null, ended: false };
+      const r: Running = { conversation: null, voice: v, live: null, timers, closeTimer: null, ended: false };
       running = r;
       ref.current = r;
+      // Made once per sheet, here, so it outlives StrictMode's remount (unchanged; flagged once the live branch came).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setVoice(v);
       // Start the likely voice's download now, while Rewise writes its first line.
       const likely = likelyRecapLang(language);
@@ -187,6 +228,7 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
           setConversation(c);
           c.start(primer?.prepared ?? null);
         });
+      }
     }
     const r = running;
     return () => {
@@ -195,16 +237,20 @@ function useTalk(report: Report, language: LanguageProfile | undefined, injected
         r.ended = true;
         if (ref.current === r) ref.current = null;
         void (r.conversation ? r.conversation.close() : Promise.resolve()).then(() => {
-          if (!injected) r.voice.dispose();
+          if (!injected) r.voice?.dispose();
+          if (r.live) {
+            r.live.player.dispose();
+            if (r.live.context.state !== "closed") void r.live.context.close().catch(() => undefined);
+          }
           r.timers.dispose();
           // What they said is learned from once it is all saved (memory on, enough said).
           return controller.talk.learn(report.sessionId);
         });
       }, 0);
     };
-  }, [controller, report, language, injected]);
+  }, [controller, report, language, injected, live]);
 
-  return { conversation, voice };
+  return { conversation, voice, live };
 }
 
 const EMPTY: TalkSnapshot = {
@@ -220,6 +266,9 @@ const EMPTY: TalkSnapshot = {
   connectionLost: false,
 };
 const NO_VOICE_STATUS: VoiceStatus = { kind: "none" };
+/** The live voice is always ready: nothing to download. */
+const LIVE_VOICE_STATUS: VoiceStatus = { kind: "neural", lang: "en" };
+const liveVoiceStatus = () => LIVE_VOICE_STATUS;
 const noop = () => () => undefined;
 
 /**
@@ -263,7 +312,7 @@ function LevelDot({ conversation }: { conversation: ConversationController | nul
  * screen reader speaking over the open microphone would be heard as the student.
  */
 export default function TalkSheet({ report, language, onClose, voice: injected }: Props) {
-  const { conversation, voice } = useTalk(report, language, injected);
+  const { conversation, voice, live } = useTalk(report, language, injected);
   const s = useSyncExternalStore(
     conversation ? conversation.subscribe : noop,
     conversation ? conversation.getSnapshot : () => EMPTY,
@@ -271,8 +320,8 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
   );
   const v = useSyncExternalStore(
     voice ? voice.subscribe : noop,
-    voice ? voice.status : () => NO_VOICE_STATUS,
-    voice ? voice.status : () => NO_VOICE_STATUS,
+    voice ? voice.status : live ? liveVoiceStatus : () => NO_VOICE_STATUS,
+    voice ? voice.status : live ? liveVoiceStatus : () => NO_VOICE_STATUS,
   );
   const online = useOnline();
   // Nothing once the conversation is closed; offline while paused, worded for a paused conversation.
@@ -341,7 +390,7 @@ export default function TalkSheet({ report, language, onClose, voice: injected }
               <li key={t.id} className={`talk__turn talk__turn--${t.role}`} data-replaying={playing || undefined}>
                 <div className="talk__turn-head">
                   <span className="talk__who">{t.role === "student" ? "You" : "Rewise"}</span>
-                  {t.role === "tutor" && canReplay && (
+                  {t.role === "tutor" && canReplay && (!s.replayable || s.replayable.includes(t.id)) && (
                     <button
                       type="button"
                       className="talk__replay"

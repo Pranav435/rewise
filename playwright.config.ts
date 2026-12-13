@@ -3,8 +3,13 @@ import { defineConfig, devices } from "@playwright/test";
 
 // E2E_PORT lets a run avoid a port held by another process; default stays 4173.
 const port = process.env.E2E_PORT ?? "4173";
-const E2E_ENV = "FORCE_MOCK=1 GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET=";
-const fakeAudio = resolve("fixtures/audio/fixture1.wav");
+// E2E_LIVE_TALK=1 (e2e/live-talk.spec.ts): speech and reports stay simulated, but Talk it through runs live on Gemini
+// with GEMINI_API_KEY from .env, and the microphone asks it a question (E2E_FAKE_AUDIO).
+const E2E_ENV =
+  process.env.E2E_LIVE_TALK === "1"
+    ? "FORCE_MOCK= DEEPGRAM_API_KEY= AI_OFFLINE=1 LOCAL_LLM_URL= LOCAL_LLM_TOKEN= GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET="
+    : "FORCE_MOCK=1 GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET=";
+const fakeAudio = resolve(process.env.E2E_FAKE_AUDIO ?? "fixtures/audio/fixture1.wav");
 const chromiumArgs = [
   "--autoplay-policy=no-user-gesture-required",
   "--use-fake-ui-for-media-stream",

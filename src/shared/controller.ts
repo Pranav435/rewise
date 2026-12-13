@@ -5,7 +5,7 @@
  * `useSessionState()` in src/client/session/context.tsx (owned by the engine package).
  * UI component tests use a fake controller built against this interface.
  */
-import type { ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, PracticeType, RecapSpeechRequest, ResourceRequest, TutorEvent } from "./api";
+import type { ConfigResponse, LiveTalkResponse, PracticeCheckRequest, PracticeCheckResponse, PracticeType, RecapSpeechRequest, ResourceRequest, TutorEvent } from "./api";
 import type { SavedTool } from "./study-tools";
 import type { Segment } from "./segment";
 import type { Conversation, TalkTurn } from "./talk";
@@ -199,6 +199,12 @@ export interface SessionController {
     listen(options: TalkListenOptions): TalkListener;
     /** Learns from what the student said in the conversation, when memory is on. Never rejects. */
     learn(sessionId: string): Promise<void>;
+    /**
+     * Talk it through as one live voice conversation (Gemini Live, src/client/talk/live.ts): a token for a session
+     * that knows the report, the conversation so far and the student; null when this server runs the classic
+     * conversation. Throws an Error with a plain-language message when it fails (offline, server error).
+     */
+    live(request: TalkTurnRequest, signal?: AbortSignal): Promise<LiveTalkResponse | null>;
   };
 
   /**
@@ -314,6 +320,11 @@ export interface TalkListenOptions {
    * src/client/capture/capture.ts. Opaque here, since this contract is also compiled for the Worker, which has no DOM.
    */
   prepared?: unknown;
+  /**
+   * The live voice conversation: the microphone's frames (PCM16 mono 16 kHz) come here, while it is not muted, and no
+   * recogniser is opened (the live model hears them itself). onInterim and onSegment are then never called.
+   */
+  onAudio?(frame: Int16Array): void;
 }
 
 export interface TalkListener {

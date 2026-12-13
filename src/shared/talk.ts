@@ -14,6 +14,12 @@ import { z } from "zod";
 import { TALK_MAX_STORED_TURNS, TALK_TURN_MAX_CHARS } from "./config";
 import { LanguageProfileSchema } from "./language";
 
+/**
+ * The live voice conversation (src/client/talk/live.ts) sends this as text to make Rewise open a new conversation;
+ * the instructions (src/server/analysis/prompts.ts tutorPrompt, live) say what to do with it.
+ */
+export const LIVE_OPEN_SIGNAL = "[begin]";
+
 export const TALK_ROLES = ["student", "tutor"] as const;
 export const TalkRoleSchema = z.enum(TALK_ROLES);
 export type TalkRole = z.infer<typeof TalkRoleSchema>;

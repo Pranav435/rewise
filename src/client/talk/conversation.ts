@@ -67,6 +67,11 @@ export interface TalkSnapshot {
   error: string | null;
   /** The recogniser's connection dropped a few seconds ago and is not back yet. */
   connectionLost: boolean;
+  /**
+   * Tutor turns that can be played again, by id. Absent: all of them (the classic conversation reads any turn again);
+   * the live voice plays a reply again from its own audio, kept only while the sheet is open.
+   */
+  replayable?: readonly string[];
 }
 
 export interface ConversationDeps {

@@ -60,6 +60,7 @@ function setup(opts: { permission?: MicPermission; online?: boolean; speechMode?
     streamResource: async function* () { yield "from-api"; },
     recapSpeech: opts.recapSpeech ?? (async (req) => ({ lang: "hi", paragraphs: req.paragraphs })),
     checkPractice: async () => ({ verdict: "correct", feedback: "Well done." }),
+    talkLive: async () => null,
     tutor: opts.tutor ?? (async function* () {
       yield { type: "voice" as const, lang: "en" };
       yield { type: "sentence" as const, text: "Hi.", speech: "Hi." };

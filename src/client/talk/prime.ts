@@ -13,6 +13,8 @@ export interface TalkPrimer {
   prepared: PreparedAudio | null;
   /** An audio element that has already played (a moment of silence) inside the tap, so it may play again later. */
   audio: HTMLAudioElement | null;
+  /** The live voice's output (src/client/talk/pcm-player.ts): an AudioContext resumed inside the tap. */
+  playback: AudioContext | null;
 }
 
 let primed: TalkPrimer | null = null;
@@ -63,7 +65,20 @@ export function primeTalk(): void {
   const audio = typeof Audio === "undefined" ? null : new Audio();
   if (audio) unlockAudio(audio);
   unlockPhoneVoice();
-  primed = { prepared: prepareAudio(), audio };
+  primed = { prepared: prepareAudio(), audio, playback: playbackContext() };
+}
+
+/** An AudioContext for the live voice, resumed now (inside a tap); null where Web Audio is missing. */
+export function playbackContext(): AudioContext | null {
+  const Ctor = globalThis.AudioContext ?? (globalThis as typeof globalThis & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  try {
+    const context = new Ctor({ latencyHint: "interactive" });
+    void context.resume().catch(() => undefined);
+    return context;
+  } catch {
+    return null;
+  }
 }
 
 /** The primed audio, once (the sheet takes it when it mounts); null when nothing was primed. */
@@ -76,5 +91,6 @@ export function takeTalkPrimer(): TalkPrimer | null {
 /** Releases audio primed for a sheet that never took it. */
 export function discardTalkPrimer(): void {
   primed?.prepared?.dispose();
+  if (primed?.playback && primed.playback.state !== "closed") void primed.playback.close().catch(() => undefined);
   primed = null;
 }

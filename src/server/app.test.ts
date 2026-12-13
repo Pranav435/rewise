@@ -5,6 +5,7 @@ import {
   LearnMemoryResponseSchema,
   MaterialResponseSchema,
   ReportEventSchema,
+  LiveTalkResponseSchema,
   SpeechTokenResponseSchema,
   TutorEventSchema,
 } from "@shared/api";
@@ -67,7 +68,7 @@ describe("GET /api/health and /api/config", () => {
 
   it("FORCE_MOCK wins over every key", async () => {
     const res = await app.request("/api/config", {}, { FORCE_MOCK: "1", AI: fakeAi, DEEPGRAM_API_KEY: "d" });
-    expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS });
+    expect(ConfigResponseSchema.parse(await res.json())).toEqual({ speech: "mock", analysis: "mock", maxSessionMs: MAX_SESSION_MS, talk: "classic" });
   });
 
   it("the AI binding and the Deepgram key make providers live, and the key never leaks", async () => {
@@ -526,5 +527,91 @@ describe("POST /api/tutor (Talk it through)", () => {
     expect((await post(app, "/api/tutor", { level: "class-10" })).status).toBe(400);
     const text = await app.request("/api/tutor", { method: "POST", headers: { "content-type": "text/plain" }, body: "hi" }, { FORCE_MOCK: "1" });
     expect(text.status).toBe(415);
+  });
+});
+
+describe("POST /api/talk/live (Talk it through, live voice)", () => {
+  const body = async (over: Record<string, unknown> = {}) => ({
+    level: "class-10",
+    report: await loadJson<Report>("fixtures/reports/g01-photosynthesis.report.json"),
+    transcript: "Photosynthesis mein plant sunlight use karke glucose banata hai.",
+    material: null,
+    turns: [],
+    ...over,
+  });
+  const live: Env = { GEMINI_API_KEY: "gk-test" };
+
+  it("config says live only with a Gemini key, and never under FORCE_MOCK", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const talk = async (env: Env) => ConfigResponseSchema.parse(await (await app.request("/api/config", {}, env)).json()).talk;
+    expect(await talk({})).toBe("classic");
+    expect(await talk({ GEMINI_API_KEY: "your_gemini_api_key_here" })).toBe("classic");
+    expect(await talk(live)).toBe("live");
+    expect(await talk({ ...live, FORCE_MOCK: "1" })).toBe("classic");
+  });
+
+  it("503 not_configured without a key: the phone uses the classic conversation", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const res = await post(app, "/api/talk/live", await body(), {});
+    expect(res.status).toBe(503);
+    expect(ApiErrorSchema.parse(await res.json()).error).toBe("not_configured");
+  });
+
+  it("mints a one-use token locked to the model, an Indian-accented voice and the tutor's instructions", async () => {
+    const sent: Array<{ url: string; init: RequestInit }> = [];
+    const app = createApp({
+      fetch: async (u, init) => (sent.push({ url: String(u), init: init ?? {} }), json({ name: "auth_tokens/abc 1" })),
+      log: () => undefined,
+    });
+    const res = await post(app, "/api/talk/live", await body(), live);
+    expect(res.status).toBe(200);
+    const grant = LiveTalkResponseSchema.parse(await res.json());
+    expect(grant.url).toBe(
+      "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=auth_tokens%2Fabc%201",
+    );
+    expect(grant.model).toBe("models/gemini-4-live");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("https://generativelanguage.googleapis.com/v1beta/auth_tokens");
+    expect(new Headers(sent[0]!.init.headers).get("x-goog-api-key")).toBe("gk-test");
+    const token = JSON.parse(String(sent[0]!.init.body));
+    expect(token.uses).toBe(1);
+    const setup = token.bidiGenerateContentSetup;
+    expect(setup.model).toBe("models/gemini-4-live");
+    expect(setup.generationConfig).toMatchObject({ responseModalities: ["AUDIO"], speechConfig: { languageCode: expect.stringMatching(/-IN$/) } });
+    expect(setup.inputAudioTranscription).toEqual({});
+    expect(setup.outputAudioTranscription).toEqual({});
+    const instruction: string = setup.systemInstruction.parts[0].text;
+    // The report and the opening are in it; nothing about writing for a separate voice.
+    expect(instruction).toContain("Photosynthesis");
+    expect(instruction).toContain("[begin]");
+    expect(instruction).toContain("Indian English accent");
+    expect(instruction).not.toContain("Output plain text only");
+  });
+
+  it("carries on a saved conversation without opening again, whoever spoke last", async () => {
+    let setup: { systemInstruction: { parts: Array<{ text: string }> } } | null = null;
+    const app = createApp({
+      fetch: async (_u, init) => ((setup = JSON.parse(String(init?.body)).bidiGenerateContentSetup), json({ name: "t" })),
+      log: () => undefined,
+    });
+    const turns = [
+      { role: "tutor", text: "Shall we start with chlorophyll?" },
+      { role: "student", text: "Haan, chlorophyll green kyun hai?" },
+      { role: "tutor", text: "It reflects green light." },
+    ];
+    expect((await post(app, "/api/talk/live", await body({ turns }), live)).status).toBe(200);
+    const text = setup!.systemInstruction.parts[0]!.text;
+    expect(text).toContain("chlorophyll green kyun hai");
+    expect(text).toContain("Do not greet them again");
+    expect(text).not.toContain("[begin]");
+  });
+
+  it("Google refusing the token is a retryable error; its rate limit says so", async () => {
+    const refused = createApp({ fetch: async () => json({ error: {} }, 500), log: () => undefined });
+    const res = await post(refused, "/api/talk/live", await body(), live);
+    expect(res.status).toBe(502);
+    expect(ApiErrorSchema.parse(await res.json()).retryable).toBe(true);
+    const busy = createApp({ fetch: async () => json({ error: {} }, 429), log: () => undefined });
+    expect((await post(busy, "/api/talk/live", await body(), live)).status).toBe(429);
   });
 });

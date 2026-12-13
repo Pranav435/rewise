@@ -5,7 +5,7 @@
  * recovery and material attachment. Everything impure is injected (`EngineDeps`) so the whole
  * thing runs in node with fakes.
  */
-import type { AnalyseRequest, ConfigResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent, TutorRequest } from "@shared/api";
+import type { AnalyseRequest, ConfigResponse, LiveTalkResponse, PracticeCheckRequest, PracticeCheckResponse, RecapSpeechRequest, ResourceRequest, TutorEvent, TutorRequest } from "@shared/api";
 import { DOUBT_VIBRATE_MS, NO_VOICE_VIBRATE, REPORT_DEADLINE_MS, TALK_MAX_TURNS_SENT, TALK_TRANSCRIPT_WORDS, TALK_TURN_MAX_CHARS } from "@shared/config";
 import { DEFAULT_LEVEL, LEVELS, type Level } from "@shared/level";
 import { attachedMaterial, type MaterialAttachState, type RecapVoice, type SessionController, type TalkListener, type TalkListenOptions, type TalkTurnRequest } from "@shared/controller";
@@ -1469,8 +1469,8 @@ export function createSessionController(deps: EngineDeps): EngineController {
     return base;
   }
 
-  async function* talkTurn(request: TalkTurnRequest, signal?: AbortSignal): AsyncGenerator<TutorEvent> {
-    if (isSampleId(request.sessionId)) throw new Error("Talking it through works with your own sessions.");
+  /** What a tutor turn, or a live conversation, sends: the conversation so far with the session and the student. */
+  async function tutorBody(request: TalkTurnRequest): Promise<TutorRequest> {
     const base = await talkBase(request.sessionId);
     const student = await memory.studentContext(request.sessionId, request.report.topics).catch(() => undefined);
     const spoken = request.turns.filter((t) => t.role === "student").slice(-TALK_LANGUAGE_TURNS);
@@ -1501,19 +1501,42 @@ export function createSessionController(deps: EngineDeps): EngineController {
           ...(t.interrupted && t.said !== undefined ? { said: Math.min(t.said, TALK_TURN_MAX_CHARS) } : {}),
         })),
     };
+    return body;
+  }
+
+  /** A failed tutor request in plain words. */
+  function talkFailure(e: unknown, what: string): Error {
+    const error = toApiError(e);
+    deps.log(what, error.error);
+    return new Error(
+      !deps.online.isOnline()
+        ? "You're offline. Rewise can talk it through again when you're back online."
+        : error.error === "rate_limited"
+          ? error.message
+          : "Rewise couldn't answer just now. Try again.",
+    );
+  }
+
+  async function* talkTurn(request: TalkTurnRequest, signal?: AbortSignal): AsyncGenerator<TutorEvent> {
+    if (isSampleId(request.sessionId)) throw new Error("Talking it through works with your own sessions.");
+    const body = await tutorBody(request);
     try {
       yield* deps.api.tutor(body, signal);
     } catch (e) {
       if (signal?.aborted) return;
-      const error = toApiError(e);
-      deps.log("tutor turn failed", error.error);
-      throw new Error(
-        !deps.online.isOnline()
-          ? "You're offline. Rewise can talk it through again when you're back online."
-          : error.error === "rate_limited"
-            ? error.message
-            : "Rewise couldn't answer just now. Try again.",
-      );
+      throw talkFailure(e, "tutor turn failed");
+    }
+  }
+
+  async function talkLive(request: TalkTurnRequest, signal?: AbortSignal): Promise<LiveTalkResponse | null> {
+    if (isSampleId(request.sessionId)) return null;
+    if (config?.talk !== "live" && deps.configCache.load()?.talk !== "live") return null;
+    const body = await tutorBody(request);
+    try {
+      return await deps.api.talkLive(body, signal);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      throw talkFailure(e, "live talk token failed");
     }
   }
 
@@ -1546,7 +1569,9 @@ export function createSessionController(deps: EngineDeps): EngineController {
           () => chosen,
         )
       : Promise.resolve(chosen);
-    const provider = deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages, silent: true });
+    // The live voice hears the audio itself: no recogniser (its stand-in never connects, so nothing is shown as lost).
+    const raw = options.onAudio;
+    const provider = raw ? null : deps.createSpeech(cfg?.speech === "mock" ? "fake" : "deepgram", { languages, silent: true });
     const live = () => !stopped && !muted;
     let lost = false;
     const markLost = (): void => {
@@ -1555,14 +1580,15 @@ export function createSessionController(deps: EngineDeps): EngineController {
       options.events.onConnection?.("lost");
     };
     // A recogniser that never connects (a token or socket that hangs) is shown too, after the same grace.
-    let cancelLost: () => void = deps.clock.after(markLost, CONNECTION_GRACE_MS);
+    let cancelLost: () => void = provider ? deps.clock.after(markLost, CONNECTION_GRACE_MS) : () => undefined;
     const cap = deps.createCapture({
       prepared: (options.prepared as PreparedAudio | null | undefined) ?? null,
       // Another tab or window in front is not a reason to stop: the student may read while they talk.
       hiddenInterrupts: false,
       onFrame(frame, atMs) {
         if (!live()) return;
-        if (speechReady) provider.pushAudio(frame, atMs);
+        if (!provider) raw?.(frame);
+        else if (speechReady) provider.pushAudio(frame, atMs);
         else if (early.length < TALK_EARLY_FRAMES) early.push({ frame, atMs });
       },
       onInterrupted: (reason) => {
@@ -1576,7 +1602,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const opened = cap.start();
     holdWake();
     void provider
-      .start({
+      ?.start({
         sessionId: `talk-${deps.randomId()}`,
         events: {
           onSegment: (segment) => {
@@ -1616,7 +1642,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       cancelLost();
       early.length = 0;
       dropWake();
-      await Promise.allSettled([cap.stop(), provider.stop()]);
+      await Promise.allSettled([cap.stop(), provider?.stop()]);
     };
     const ready = opened.catch((e: unknown) => {
       deps.log("talk microphone failed", e);
@@ -1678,6 +1704,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
     turn: talkTurn,
     listen: talkListen,
+    live: talkLive,
     learn: (sessionId) => {
       // The sheet closed: the report's own learning, if it is still waiting, goes first.
       learnNow(sessionId);
