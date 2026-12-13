@@ -159,6 +159,24 @@ describe("sign-up, sign-in, sign-out", () => {
   });
 });
 
+describe("sign-in rate limit", () => {
+  it("counts an IPv6 visitor's whole /64 as one, and a blocked one gets 429 before any password is checked", async () => {
+    const keys: string[] = [];
+    let allow = true;
+    const AUTH_RATE_LIMIT = { limit: async ({ key }: { key: string }) => (keys.push(key), { success: allow }) } as unknown as RateLimit;
+    const { app } = setup();
+    const c = client(app, { FORCE_MOCK: "0", AUTH_RATE_LIMIT });
+    const login = (address: string) =>
+      c.send("POST", "/api/auth/login", { email: "a@b.co", password: "longenough" }, { "cf-connecting-ip": address });
+    expect((await login("2405:201:8005:6c1a::1")).status).toBe(401);
+    allow = false;
+    const blocked = await login("2405:201:8005:6c1a::beef");
+    expect(blocked.status).toBe(429);
+    expect(await blocked.json()).toMatchObject({ error: "rate_limited", retryable: true });
+    expect(keys).toEqual(["2405:201:8005:6c1a::/64", "2405:201:8005:6c1a::/64"]);
+  });
+});
+
 describe("profile, password, account", () => {
   it("saves the study profile and name; rejects unknown boards", async () => {
     const { app } = setup();

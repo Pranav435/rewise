@@ -540,3 +540,10 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Not measured live: a real hung Studio. Not checked on a real phone: the "Not checked yet" card with VoiceOver and TalkBack.
 - Committed as 5d35d13 and deployed (version 1a1d35f1), replacing 06fad2c4. Checked live: `/api/health` ok; `/api/config` speech and analysis `live`; `index.html` and the app bundle byte-identical to the local build; `sw.js` `max-age=0, must-revalidate`; check:secrets. g01 through `/api/analyse`: the same six verdicts as the earlier checks (chlorophyll its own missed point, oxygen through the roots wrong, the rest solid, the stomata doubt answered), no topic unfinished, 16 s.
 - Branches: every branch, local and on GitHub (UI, sessions, Profile, student-memory, talk, robustness-and-fast-tests, and the local marking-and-listening), fast-forwarded to main.
+
+## 2026-12-13: an IPv6 visitor's /64 is one rate-limit bucket
+
+- Why: the owner asked for the IPv6 rate-limit gap (found by the 2026-12-12 server audit) to be fixed. Every per-IP limit (analysis, practice checks, Talk it through, speech tokens, sign-up and sign-in) was keyed on the address Cloudflare reports. An IPv6 subscriber is given at least a /64 (on mobile data, usually one per phone) and can use any address in it, so a new address was a new bucket and the limits held nothing back for them.
+- Now (`rateLimitKey`, src/server/rate-limit.ts, used by both limiters): IPv4 by address; IPv6 by its /64, however it is written (zero groups compressed or not, upper or lower case, a zone id); an IPv4 address written as IPv6 (`::ffff:203.0.113.7`) as that IPv4 address; NAT64 (`64:ff9b::/96`) as the IPv6 network it is; no address, "unknown"; text that does not parse, as given.
+- Not changed: a carrier's or a school's shared IPv4 address is still one bucket for everyone behind it.
+- Gates: typecheck, lint, unit tests (new: the key's forms; the analysis routes and sign-in counting a /64 as one, both failing on the old keys; sign-in's limit had no test before). End-to-end tests run in mock mode, where the limits are off, so they were not rerun.

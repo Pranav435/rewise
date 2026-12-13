@@ -53,6 +53,7 @@ import { createSyllabusReads, getSyllabus, type SyllabusDeps } from "./syllabus/
 import { LINK_REFUSED_MESSAGE, LinkError, parseSafeUrl, readLink, type LinkText } from "./link";
 import { LINK_FETCH_TIMEOUT_MS } from "@shared/material";
 import { streamTutorTurn } from "./analysis/tutor";
+import { rateLimitKey } from "./rate-limit";
 
 export interface AppOptions {
   /** Injected in tests (Deepgram grant, link reader). Defaults to the global fetch. */
@@ -131,7 +132,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   /**
-   * Per-IP rate limit on a route that spends provider credit. Skipped in mock mode (nothing is spent) and when the
+   * Per-IP rate limit on a route that spends provider credit (an IPv6 visitor's whole /64 counts as one: rate-limit.ts). Skipped in mock mode (nothing is spent) and when the
    * binding is absent (unit tests). If the limiter itself fails, the request goes through: a limiter outage must
    * not take the app down.
    */
@@ -141,7 +142,7 @@ export function createApp(options: AppOptions = {}) {
       if (limiter && c.env.FORCE_MOCK !== "1") {
         let allowed = true;
         try {
-          ({ success: allowed } = await limiter.limit({ key: c.req.header("cf-connecting-ip") ?? "unknown" }));
+          ({ success: allowed } = await limiter.limit({ key: rateLimitKey(c.req.header("cf-connecting-ip")) }));
         } catch {
           log("rate_limit.error", { route: c.req.path });
         }

@@ -365,6 +365,15 @@ describe("per-IP rate limits", () => {
     expect(shut.status).toBe(429);
   });
 
+  it("an IPv6 visitor's whole /64 is one bucket: a new address in it is no way around the limit", async () => {
+    const app = createApp({ fetch: noNetwork, log: () => undefined });
+    const llm = limiter(true);
+    for (const address of ["2405:201:8005:6c1a::1", "2405:201:8005:6c1a:9f3:1:2:3", "2405:201:8005:6c1b::1"]) {
+      await app.request("/api/analyse", { method: "POST", headers: { ...ip, "cf-connecting-ip": address }, body: "{" }, { ...live, LLM_RATE_LIMIT: llm.binding });
+    }
+    expect(llm.keys).toEqual(["2405:201:8005:6c1a::/64", "2405:201:8005:6c1a::/64", "2405:201:8005:6c1b::/64"]);
+  });
+
   it("an allowed IP goes through to the route", async () => {
     const app = createApp({ fetch: noNetwork, log: () => undefined });
     const res = await app.request("/api/analyse", { method: "POST", headers: ip, body: "{" }, { FORCE_MOCK: "0", LLM_RATE_LIMIT: limiter(true).binding });

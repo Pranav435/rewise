@@ -35,6 +35,7 @@ import type { ApiError } from "@shared/api";
 import { burnPasswordCheck, hashPassword, pkceChallenge, randomToken, sha256Base64Url, verifyPassword } from "./crypto";
 import { authorizeUrl, exchangeCode, fetchIdentity, providerConfig, type OAuthEnv } from "./oauth";
 import { EmailTakenError, type AccountStore, type UserRow } from "./store";
+import { rateLimitKey } from "../rate-limit";
 
 export const SESSION_COOKIE = "rw_session";
 const OAUTH_COOKIE = "rw_oauth";
@@ -88,13 +89,16 @@ export function accountRoutes(deps: AccountDeps) {
     await next();
   });
 
-  /** Per-IP limit on sign-up, sign-in and OAuth start. Skipped in mock mode and when the binding is absent. */
+  /**
+   * Per-IP limit on sign-up, sign-in and OAuth start (an IPv6 visitor's whole /64 counts as one: ../rate-limit.ts).
+   * Skipped in mock mode and when the binding is absent.
+   */
   const authLimit = createMiddleware<{ Bindings: AccountEnv }>(async (c, next) => {
     const limiter = c.env.AUTH_RATE_LIMIT;
     if (limiter && c.env.FORCE_MOCK !== "1") {
       let allowed = true;
       try {
-        ({ success: allowed } = await limiter.limit({ key: c.req.header("cf-connecting-ip") ?? "unknown" }));
+        ({ success: allowed } = await limiter.limit({ key: rateLimitKey(c.req.header("cf-connecting-ip")) }));
       } catch {
         deps.log("rate_limit.error", { route: c.req.path });
       }
