@@ -51,6 +51,18 @@ export interface SessionController {
    */
   resume(): void;
   /**
+   * Paused to ask whether the student is speaking: the microphone check opened from that question is open (the session
+   * does not end by itself meanwhile) or closed (the 30 s start again).
+   */
+  noVoiceCheck(open: boolean): void;
+  /** End session, on that question: a report of what was heard if there is enough for one, otherwise nothing saved. */
+  endUnheard(): void;
+  /**
+   * Start again, on that question when nothing was heard yet: a fresh session in place of this empty one. Calls
+   * getUserMedia synchronously, so it must run inside the tap.
+   */
+  restart(): void;
+  /**
    * The microphone was allowed outside a session (the sound check opened it): the next Start skips the microphone
    * screen, as it would had the permission been granted when the app loaded.
    */

@@ -404,6 +404,10 @@ export default function ReportScreen() {
   const done = () => controller.dispatch({ type: "CLOSE" });
   const recheckAgain = () => controller.dispatch({ type: "REANALYSE" });
   const recheckNote = state.status === "report" && state.recheck && <RecheckNote recheck={state.recheck} onRetry={recheckAgain} />;
+  // Rewise ended this session because it couldn't hear the student: the report is of what it heard before then.
+  const endedNote = state.status === "report" && state.endedBy === "inaudible" && (
+    <p className="status-line">Rewise couldn't hear you, so it ended the session. This report covers what you said before that.</p>
+  );
   const report = state.report;
 
   // Warm the sheet chunk once the report is complete and the browser is idle; pointerdown/focus on any
@@ -540,6 +544,7 @@ export default function ReportScreen() {
             minute or two.
           </p>
         </div>
+        {endedNote}
         {recheckNote}
         <Gaps gaps={report.gaps} />
         {report.doubts.length > 0 && (
@@ -581,6 +586,7 @@ export default function ReportScreen() {
             )}
           </div>
         </header>
+        {endedNote}
         {recheckNote}
 
         {analysing && topics.length === 0 && (

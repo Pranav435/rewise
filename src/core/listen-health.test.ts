@@ -42,11 +42,35 @@ describe("no voice at the start", () => {
     expect(asked[0]!.at).toBe(NO_VOICE_MS);
   });
 
-  test("words heard at any point mean it never asks", () => {
+  test("words heard count the 15 s again from the last word", () => {
     const h = connected();
-    run(h, 0, 5000, silence);
+    run(h, 0, 10_000, silence);
+    h.heard(10_000);
+    // Not at 15 s from the start: the last word was at 10 s.
+    const checks = run(h, 10_000, NO_VOICE_MS + 2000, silence);
+    const asked = checks.filter((c) => c.noVoice);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.at).toBe(10_000 + NO_VOICE_MS);
+  });
+
+  test("part-way through: talking, then 15 s without a word asks; words keep coming, it never does", () => {
+    const h = connected();
+    for (let t = 0; t < 60_000; t += 2000) {
+      run(h, t, 2000, loudSpeech);
+      h.heard(t + 2000);
+    }
+    expect(run(h, 60_000, 0, silence)).toEqual([]);
+    const after = run(h, 60_000, NO_VOICE_MS + 2000, silence).filter((c) => c.noVoice);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ at: 60_000 + NO_VOICE_MS, noVoice: "silent" });
+  });
+
+  test("part-way through: still sounding like speech but no words made out asks as no-words", () => {
+    const h = connected();
+    run(h, 0, 5000, loudSpeech);
     h.heard(5000);
-    expect(run(h, 5000, 30_000, silence).some((c) => c.noVoice)).toBe(false);
+    const asked = run(h, 5000, NO_VOICE_MAX_MS + 1000, faintSpeech).find((c) => c.noVoice);
+    expect(asked?.noVoice).toBe("no-words");
   });
 
   test("sound at a speaking level but no words: asks as no-words, after letting the last words arrive", () => {

@@ -22,11 +22,22 @@
  * listening   TICK{nowMs} → elapsedMs = nowMs - startedAtMs; if elapsedMs >= MAX_SESSION_MS
  *               behave exactly as STOP_TAPPED
  * listening   INTERRUPTED{atMs, reason} → interrupted; interruptedAtMs = atMs
- * listening   NO_VOICE{atMs, kind} → interrupted; interruptedAtMs = atMs, noVoice = kind, notice cleared;
+ * listening   NO_VOICE{atMs, kind} → interrupted; interruptedAtMs = atMs, noVoice = kind, notice cleared,
+ *               noVoiceEndsAtMs = atMs + NO_VOICE_END_MS (15 s without a word, at the start or part-way through);
  *               effects: noVoicePause(kind) (nothing heard at the start: the engine pings, lets go of the
  *               microphone, then asks whether they are speaking)
  * listening|interrupted NOTICE{notice} → notice set (a listening problem shown while it lasts; no effects)
- * interrupted RESUMED{atMs} → listening; noVoice cleared; effects: acquireWakeLock
+ * interrupted RESUMED{atMs} → listening; noVoice and noVoiceEndsAtMs cleared; effects: acquireWakeLock
+ * interrupted NO_VOICE_CHECK{open, nowMs} (paused for no voice) → the microphone check opened from the question:
+ *               open clears noVoiceEndsAtMs (it never ends by itself during a check); closed sets it to
+ *               nowMs + NO_VOICE_END_MS again
+ * interrupted NO_VOICE_END{nowMs} (paused for no voice: no answer in time, or End session) → endedBy = "inaudible";
+ *               with at least MIN_WORDS_FOR_ANALYSIS words heard: as STOP_TAPPED, ending when listening paused, so
+ *               the report covers what was heard; with fewer: idle, the session discarded (effects: stopCapture,
+ *               releaseWakeLock, discardSession, announce), nothing saved
+ * interrupted RESTART{sessionId, nowMs} (paused for no voice, nothing heard yet: Start again after the microphone
+ *               check) → listening as a new session; effects: discardSession(the old one), then as START_TAPPED
+ * idle        DISMISS_ENDED → endedBy cleared (the note on home that the last session ended unheard)
  * interrupted SEGMENT / INTERIM / TICK → same as in listening
  * listening|interrupted GAP{gap} → gaps appended (sorted, merged if overlapping)
  * listening|interrupted BACK_PRESSED → confirmStop = true (the "stop session?" sheet; session keeps going)
@@ -127,6 +138,13 @@ export interface SessionState {
    * when that did not work: the report shown is still the earlier one. Null otherwise.
    */
   recheck: "checking" | "failed" | null;
+  /**
+   * Paused to ask whether the student is speaking: when the session ends by itself unless they answer (session clock,
+   * as startedAtMs). Null otherwise, and while the microphone check opened from that question is open.
+   */
+  noVoiceEndsAtMs: number | null;
+  /** The session ended because Rewise could not hear the student: said on its report, or on home when not saved. */
+  endedBy: "inaudible" | null;
 }
 
 export const INITIAL_SESSION_STATE: SessionState = {
@@ -147,6 +165,8 @@ export const INITIAL_SESSION_STATE: SessionState = {
   report: null,
   error: null,
   recheck: null,
+  noVoiceEndsAtMs: null,
+  endedBy: null,
 };
 
 export type SessionEvent =
@@ -162,6 +182,10 @@ export type SessionEvent =
   | { type: "RESUMED"; atMs: number }
   /** Nothing heard at the start: pause and ask whether they are speaking. */
   | { type: "NO_VOICE"; atMs: number; kind: NoVoiceKind }
+  | { type: "NO_VOICE_CHECK"; open: boolean; nowMs: number }
+  | { type: "NO_VOICE_END"; nowMs: number }
+  | { type: "RESTART"; sessionId: string; nowMs: number }
+  | { type: "DISMISS_ENDED" }
   | { type: "NOTICE"; notice: ListenNotice | null }
   | { type: "GAP"; gap: Gap }
   | { type: "BACK_PRESSED" }
@@ -197,6 +221,8 @@ export type SessionEffect =
   | { type: "persistSessionEnded" }
   | { type: "persistReport"; report: Report }
   | { type: "persistAnalysisPending" }
+  /** A session that ends without a report: stop listening to it and delete what was saved of it. */
+  | { type: "discardSession"; sessionId: string }
   /** Checking a report again failed: its saved session goes back to the report it already had. */
   | { type: "keepEarlierReport" }
   | { type: "requestAnalysis" }

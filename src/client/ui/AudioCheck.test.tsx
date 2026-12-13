@@ -157,6 +157,27 @@ describe("sound check", () => {
     expect(screen.queryByRole("group", { name: "Did you hear three short hisses?" })).toBeNull();
   });
 
+  test("opened from a paused session: the way back replaces Done, with a word on going on in a hard room", async () => {
+    const user = userEvent.setup();
+    const runner = fakeRunner(HARD_ROOM);
+    const onClick = vi.fn();
+    renderSheet(
+      <AudioCheckSheet
+        mode="mic"
+        onClose={() => undefined}
+        followUp={{ label: "Start again", note: "Nothing was heard yet, so the session starts again from the beginning.", onClick }}
+        createRunner={() => runner}
+      />,
+    );
+    await user.click(within(screen.getByRole("dialog", { name: "Microphone check" })).getByRole("button", { name: "Start the check" }));
+    await act(async () => runner.finish());
+    await screen.findByRole("heading", { name: "Rewise may struggle to hear you here" });
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    expect(screen.getByText(/^You can go on anyway, but Rewise may not hear you well\. Nothing was heard yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start again" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
   test("the speaker question weighs the answer against what the microphone heard", async () => {
     const user = userEvent.setup();
     const runner = fakeRunner(HARD_ROOM);

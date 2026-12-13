@@ -81,16 +81,21 @@ export interface Capture {
   /** Restart the session-clock stamping at `sessionMs` (after an in-place recovery recorded a gap). */
   rebase(sessionMs: number): void;
   /**
-   * Two short falling notes through the capture's own audio context, which the Start tap unlocked (iOS plays nothing
-   * from a context made outside a tap). Resolves when they have played, or at once when there is no running context.
+   * Three falling notes (about a second) through the capture's own audio context, which the Start tap unlocked (iOS
+   * plays nothing from a context made outside a tap). Resolves when they have played, or at once when there is no
+   * running context.
    */
   ping?(): Promise<void>;
 }
 
-/** The ping's notes: falling, so it is not taken for Talk it through's rising "heard you" chime. */
+/**
+ * The ping's notes: falling, so it is not taken for Talk it through's rising "heard you" chime. About a second in all
+ * (owner, 2026-12-13: "a quick 1 second ping"), long enough to notice from across a desk.
+ */
 const PING_NOTES: ReadonlyArray<readonly [hz: number, ms: number]> = [
-  [880, 140],
-  [587, 220],
+  [880, 280],
+  [698, 280],
+  [587, 380],
 ];
 
 const STALL_MS = 2000;

@@ -179,14 +179,23 @@ const FAILURE_TEXT: Record<Failure, { title: string; detail: string }> = {
   failed: { title: "The check couldn't run", detail: "Something went wrong opening the microphone. Try again." },
 };
 
+/** What to do once the check is done, in place of Done: carry on with, or start again, a paused session. */
+export interface AudioCheckFollowUp {
+  label: string;
+  /** One line above it: what it will do. */
+  note: string;
+  onClick: () => void;
+}
+
 interface Props {
   mode: AudioCheckMode;
   onClose: () => void;
+  followUp?: AudioCheckFollowUp;
   /** Tests pass a fake; the app uses the real microphone. */
   createRunner?: () => AudioCheckRunner;
 }
 
-export function AudioCheckSheet({ mode, onClose, createRunner = createAudioCheck }: Props) {
+export function AudioCheckSheet({ mode, onClose, followUp, createRunner = createAudioCheck }: Props) {
   const controller = useSessionController();
   const [phase, setPhase] = useState<Phase>({ kind: "intro" });
   const runnerRef = useRef<AudioCheckRunner | null>(null);
@@ -261,6 +270,7 @@ export function AudioCheckSheet({ mode, onClose, createRunner = createAudioCheck
             headingRef={headingRef}
             onAgain={start}
             onDone={onClose}
+            followUp={followUp}
           />
         )}
       </div>
@@ -372,7 +382,9 @@ function Result({
   headingRef,
   onAgain,
   onDone,
+  followUp,
 }: {
+  followUp?: AudioCheckFollowUp;
   full: boolean;
   result: AudioCheckResult;
   voice: Float32Array;
@@ -461,9 +473,21 @@ function Result({
         <button type="button" className="btn btn--outline btn--block" onClick={onAgain}>
           Check again
         </button>
-        <button type="button" className="btn btn--primary" onClick={onDone}>
-          Done
-        </button>
+        {followUp ? (
+          <>
+            <p className="small muted sound-check__next">
+              {result.overall === "poor" ? "You can go on anyway, but Rewise may not hear you well. " : ""}
+              {followUp.note}
+            </p>
+            <button type="button" className="btn btn--primary" onClick={followUp.onClick}>
+              {followUp.label}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn btn--primary" onClick={onDone}>
+            Done
+          </button>
+        )}
       </div>
     </>
   );

@@ -6,6 +6,9 @@
  * Owner, 2026-12-12: "even if there is an issue, like internet or not too loud, it should flash the issue on the
  * screen"; "if it is too quiet in the first 15 seconds completely, or nothing much audible, it should ping and say no
  * voice detected, and it should stop and ask are you speaking".
+ *
+ * Owner, 2026-12-13: the same question when the student goes quiet or inaudible part-way through, not only at the
+ * start: 15 s without a word made out, counted from the last word heard.
  */
 import { CAPTURE_FRAME_MS, RECONNECT_BUFFER_MS } from "@shared/config";
 import type { ListenNotice, NoVoiceKind } from "@shared/session";
@@ -20,7 +23,7 @@ export type { ListenNotice, NoVoiceKind };
  * nobody talking), "no-words" (sound, but not one word the recogniser could make out).
  */
 
-/** Listening with the recogniser connected and not a word heard for this long, at the start: ask. */
+/** Listening with the recogniser connected and not a word heard for this long (since the start, or the last word): ask. */
 export const NO_VOICE_MS = 15_000;
 /** Still sound like speech but no words this long: ask anyway (the student may be talking from across the room). */
 export const NO_VOICE_MAX_MS = 25_000;
@@ -84,12 +87,12 @@ export class ListenHealth {
   /** When the connection last stopped being open (or listening began, while it has not opened yet). */
   private downSince: number;
   private offlineSince: number | null = null;
-  private heardAnything = false;
   private lastHeardAt = Number.NEGATIVE_INFINITY;
-  /** Listening time, with audio flowing and the recogniser connected, since the start or the last resume. */
+  /** Listening time, with audio flowing and the recogniser connected, since the start, the last resume or the last word. */
   private listenedMs = 0;
   private lastVoiceAt = Number.NEGATIVE_INFINITY;
-  private voiceSinceResume = false;
+  /** A voice-level sound since the start, the last resume or the last word: what was not heard was not silence. */
+  private voiceSinceWords = false;
   private quietRun = 0;
   private clearRun = 0;
   private quiet = false;
@@ -119,14 +122,17 @@ export class ListenHealth {
     while (this.frames.length > 0 && this.frames[0]!.atMs < from) this.frames.shift();
     if (rms >= VOICE_RMS) {
       this.lastVoiceAt = atMs;
-      this.voiceSinceResume = true;
+      this.voiceSinceWords = true;
     }
   }
 
   /** The recogniser turned something into words (an interim or a final). */
   heard(atMs: number): void {
-    this.heardAnything = true;
     this.lastHeardAt = atMs;
+    // The 15 s start again from here: the question is about the student going quiet from now on.
+    this.listenedMs = 0;
+    this.voiceSinceWords = false;
+    this.asked = false;
   }
 
   connection(state: SpeechConnectionState, atMs: number): void {
@@ -139,7 +145,7 @@ export class ListenHealth {
   /** Listening starts again after a pause: the start-of-session question may be asked again if still nothing comes. */
   resumed(atMs: number): void {
     this.listenedMs = 0;
-    this.voiceSinceResume = false;
+    this.voiceSinceWords = false;
     this.asked = false;
     this.frames = [];
     this.lastCheckAt = atMs;
@@ -156,7 +162,7 @@ export class ListenHealth {
     if (!online) this.offlineSince ??= atMs;
     else this.offlineSince = null;
     const connected = this.conn === "open";
-    if (capturing && connected && online && !this.heardAnything) this.listenedMs += step;
+    if (capturing && connected && online) this.listenedMs += step;
 
     // Asked only while it can be answered by the voice itself: offline or reconnecting, the words have no way to
     // arrive, so their absence says nothing about the microphone (and the notice already says what is wrong).
@@ -204,11 +210,11 @@ export class ListenHealth {
   }
 
   private noVoiceNow(atMs: number): NoVoiceKind | null {
-    if (!this.noVoiceCheck || this.asked || this.heardAnything) return null;
+    if (!this.noVoiceCheck || this.asked) return null;
     if (this.listenedMs < NO_VOICE_MS) return null;
     // A voice right now may be the first words on their way to the recogniser: give it a moment, up to a limit.
     if (atMs - this.lastVoiceAt < VOICE_SETTLE_MS && this.listenedMs < NO_VOICE_MAX_MS) return null;
     this.asked = true;
-    return this.voiceSinceResume || this.faintNow(atMs) ? "no-words" : "silent";
+    return this.voiceSinceWords || this.faintNow(atMs) ? "no-words" : "silent";
   }
 }

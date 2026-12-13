@@ -1,4 +1,4 @@
-import { MAX_SESSION_MS } from "@shared/config";
+import { MAX_SESSION_MS, MIN_WORDS_FOR_ANALYSIS, NO_VOICE_END_MS } from "@shared/config";
 import type { ApiError } from "@shared/api";
 import type { Gap } from "@shared/report";
 import {
@@ -12,13 +12,25 @@ import {
   type SessionState,
 } from "@shared/session";
 import { countParkedDoubts } from "../../core/doubt";
+import { countWords } from "../../core/sentences";
 
 const LISTENING_ANNOUNCEMENT = "Listening. Tap Stop when you're done.";
 /** Said once listening has paused and the microphone is let go (the engine), so the screen reader's voice is not recorded. */
 export const NO_VOICE_ANNOUNCEMENT: Record<NoVoiceKind, string> = {
-  silent: "No voice detected. Are you speaking? Listening is paused. Tap Yes, keep listening to carry on, or Stop.",
-  "no-words": "Rewise can't make out any words. Are you speaking? Listening is paused. Tap Yes, keep listening to carry on, or Stop.",
+  silent:
+    "Rewise can't hear you. Are you speaking? Listening is paused. Tap Yes, keep listening, check your microphone, or end the session. It ends by itself in 30 seconds.",
+  "no-words":
+    "Rewise can't make out any words. Are you speaking? Listening is paused. Tap Yes, keep listening, check your microphone, or end the session. It ends by itself in 30 seconds.",
 };
+export const ENDED_WITH_REPORT_ANNOUNCEMENT = "Rewise couldn't hear you, so it ended the session. Preparing a report of what it heard.";
+export const ENDED_NOT_SAVED_ANNOUNCEMENT = "Rewise couldn't hear you, so it ended the session. There wasn't enough to make a report, so nothing was saved.";
+
+/** Enough was heard for a report: the server's own minimum (it gives a short session an "insufficient" report). */
+export const enoughForReport = (state: SessionState): boolean =>
+  state.segments.reduce((n, s) => n + countWords(s.text), 0) >= MIN_WORDS_FOR_ANALYSIS;
+
+/** Paused to ask whether the student is speaking (the session can end by itself from here). */
+const askingNoVoice = (state: SessionState): boolean => state.status === "interrupted" && state.noVoice !== null;
 const STOPPING_ANNOUNCEMENT = "Stopped. Preparing your report.";
 
 const result = (state: SessionState, effects: SessionEffect[] = []): ReducerResult => ({ state, effects });
@@ -58,7 +70,7 @@ const startListening = (state: SessionState, sessionId: string, nowMs: number): 
 
 const stop = (state: SessionState, nowMs: number): ReducerResult => {
   const elapsedMs = state.startedAtMs === null ? state.elapsedMs : Math.max(0, nowMs - state.startedAtMs);
-  return result({ ...state, status: "stopping", confirmStop: false, elapsedMs, notice: null, noVoice: null }, [
+  return result({ ...state, status: "stopping", confirmStop: false, elapsedMs, notice: null, noVoice: null, noVoiceEndsAtMs: null }, [
     { type: "stopCapture" },
     { type: "stopSpeech" },
     { type: "releaseWakeLock" },
@@ -168,17 +180,59 @@ export const sessionReducer: SessionReducer = (state, event) => {
 
     case "NO_VOICE":
       return state.status === "listening"
-        ? result({ ...state, status: "interrupted", interruptedAtMs: event.atMs, noVoice: event.kind, notice: null }, [
-            { type: "noVoicePause", kind: event.kind },
-          ])
+        ? result(
+            {
+              ...state,
+              status: "interrupted",
+              interruptedAtMs: event.atMs,
+              noVoice: event.kind,
+              notice: null,
+              noVoiceEndsAtMs: event.atMs + NO_VOICE_END_MS,
+            },
+            [{ type: "noVoicePause", kind: event.kind }],
+          )
         : result(state);
+
+    case "NO_VOICE_CHECK":
+      if (!askingNoVoice(state)) return result(state);
+      return result({ ...state, noVoiceEndsAtMs: event.open ? null : event.nowMs + NO_VOICE_END_MS });
+
+    case "NO_VOICE_END": {
+      if (!askingNoVoice(state)) return result(state);
+      if (enoughForReport(state)) {
+        // A report of what was heard, ending where listening paused: the silence after it is not part of the session.
+        const ended = stop({ ...state, endedBy: "inaudible", noVoiceEndsAtMs: null }, state.interruptedAtMs ?? event.nowMs);
+        return result(
+          ended.state,
+          ended.effects.map((e) => (e.type === "announce" ? { ...e, message: ENDED_WITH_REPORT_ANNOUNCEMENT } : e)),
+        );
+      }
+      return result({ ...INITIAL_SESSION_STATE, permission: state.permission, endedBy: "inaudible" }, [
+        { type: "stopCapture" },
+        { type: "releaseWakeLock" },
+        { type: "discardSession", sessionId: state.sessionId as string },
+        { type: "announce", message: ENDED_NOT_SAVED_ANNOUNCEMENT },
+      ]);
+    }
+
+    case "RESTART": {
+      // Only before anything was heard: part-way through, carrying on keeps what was said.
+      if (!askingNoVoice(state) || state.segments.length > 0) return result(state);
+      const fresh = startListening(state, event.sessionId, event.nowMs);
+      return result(fresh.state, [{ type: "discardSession", sessionId: state.sessionId as string }, ...fresh.effects]);
+    }
+
+    case "DISMISS_ENDED":
+      return state.status === "idle" && state.endedBy ? result({ ...state, endedBy: null }) : result(state);
 
     case "NOTICE":
       return isCapturing(state) && state.notice !== event.notice ? result({ ...state, notice: event.notice }) : result(state);
 
     case "RESUMED":
       return state.status === "interrupted"
-        ? result({ ...state, status: "listening", interruptedAtMs: null, noVoice: null }, [{ type: "acquireWakeLock" }])
+        ? result({ ...state, status: "listening", interruptedAtMs: null, noVoice: null, noVoiceEndsAtMs: null }, [
+            { type: "acquireWakeLock" },
+          ])
         : result(state);
 
     case "GAP":
