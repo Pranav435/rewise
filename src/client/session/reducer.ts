@@ -1,4 +1,5 @@
 import { MAX_SESSION_MS } from "@shared/config";
+import type { ApiError } from "@shared/api";
 import type { Gap } from "@shared/report";
 import {
   INITIAL_SESSION_STATE,
@@ -66,10 +67,38 @@ const stop = (state: SessionState, nowMs: number): ReducerResult => {
 };
 
 const startAnalysing = (state: SessionState): ReducerResult =>
-  result({ ...state, status: "analysing", partial: null, report: null, error: null }, [{ type: "requestAnalysis" }]);
+  result({ ...state, status: "analysing", partial: null, report: null, error: null, recheck: null }, [{ type: "requestAnalysis" }]);
+
+/** The report on screen is checked again (notes added, or Check again): it stays shown until the new one is ready. */
+const startRecheck = (state: SessionState): ReducerResult =>
+  result({ ...state, partial: null, error: null, recheck: "checking" }, [{ type: "requestAnalysis" }]);
+
+export const RECHECK_DONE_ANNOUNCEMENT = "Your report is updated.";
+export const RECHECK_FAILED_ANNOUNCEMENT = "Couldn't update your report. Your earlier report is still here.";
+
+/** Checking again did not work: the earlier report stays, saved as it was. */
+const recheckFailed = (state: SessionState, error: ApiError): ReducerResult =>
+  result({ ...state, partial: null, error, recheck: "failed" }, [
+    { type: "keepEarlierReport" },
+    { type: "announce", message: RECHECK_FAILED_ANNOUNCEMENT },
+  ]);
+
+/** A report stream is running for the session on screen: its first analysis, or a check again of its report. */
+export const analysingNow = (state: SessionState): boolean =>
+  state.status === "analysing" || (state.status === "report" && state.recheck === "checking");
 
 const reportEvent = (state: SessionState, event: Extract<SessionEvent, { type: "REPORT_EVENT" }>["event"]): ReducerResult => {
   const partial = state.partial ?? emptyPartial();
+  if (state.status === "report") {
+    // Checking the report again: the old one stays on screen until the new one is complete.
+    if (event.type === "done") {
+      return result({ ...state, report: event.report, partial: null, error: null, recheck: null }, [
+        { type: "persistReport", report: event.report },
+        { type: "announce", message: RECHECK_DONE_ANNOUNCEMENT },
+      ]);
+    }
+    if (event.type === "error") return recheckFailed(state, event.error);
+  }
   switch (event.type) {
     case "outline":
       return result({ ...state, partial: { ...partial, outline: { topics: event.topics, doubts: event.doubts } } });
@@ -170,9 +199,10 @@ export const sessionReducer: SessionReducer = (state, event) => {
         : result(state);
 
     case "REPORT_EVENT":
-      return state.status === "analysing" ? reportEvent(state, event.event) : result(state);
+      return analysingNow(state) ? reportEvent(state, event.event) : result(state);
 
     case "ANALYSIS_FAILED":
+      if (state.status === "report" && state.recheck === "checking") return recheckFailed(state, event.error);
       return state.status === "analysing"
         ? result({ ...state, status: "failed", error: event.error }, [{ type: "persistAnalysisPending" }])
         : result(state);
@@ -181,10 +211,12 @@ export const sessionReducer: SessionReducer = (state, event) => {
       return state.status === "failed" ? startAnalysing(state) : result(state);
 
     case "ONLINE":
+      if (state.status === "report" && state.recheck === "failed" && state.error?.retryable) return startRecheck(state);
       return state.status === "failed" && state.error?.retryable ? startAnalysing(state) : result(state);
 
     case "REANALYSE":
-      return state.status === "report" ? startAnalysing(state) : result(state);
+      if (state.status !== "report" || state.recheck === "checking") return result(state);
+      return state.report ? startRecheck(state) : startAnalysing(state);
 
     case "CLOSE":
       // analysing → idle too: the session is already saved as pending-analysis; the engine finishes it in the background.

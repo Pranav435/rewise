@@ -941,12 +941,60 @@ describe("session engine", () => {
     const id = h.controller.getState().sessionId as string;
     await until(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
     await h.controller.attachMaterial(pdf());
-    await h.waitStatus("analysing");
+    // The report stays on screen while it is checked again.
+    await until(() => expect(h.controller.getState()).toMatchObject({ status: "report", recheck: "checking" }));
+    expect(h.controller.getState().report?.durationMs).toBe(1000);
     await until(async () => expect((await h.repo.getSession(id))?.status).toBe("pending-analysis"));
     h.controller.dispatch({ type: "CLOSE" });
     await until(async () => expect((await h.repo.getReport(id))?.durationMs).toBe(3000));
     expect((await h.repo.getSession(id))?.status).toBe("analysed");
     release();
+  });
+
+  it("notes added on a report: it stays on screen while checked again, and the new report replaces it", async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const analyse: ApiClient["analyse"] = async function* (req) {
+      calls++;
+      if (calls === 2) await gate;
+      yield { type: "done", report: { ...makeReport(req.sessionId), durationMs: calls * 1000 } } satisfies ReportEvent;
+    };
+    h = setup({ analyse });
+    await toReport(h);
+    const id = h.controller.getState().sessionId as string;
+    await h.controller.attachMaterial(pdf());
+    await until(() => expect(h.controller.getState().recheck).toBe("checking"));
+    expect(h.controller.getState()).toMatchObject({ status: "report", report: { durationMs: 1000 } });
+    h.announce.mockClear();
+    release();
+    await until(() => expect(h.controller.getState()).toMatchObject({ status: "report", recheck: null, report: { durationMs: 2000 } }));
+    expect(h.announce).toHaveBeenCalledWith("Your report is updated.");
+    await until(async () => expect((await h.repo.getReport(id))?.durationMs).toBe(2000));
+    expect((await h.repo.getSession(id))?.status).toBe("analysed");
+  });
+
+  it("notes added on a report, and the check fails: the earlier report stays on screen and saved, and can be tried again", async () => {
+    let calls = 0;
+    const analyse: ApiClient["analyse"] = async function* (req) {
+      calls++;
+      if (calls === 2) throw { error: "upstream_unavailable", message: "The model is busy.", retryable: false };
+      yield { type: "done", report: { ...makeReport(req.sessionId), durationMs: calls * 1000 } } satisfies ReportEvent;
+    };
+    h = setup({ analyse });
+    await toReport(h);
+    const id = h.controller.getState().sessionId as string;
+    h.announce.mockClear();
+    await h.controller.attachMaterial(pdf());
+    await until(() => expect(h.controller.getState().recheck).toBe("failed"));
+    expect(h.controller.getState()).toMatchObject({ status: "report", report: { durationMs: 1000 } });
+    expect(h.announce).toHaveBeenCalledWith("Couldn't update your report. Your earlier report is still here.");
+    // Saved as it was: the library shows the earlier report, not one forever "updating".
+    await until(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
+    expect((await h.repo.getReport(id))?.durationMs).toBe(1000);
+
+    h.controller.dispatch({ type: "REANALYSE" });
+    await until(() => expect(h.controller.getState()).toMatchObject({ recheck: null, report: { durationMs: 3000 } }));
   });
 
   it("announces notes progress from the engine, only on idle/report/failed screens", async () => {
@@ -965,7 +1013,7 @@ describe("session engine", () => {
     expect(urls).toEqual(["https://example.com/notes"]);
     expect(h.controller.getMaterial().status).toBe("ready");
     expect(h.announce.mock.calls.map((c) => c[0])).toEqual(["Reading your notes.", "Notes ready. Checking your report again."]);
-    await h.waitStatus("analysing");
+    await until(() => expect(h.analyseCalls).toHaveLength(2));
   });
 
   it("attachLink shows the link while reading, and the error with its label when it fails", async () => {
@@ -1067,7 +1115,6 @@ describe("session engine", () => {
       await h.controller.attachMaterial(file("first.pdf"));
       await toReport(h);
       await h.controller.attachMaterials([file("b.jpg"), file("c.jpg")]);
-      await h.waitStatus("analysing");
       await until(() => expect(h.analyseCalls).toHaveLength(2));
       const sent = (h.analyseCalls[1] as { material: MaterialDigest }).material;
       expect(sent.parts?.map((p) => p.fileName)).toEqual(["first.pdf", "b.jpg", "c.jpg"]);

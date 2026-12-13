@@ -661,6 +661,9 @@ button.tool:active { background: var(--raised); }
 .report-stat { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2rem; padding: 0 var(--space-3) 0 var(--space-2); border-radius: var(--radius-sm); background: var(--raised); color: var(--text); font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 .report-stat svg { width: 1.125rem; height: 1.125rem; color: var(--v); }
 .status-line { display: flex; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--text-sm); }
+/* A report being checked again: the line wraps under itself, the spinner level with its first line. */
+.recheck-line { align-items: flex-start; }
+.recheck-line .spinner { margin-top: 0.25rem; }
 .spinner { width: 0.875rem; height: 0.875rem; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--track); border-top: 2px solid var(--accent); flex: none; animation: spin 900ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

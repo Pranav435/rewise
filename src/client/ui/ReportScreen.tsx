@@ -281,7 +281,16 @@ function ReportStats({ topics }: { topics: Topic[] }) {
  * Topics the report could not check, because it ran out of time (src/shared/config.ts REPORT_DEADLINE_MS) or their
  * pass failed: named, with a way to check the session again. The rest of the report stands meanwhile.
  */
-function UnfinishedNote({ topics, onCheck }: { topics: readonly UnfinishedTopic[]; onCheck: () => void }) {
+function UnfinishedNote({
+  topics,
+  onCheck,
+  checking,
+}: {
+  topics: readonly UnfinishedTopic[];
+  onCheck: () => void;
+  /** The report is being checked again right now. */
+  checking: boolean;
+}) {
   const one = topics.length === 1;
   return (
     <section className="card guest-card" aria-labelledby="unfinished-h">
@@ -290,8 +299,46 @@ function UnfinishedNote({ topics, onCheck }: { topics: readonly UnfinishedTopic[
         Rewise couldn't finish checking {one ? "this topic" : "these topics"}: {topics.map((t) => t.title).join(", ")}.
       </p>
       <div className="row">
-        <button type="button" className="btn btn--outline" onClick={onCheck}>
-          Check again
+        <button
+          type="button"
+          className="btn btn--outline"
+          aria-disabled={checking}
+          onClick={() => {
+            if (!checking) onCheck();
+          }}
+        >
+          {checking ? "Checking…" : "Check again"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The report on screen being checked again (notes added to it, or Check again). It stays where it is meanwhile, and if
+ * the check fails it is still the report shown, with a way to try again (owner, 2026-12-13).
+ */
+function RecheckNote({ recheck, onRetry }: { recheck: "checking" | "failed"; onRetry: () => void }) {
+  if (recheck === "checking") {
+    return (
+      <p className="status-line recheck-line">
+        <span className="spinner" aria-hidden="true" />
+        Checking your report again. This one stays here until the new one is ready.
+      </p>
+    );
+  }
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  return (
+    <section className="card guest-card" aria-labelledby="recheck-h">
+      <h2 id="recheck-h">Couldn't update your report</h2>
+      <p className="small muted">
+        {offline
+          ? "You're offline. This is your report from before, and Rewise tries again when you're back online."
+          : "This is your report from before. Try again in a moment."}
+      </p>
+      <div className="row">
+        <button type="button" className="btn btn--outline" onClick={onRetry}>
+          Try again
         </button>
       </div>
     </section>
@@ -355,6 +402,8 @@ export default function ReportScreen() {
   }, [branch]);
 
   const done = () => controller.dispatch({ type: "CLOSE" });
+  const recheckAgain = () => controller.dispatch({ type: "REANALYSE" });
+  const recheckNote = state.status === "report" && state.recheck && <RecheckNote recheck={state.recheck} onRetry={recheckAgain} />;
   const report = state.report;
 
   // Warm the sheet chunk once the report is complete and the browser is idle; pointerdown/focus on any
@@ -491,6 +540,7 @@ export default function ReportScreen() {
             minute or two.
           </p>
         </div>
+        {recheckNote}
         <Gaps gaps={report.gaps} />
         {report.doubts.length > 0 && (
           <section className="card doubts" aria-labelledby="doubts-h">
@@ -531,6 +581,7 @@ export default function ReportScreen() {
             )}
           </div>
         </header>
+        {recheckNote}
 
         {analysing && topics.length === 0 && (
           <div className="topic" aria-hidden="true">
@@ -551,7 +602,7 @@ export default function ReportScreen() {
         )}
 
         {complete && report?.unfinished && report.unfinished.length > 0 && (
-          <UnfinishedNote topics={report.unfinished} onCheck={() => controller.dispatch({ type: "REANALYSE" })} />
+          <UnfinishedNote topics={report.unfinished} onCheck={recheckAgain} checking={state.recheck === "checking"} />
         )}
 
         <Gaps gaps={gaps} />
