@@ -54,7 +54,7 @@ export function createAudioCheck(): AudioCheckRunner {
   let disposed = false;
   let level = 0;
   /** The recording being filled, and what to do when it is full. */
-  let bucket: { chunks: Float32Array[]; have: number; want: number; min: number; done: () => void } | null = null;
+  let bucket: { chunks: Float32Array[]; have: number; want: number; min: number; endAsked: boolean; done: () => void } | null = null;
   let playing: AudioBufferSourceNode | null = null;
   let endPlaying: (() => void) | null = null;
   const aborters = new Set<(e: Error) => void>();
@@ -102,7 +102,7 @@ export function createAudioCheck(): AudioCheckRunner {
     if (!b) return;
     b.chunks.push(samples);
     b.have += samples.length;
-    if (b.have >= b.want) b.done();
+    if (b.have >= b.want || (b.endAsked && b.have >= b.min)) b.done();
   }
 
   /** Collects `ms` of microphone audio (or until doneSpeaking(), once `minMs` is in). */
@@ -114,6 +114,8 @@ export function createAudioCheck(): AudioCheckRunner {
         have: 0,
         want: toSamples(ms),
         min: toSamples(minMs),
+        /** doneSpeaking() came before `min` was in: it ends as soon as it is. */
+        endAsked: false,
         done: () => {
           bucket = null;
           aborters.delete(reject);
@@ -242,7 +244,11 @@ export function createAudioCheck(): AudioCheckRunner {
     level: () => level,
 
     doneSpeaking() {
-      if (bucket && bucket.have >= bucket.min) bucket.done();
+      // The button is enabled on a timer, but the audio can lag it (a busy phone): a tap before SPEAK_MIN_MS of it is
+      // in is kept, not dropped, so the reading still ends early.
+      if (!bucket) return;
+      if (bucket.have >= bucket.min) bucket.done();
+      else bucket.endAsked = true;
     },
 
     play(samples) {

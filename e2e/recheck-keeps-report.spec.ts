@@ -3,6 +3,10 @@ import { runSessionToReport } from "./helpers/steps";
 
 const PDF = "fixtures/material/elodea-lab-notes.pdf";
 
+// Playwright's WebKit does not route a request from a page the service worker controls (it has by the time the first
+// report is done): the held check went to the server and succeeded. The service worker is not what this tests.
+test.use({ serviceWorkers: "block" });
+
 /**
  * Owner, 2026-12-13: notes added to a report must not make the report vanish. It stays on screen while it is checked
  * again with them, and if that check fails it says so and the earlier report is still there.
