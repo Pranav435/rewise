@@ -649,3 +649,11 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Gates: typecheck, lint, 1,388 unit tests; e2e 95 passed / 9 skipped (the two live-talk tests are opt-in) / 1 flaky (iphone-webkit sound-check, passed on its retry: the WebKit tap flake noted in playwright.config.ts) / 0 failed (2.0 min); deploy:dry; check:secrets.
 - Deployed (version 5bc7c8b7), replacing d148e2db. Checked live: health, deep health (studio up, 230 ms), `/api/config` with `talk: "live"`, `index.html`, the app bundle and the TalkSheet chunk byte-identical to the local build, `sw.js` headers, `vars` empty. A real opening through production: /api/talk/live 200 in 1.6 s, setupComplete 6.4 s after the request (2 to 3.5 s locally earlier: Google's side varies), first audio 1.0 s after that, Rewise opened in Hinglish on the photosynthesis report.
 - Seen there: the on-screen transcript of a Hinglish reply can join words ("chlorophyllwaale", "pointse") and slip a Devanagari syllable in ("aapके"): Gemini's own transcript of what it said; the voice is unaffected.
+
+## 2026-12-13: the report stops saying what Rewise learned
+
+- Why: the owner: Rewise should learn from a session but not tell the student, in the session itself, what it learned.
+- Removed the "What Rewise learned" card from the end of the report (and its component and tests). Learning is unchanged; the notes still show on the memory page. e2e/memory-how-you-speak.spec.ts now checks the report has no such card and finds the note on the memory page.
+- Committed as e6ed9de (no trailers) and pushed to main.
+- Gates: typecheck, lint, 1,381 unit tests; e2e 96 passed / 9 skipped / 0 failed (1.7 min); deploy:dry; check:secrets.
+- Deployed (version aac480cc), replacing 5bc7c8b7. Checked live: health 200; the ReportScreen chunk byte-identical to the local build, with no "What Rewise learned".
