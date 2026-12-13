@@ -675,6 +675,7 @@ export default function ReportScreen() {
             canCheckNotes={canCheckNotes}
             canTalk={canTalk}
             level={level}
+            sessionId={report?.sessionId ?? null}
             onOpen={openResource}
             onTalk={openTalk}
           />
@@ -691,6 +692,7 @@ export default function ReportScreen() {
       {resource && sheetModule && (
         <sheetModule.default
           spec={resource}
+          sessionId={report?.sessionId ?? null}
           level={level}
           transcript={transcript}
           language={language}

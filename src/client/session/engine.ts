@@ -28,8 +28,11 @@ import {
   type SessionRecord,
   type Settings,
   type StudyRepository,
+  type StudyToolsRepository,
   type TalkRepository,
 } from "@shared/storage";
+import type { SessionTools } from "@shared/study-tools";
+import { createStudyTools } from "./study-tools";
 import { EMPTY_LIBRARY, type SessionLibrary } from "@shared/library";
 import { MIN_PROFILE_WORDS, type LanguageProfile } from "@shared/language";
 import { joinTranscript } from "@shared/segment";
@@ -71,6 +74,8 @@ export interface EngineDeps {
   ): SpeechProvider;
   /** Talk it through's conversations (the IndexedDB repository). Absent: kept in memory for this run only. */
   talk?: TalkRepository;
+  /** The study tools made for each session (the IndexedDB repository). Absent: kept in memory for this run only. */
+  tools?: StudyToolsRepository;
   clock: {
     now(): number;
     every(fn: () => void, ms: number): () => void;
@@ -123,6 +128,10 @@ export interface RemoteHistory {
   get(sessionId: string): Promise<SyncedReport>;
   put(report: SyncedReport): Promise<void>;
   delete(sessionId: string): Promise<void>;
+  /** The study tools the account keeps for a session (null: none). Absent: tools stay on this phone. */
+  getTools?(sessionId: string): Promise<SessionTools | null>;
+  /** Sends a session's study tools; the account keeps the newer copy of each. */
+  putTools?(tools: SessionTools): Promise<void>;
 }
 
 /** Reports deleted while the account could not be reached: deleted there at the next launch, never pulled back. */
@@ -231,6 +240,16 @@ function runOnlyLibrary(): LibraryRepository {
 
 const SETTINGS_MIRROR_KEY = "rewise:settings-mirror";
 /** Conversations kept for this run only (tests, and any setup without the IndexedDB repository). */
+function runOnlyTools(repo: StudyRepository): StudyToolsRepository {
+  const kept = new Map<string, SessionTools>();
+  return {
+    getTools: async (id) => kept.get(id) ?? null,
+    async saveTools(tools) {
+      if (await repo.getSession(tools.sessionId).catch(() => null)) kept.set(tools.sessionId, tools);
+    },
+  };
+}
+
 function runOnlyTalk(repo: StudyRepository): TalkRepository {
   const kept = new Map<string, Conversation>();
   return {
@@ -1326,8 +1345,13 @@ export function createSessionController(deps: EngineDeps): EngineController {
 
   const isSample = (): boolean => state.sessionId?.startsWith("sample-") === true;
 
-  async function* streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncGenerator<string> {
-    const sample = isSample();
+  function streamResource(request: ResourceRequest, signal?: AbortSignal): AsyncGenerator<string> {
+    return streamFor(state.sessionId, request, signal);
+  }
+
+  /** A resource for a given session: a study tool made in the background stays with its session when another opens. */
+  async function* streamFor(sessionId: string | null, request: ResourceRequest, signal?: AbortSignal): AsyncGenerator<string> {
+    const sample = sessionId?.startsWith("sample-") === true;
     const file = sample ? sampleResourceFile(request) : null;
     const text = file ? await deps.loadSampleResource(file).catch(() => null) : null;
     if (sample && !text) throw new Error("This works with your own sessions."); // the sample never reaches the network
@@ -1340,7 +1364,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
       return;
     }
     try {
-      yield* deps.api.streamResource({ ...(await withStudent(request)), ...curriculum() }, signal);
+      yield* deps.api.streamResource({ ...(await withStudent(sessionId, request)), ...curriculum() }, signal);
     } catch (e) {
       if (signal?.aborted) return;
       throw new Error(toApiError(e).message);
@@ -1361,8 +1385,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
    * A resource request with what Rewise knows about the student (notes, earlier results on its topics) and, for a
    * reopened report (its segments are not on screen), the session's own words and language mix from the phone.
    */
-  async function withStudent(request: ResourceRequest): Promise<ResourceRequest> {
-    const sessionId = state.sessionId;
+  async function withStudent(sessionId: string | null, request: ResourceRequest): Promise<ResourceRequest> {
     const topics = request.kind === "recap" ? request.report.topics : [request.topic];
     let { transcript, language } = request;
     const thin = (l: typeof language) => !l || l.words < MIN_PROFILE_WORDS;
@@ -1396,6 +1419,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
       return asShown;
     }
   }
+
+  const remoteTools = deps.remote?.getTools && deps.remote.putTools ? deps.remote : null;
+  const tools = createStudyTools({
+    stream: (sessionId, request, signal) => streamFor(sessionId, request, signal),
+    local: deps.tools ?? runOnlyTools(deps.repo),
+    remote: remoteTools
+      ? { getTools: (id) => remoteTools.getTools!(id), putTools: (doc) => remoteTools.putTools!(doc) }
+      : null,
+    now: () => deps.clock.now(),
+    keeps: (sessionId) => !sessionId.startsWith("sample-") && !deleted.has(sessionId),
+    log: (message, error) => deps.log(message, error),
+  });
 
   // ------------------------------------------------------------------ Talk it through
 
@@ -1777,6 +1812,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
           await running?.done;
           await writeChain;
           await deps.repo.deleteSession(id);
+          tools.forget(id);
           await memory.forgetSession(id);
           await library.forgetSession(id);
           void deleteRemote(id);
@@ -1841,6 +1877,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
 
     streamResource,
+    tools,
     checkPractice,
     prepareRecapVoice,
     talk,

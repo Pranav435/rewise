@@ -17,6 +17,8 @@ import { Sheet } from "../Sheet";
 import { shareReportAsText } from "../share/share-report";
 import { NOTES_FILE_INPUT_ID } from "./NotesPanel";
 import { PanelHead, useWorkspace } from "./Workspace";
+import { useToolStatuses, type ToolStatus } from "../resources/use-tools";
+import { toolKeyOf } from "@shared/study-tools";
 
 type ResourceSpec = import("../ResourceSheet").ResourceSpec;
 type ToolKey = "talk" | "recap" | "exam" | "practice" | "gaps" | "notes" | "share";
@@ -46,6 +48,8 @@ interface Props {
   /** Talk it through: a complete report of the student's own (never the sample). */
   canTalk?: boolean;
   level?: Level;
+  /** The report's session: its study tools show whether they are being made or ready. */
+  sessionId?: string | null;
   onOpen?: (spec: ResourceSpec, trigger: HTMLButtonElement) => void;
   /** Opens Talk it through. Called inside the tap (iOS: the voice and microphone are primed there). */
   onTalk?: (trigger: HTMLButtonElement) => void;
@@ -56,6 +60,8 @@ interface Choice {
   label: string;
   meta: string;
   spec: ResourceSpec;
+  /** Where the tool it opens is kept (toolKeyOf). */
+  toolKey: string;
   verdict?: KeyPoint["verdict"];
 }
 
@@ -64,7 +70,7 @@ interface Choice {
  * it lives here. Tools that work on one topic or one gap (exam answer, practice, gap fix) open straight
  * away when there is one choice, and ask otherwise.
  */
-export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, canTalk = false, level, onOpen, onTalk }: Props) {
+export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, canTalk = false, level, sessionId, onOpen, onTalk }: Props) {
   const ws = useWorkspace();
   const id = useId();
   const [chooser, setChooser] = useState<{ title: string; choices: Choice[]; trigger: HTMLButtonElement } | null>(
@@ -82,6 +88,7 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, ca
         meta: t.title,
         verdict: k.verdict,
         spec: { kind: "gap-fix", topic: t, keyPoint: k } as ResourceSpec,
+        toolKey: toolKeyOf("gap-fix", t.id, k.id),
       })),
   );
   const topicChoices = (list: Topic[], kind: "exam-answer" | "practice"): Choice[] =>
@@ -90,7 +97,27 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, ca
       label: t.title,
       meta: BAND_NAMES[t.band],
       spec: { kind, topic: t } as ResourceSpec,
+      toolKey: toolKeyOf(kind, t.id),
     }));
+
+  // Tools made in the background (or kept from before): the list says which are being made and which are ready.
+  const toolKeys: Partial<Record<ToolKey, string[]>> = report
+    ? {
+        recap: canRecap ? [toolKeyOf("recap")] : [],
+        exam: topics.map((t) => toolKeyOf("exam-answer", t.id)),
+        practice: gapTopics.map((t) => toolKeyOf("practice", t.id)),
+        gaps: gapChoices.map((c) => c.toolKey),
+      }
+    : {};
+  const statuses = useToolStatuses(report ? (sessionId ?? report.sessionId) : null, Object.values(toolKeys).flat());
+  const statusLine = (key: ToolKey): string | null => {
+    const keys = toolKeys[key] ?? [];
+    if (keys.some((k) => statuses[k] === "making")) return "Making…";
+    const ready = keys.filter((k) => statuses[k] === "ready").length;
+    if (ready === 0) return null;
+    if (key === "recap") return "Ready to listen";
+    return ready === keys.length ? "Ready" : `${ready} of ${keys.length} ready`;
+  };
 
   const enabled: Record<ToolKey, boolean> = {
     talk: !!report && canTalk && !!onTalk,
@@ -152,6 +179,7 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, ca
         {TOOLS.map(({ key, label, desc, Icon }) => {
           const labelId = `${id}-${key}`;
           const descId = `${id}-${key}-desc`;
+          const status = enabled[key] ? statusLine(key) : null;
           const body = (
             <>
               <span className="tool__icon" aria-hidden="true">
@@ -163,6 +191,7 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, ca
                 </span>
                 <span className="tool__desc" id={descId}>
                   {desc}
+                  {status && <span className="tool__status">{status}</span>}
                 </span>
               </span>
             </>
@@ -205,7 +234,10 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, ca
                 {c.verdict && <VerdictIcon verdict={c.verdict} />}
                 <span className="choice__text">
                   <span className="choice__label">{c.label}</span>
-                  <span className="choice__meta">{c.meta}</span>
+                  <span className="choice__meta">
+                    {c.meta}
+                    {choiceStatus(statuses[c.toolKey])}
+                  </span>
                 </span>
               </button>
             ))}
@@ -214,4 +246,9 @@ export function ToolsPanel({ report, canRecap = false, canCheckNotes = false, ca
       )}
     </div>
   );
+}
+
+function choiceStatus(status: ToolStatus | undefined): string {
+  if (status === "making") return " · Making…";
+  return status === "ready" ? " · Ready" : "";
 }

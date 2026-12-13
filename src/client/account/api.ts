@@ -23,6 +23,7 @@ import {
 import { ApiErrorSchema } from "@shared/api";
 import type { Level } from "@shared/level";
 import { SyllabusResponseSchema, type SyllabusResponse } from "@shared/syllabus";
+import { SessionToolsSchema, type SessionTools } from "@shared/study-tools";
 import { z as zod } from "zod";
 
 /** A failed account request, with the server's plain-language message and error code. */
@@ -38,6 +39,7 @@ export class AccountError extends Error {
 }
 
 const SessionEnvelope = zod.object({ session: AccountSessionSchema.nullable() });
+const ToolsResponse = zod.object({ tools: SessionToolsSchema.nullable() });
 
 /**
  * How long an account request may take before it fails as offline. A connection that stalls instead of failing
@@ -108,6 +110,11 @@ export const accountApi = {
   getReport: (sessionId: string): Promise<SyncedReport> => request(ACCOUNT_ROUTES.report(sessionId), {}, SyncedReportSchema),
   putReport: async (report: SyncedReport): Promise<void> => {
     await request(ACCOUNT_ROUTES.report(report.sessionId), send("PUT", report), Ok);
+  },
+  getTools: async (sessionId: string): Promise<SessionTools | null> =>
+    (await request(ACCOUNT_ROUTES.tools(sessionId), {}, ToolsResponse)).tools,
+  putTools: async (tools: SessionTools): Promise<void> => {
+    await request(ACCOUNT_ROUTES.tools(tools.sessionId), send("PUT", tools), ToolsResponse);
   },
   deleteReport: async (sessionId: string): Promise<void> => {
     await request(ACCOUNT_ROUTES.report(sessionId), send("DELETE"), Ok);

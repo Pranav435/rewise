@@ -1257,6 +1257,21 @@ describe("session engine", () => {
     await expect(collect({ kind: "practice", topic: { ...topic, id: "t9" }, level: "class-10", transcript: "", material: null })).rejects.toThrow("This works with your own sessions.");
   });
 
+  it("a study tool is made for its own session, even when that report is closed while it is made", async () => {
+    h.deps.sleep = async () => {};
+    const stream = vi.spyOn(h.deps.api, "streamResource");
+    await h.controller.ready;
+    h.controller.openSampleReport();
+    await h.waitStatus("report");
+    const sampleId = h.controller.getState().sessionId!;
+    const topic = h.controller.getState().report!.topics[0]!;
+    h.controller.tools.make(sampleId, { kind: "exam-answer", topic, level: "class-10", transcript: "", material: null });
+    h.controller.dispatch({ type: "CLOSE" });
+    await vi.waitFor(() => expect(h.controller.tools.get(sampleId, `exam-answer:${topic.id}`).saved).not.toBeNull());
+    expect(h.controller.tools.get(sampleId, `exam-answer:${topic.id}`).saved?.text).toHaveLength(60);
+    expect(stream).not.toHaveBeenCalled();
+  });
+
   it("the sample report never reaches the network: unmapped key point, missing file and load failure all throw the plain error", async () => {
     const stream = vi.spyOn(h.deps.api, "streamResource");
     await h.controller.ready;

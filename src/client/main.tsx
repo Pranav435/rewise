@@ -67,6 +67,8 @@ async function boot(): Promise<void> {
             get: (id: string) => accountApi.getReport(id),
             put: (report) => accountApi.putReport(report),
             delete: (id: string) => accountApi.deleteReport(id),
+            getTools: (id: string) => accountApi.getTools(id),
+            putTools: (tools) => accountApi.putTools(tools),
           },
           wrapMemories: (local) => syncedMemories(local, owner, accountApi),
           wrapLibrary: (local) => syncedLibrary(local, owner, accountApi),

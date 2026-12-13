@@ -96,6 +96,7 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
     memories: options.wrapMemories ? options.wrapMemories(repo) : repo,
     library: options.wrapLibrary ? options.wrapLibrary(repo) : repo,
     talk: repo,
+    tools: repo,
     api,
     createCapture,
     prepareAudio,

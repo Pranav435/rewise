@@ -15,6 +15,8 @@ import { EMPTY_LIBRARY, type LibrarySnapshot, type SessionLibrary } from "@share
 import type { Report } from "@shared/report";
 import { INITIAL_SESSION_STATE, type SessionEvent, type SessionState } from "@shared/session";
 import { DEFAULT_SETTINGS, type SessionRecord, type Settings } from "@shared/storage";
+import type { SessionTools } from "@shared/study-tools";
+import { createStudyTools } from "../../session/study-tools";
 import {
   addCategory,
   deleteCategory,
@@ -90,6 +92,8 @@ export interface FakeController extends SessionController {
   checkResult: PracticeCheckResponse | Error;
   /** When set, streamResource waits for this before yielding its first chunk. */
   resourceGate: Promise<void> | null;
+  /** The study tools kept, by session (the phone's store): set one before a test to open a session with tools made. */
+  savedTools: Map<string, SessionTools>;
   /** What prepareRecapVoice resolves with; null = the request's own text, voice language "en", no audio. */
   recapVoice: RecapVoice | null;
   /** When set, prepareRecapVoice waits for this first. */
@@ -264,6 +268,19 @@ export function createFakeController(initial: Partial<SessionState> = {}, settin
     resourceError: null,
     checkResult: { verdict: "correct", feedback: "Well done." },
     resourceGate: null,
+    savedTools: new Map(),
+    tools: createStudyTools({
+      stream: (_sessionId, request, signal) => c.streamResource(request, signal),
+      local: {
+        getTools: async (id) => c.savedTools.get(id) ?? null,
+        saveTools: async (tools) => {
+          c.savedTools.set(tools.sessionId, tools);
+        },
+      },
+      now: () => Date.now(),
+      keeps: (id) => !id.startsWith("sample-"),
+      log: () => undefined,
+    }),
     recapVoice: null,
     voiceGate: null,
     getState: () => state,

@@ -12,6 +12,7 @@ import type { Memory, MemoryPrefs } from "./memory";
 import type { BoardId, SpeakingLanguage } from "./account";
 import type { SessionLibrary } from "./library";
 import type { Conversation } from "./talk";
+import type { SessionTools } from "./study-tools";
 
 export type SessionRecordStatus =
   /** Capture in progress, or the app was killed mid-session (an orphan on relaunch). */
@@ -120,6 +121,17 @@ export interface LibraryRepository {
   /** The owner's library; EMPTY_LIBRARY when there is none yet. */
   getLibrary(owner: string): Promise<SessionLibrary>;
   saveLibrary(owner: string, library: SessionLibrary): Promise<void>;
+}
+
+/**
+ * Study tools a session keeps (src/shared/study-tools.ts): one document per session, deleted with it
+ * (StudyRepository.deleteSession). Implementation: src/client/storage/idb.ts.
+ */
+export interface StudyToolsRepository {
+  /** The session's saved tools, or null when there are none (or the stored copy is unreadable). */
+  getTools(sessionId: string): Promise<SessionTools | null>;
+  /** Replaces the session's tools. Does nothing when the session itself is gone. */
+  saveTools(tools: SessionTools): Promise<void>;
 }
 
 /**

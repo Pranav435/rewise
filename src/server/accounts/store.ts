@@ -20,6 +20,7 @@ import {
   type SyncedReport,
   type SyncedReportMeta,
 } from "@shared/account";
+import type { SessionTools } from "@shared/study-tools";
 
 export interface UserRow {
   id: string;
@@ -68,7 +69,12 @@ export interface AccountStore {
   listReports(userId: string): Promise<SyncedReportMeta[]>;
   getReport(userId: string, sessionId: string): Promise<SyncedReport | null>;
   putReport(userId: string, report: SyncedReport): Promise<void>;
+  /** Also deletes the session's study tools. */
   deleteReport(userId: string, sessionId: string): Promise<void>;
+
+  getTools(userId: string, sessionId: string): Promise<SessionTools | null>;
+  /** Replaces a session's tools (the route merges first); keeps the tools of MAX_REPORTS_PER_USER sessions at most. */
+  putTools(userId: string, tools: SessionTools): Promise<void>;
 
   getMemory(userId: string): Promise<SyncedMemory | null>;
   putMemory(userId: string, memory: SyncedMemory): Promise<void>;
@@ -124,6 +130,13 @@ const SCHEMA = [
     level TEXT NOT NULL,
     title TEXT,
     report_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, session_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS study_tools (
+    user_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    tools_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, session_id)
   )`,
@@ -258,7 +271,7 @@ export function createD1Store(db: D1Database): AccountStore {
     async deleteUser(id) {
       await ensureSchema(db);
       await db.batch(
-        ["oauth_accounts", "auth_sessions", "profiles", "reports", "memory_docs", "library_docs"]
+        ["oauth_accounts", "auth_sessions", "profiles", "reports", "study_tools", "memory_docs", "library_docs"]
           .map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id))
           .concat(db.prepare(`DELETE FROM users WHERE id = ?`).bind(id)),
       );
@@ -401,7 +414,36 @@ export function createD1Store(db: D1Database): AccountStore {
       ]);
     },
     async deleteReport(userId, sessionId) {
-      await (await q(`DELETE FROM reports WHERE user_id = ? AND session_id = ?`, userId, sessionId)).run();
+      await ensureSchema(db);
+      await db.batch([
+        db.prepare(`DELETE FROM reports WHERE user_id = ? AND session_id = ?`).bind(userId, sessionId),
+        db.prepare(`DELETE FROM study_tools WHERE user_id = ? AND session_id = ?`).bind(userId, sessionId),
+      ]);
+    },
+
+    async getTools(userId, sessionId) {
+      const row = await (
+        await q(`SELECT tools_json FROM study_tools WHERE user_id = ? AND session_id = ?`, userId, sessionId)
+      ).first<{ tools_json: string }>();
+      return row ? (JSON.parse(row.tools_json) as SessionTools) : null;
+    },
+    async putTools(userId, tools) {
+      await ensureSchema(db);
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO study_tools (user_id, session_id, tools_json, updated_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT (user_id, session_id) DO UPDATE SET tools_json = excluded.tools_json, updated_at = excluded.updated_at`,
+          )
+          .bind(userId, tools.sessionId, JSON.stringify(tools), tools.updatedAt),
+        // As many sessions' tools as reports an account keeps: the least recently used go first.
+        db
+          .prepare(
+            `DELETE FROM study_tools WHERE user_id = ? AND session_id NOT IN
+               (SELECT session_id FROM study_tools WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?)`,
+          )
+          .bind(userId, userId, MAX_REPORTS_PER_USER),
+      ]);
     },
 
     async getMemory(userId) {
@@ -465,6 +507,7 @@ export function createMemoryStore(): AccountStore {
   const sessions = new Map<string, { userId: string; expiresAt: number }>();
   const profiles = new Map<string, StudyProfile>();
   const reports = new Map<string, Map<string, SyncedReport>>();
+  const tools = new Map<string, Map<string, SessionTools>>();
   const memories = new Map<string, SyncedMemory>();
   const libraries = new Map<string, SyncedLibrary>();
   const syllabi = new Map<string, { json: string; fetchedAt: number }>();
@@ -493,6 +536,7 @@ export function createMemoryStore(): AccountStore {
       for (const [k, v] of sessions) if (v.userId === id) sessions.delete(k);
       profiles.delete(id);
       reports.delete(id);
+      tools.delete(id);
       memories.delete(id);
       libraries.delete(id);
     },
@@ -552,6 +596,16 @@ export function createMemoryStore(): AccountStore {
     },
     async deleteReport(userId, sessionId) {
       reports.get(userId)?.delete(sessionId);
+      tools.get(userId)?.delete(sessionId);
+    },
+    async getTools(userId, sessionId) {
+      const t = tools.get(userId)?.get(sessionId);
+      return t ? clone(t) : null;
+    },
+    async putTools(userId, t) {
+      const mine = tools.get(userId) ?? new Map<string, SessionTools>();
+      mine.set(t.sessionId, clone(t));
+      tools.set(userId, mine);
     },
     async getMemory(userId) {
       const m = memories.get(userId);

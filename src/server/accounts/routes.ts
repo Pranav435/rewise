@@ -32,6 +32,7 @@ import {
   type AuthProvidersResponse,
 } from "@shared/account";
 import type { ApiError } from "@shared/api";
+import { mergeTools, SessionToolsSchema } from "@shared/study-tools";
 import { burnPasswordCheck, hashPassword, pkceChallenge, randomToken, sha256Base64Url, verifyPassword } from "./crypto";
 import { authorizeUrl, exchangeCode, fetchIdentity, providerConfig, type OAuthEnv } from "./oauth";
 import { EmailTakenError, type AccountStore, type UserRow } from "./store";
@@ -43,6 +44,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const SESSION_TTL_MS = 30 * DAY_MS;
 const OAUTH_TTL_SECONDS = 10 * 60;
 const REPORT_BODY_LIMIT = 512 * 1024;
+/** A session's study tools: a recap, and an answer, a fix and a practice set for each topic, a few KB each. */
+const TOOLS_BODY_LIMIT = 1536 * 1024;
 const MEMORY_BODY_LIMIT = 512 * 1024;
 const LIBRARY_BODY_LIMIT = 512 * 1024;
 const SMALL_BODY_LIMIT = 8 * 1024;
@@ -421,6 +424,30 @@ export function accountRoutes(deps: AccountDeps) {
   app.delete("/api/sync/reports/:sessionId", withStore, guardWrite, requireUser, async (c: Ctx) => {
     await c.get("store").deleteReport(c.get("user").id, c.req.param("sessionId") ?? "");
     return c.json({ ok: true });
+  });
+
+  app.get("/api/sync/tools/:sessionId", withStore, requireUser, async (c: Ctx) => {
+    c.header("cache-control", "no-store");
+    return c.json({ tools: await c.get("store").getTools(c.get("user").id, c.req.param("sessionId") ?? "") });
+  });
+
+  /**
+   * Keeps the newer of each tool (by when it was made), so a phone sending its copy never takes back a tool another
+   * phone made since. The answer is the copy now kept.
+   */
+  app.put("/api/sync/tools/:sessionId", withStore, guardWrite, limit(TOOLS_BODY_LIMIT), requireUser, async (c: Ctx) => {
+    const parsed = SessionToolsSchema.safeParse(await readJson(c));
+    if (!parsed.success || parsed.data.sessionId !== c.req.param("sessionId")) {
+      return fail(c, 400, err("bad_request", "Those study tools do not match the sync contract."));
+    }
+    const store = c.get("store");
+    const userId = c.get("user").id;
+    const existing = await store.getTools(userId, parsed.data.sessionId);
+    const merged = existing ? mergeTools(existing.tools, parsed.data.tools) : parsed.data.tools;
+    if (!merged) return c.json({ tools: existing });
+    const kept = { sessionId: parsed.data.sessionId, tools: merged, updatedAt: Math.max(parsed.data.updatedAt, existing?.updatedAt ?? 0) };
+    await store.putTools(userId, kept);
+    return c.json({ tools: kept });
   });
 
   app.get(ACCOUNT_ROUTES.memory, withStore, requireUser, async (c: Ctx) => {
