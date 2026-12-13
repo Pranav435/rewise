@@ -307,6 +307,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
   /** True once `config` came from the server this launch (not from the cache). */
   let configFresh = false;
   let cancelWatchdog: () => void = () => undefined;
+  let cancelNoVoiceEnd: () => void = () => undefined;
   let lastResumedNow = 0;
   // The class from this phone's synchronous mirror, so a Start before init finishes (the Start shortcut on a slow
   // network) is never marked against the default class.
@@ -425,7 +426,8 @@ export function createSessionController(deps: EngineDeps): EngineController {
       const id = state.sessionId;
       write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
     }
-    if ((prev.status === "idle" || prev.status === "priming") && state.status === "listening") {
+    // A new session is listening (from Start, or Start again after the microphone check).
+    if (state.status === "listening" && prev.sessionId !== state.sessionId) {
       // Notes still being read go on being read and join this session (a long PDF takes a minute or two on the
       // model; the student should not have to wait for it to start). The report waits for them.
       materialGen++;
@@ -463,11 +465,29 @@ export function createSessionController(deps: EngineDeps): EngineController {
       sessionLive = false;
       void processPending();
     }
+    if (state.noVoiceEndsAtMs !== prev.noVoiceEndsAtMs) armNoVoiceEnd();
     if (state !== prev) {
       syncTicker();
       notify(listeners);
     }
     for (const effect of result.effects) run(effect);
+  }
+
+  /** Paused to ask whether the student is speaking: the session ends by itself at noVoiceEndsAtMs unless answered. */
+  function armNoVoiceEnd(): void {
+    cancelNoVoiceEnd();
+    cancelNoVoiceEnd = () => undefined;
+    const endsAt = state.noVoiceEndsAtMs;
+    if (endsAt === null) return;
+    cancelNoVoiceEnd = deps.clock.after(
+      () => {
+        if (state.noVoiceEndsAtMs === endsAt) {
+          deps.log("no answer while paused for no voice: ending the session");
+          dispatch({ type: "NO_VOICE_END", nowMs: deps.clock.now() });
+        }
+      },
+      Math.max(0, endsAt - deps.clock.now()),
+    );
   }
 
   /** Once a second while capturing: shows what is going wrong, and pauses to ask when nothing is heard at the start. */
@@ -477,7 +497,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const listening = state.status === "listening" && capture !== null;
     const { notice, noVoice } = health.check(now, deps.online.isOnline(), listening);
     if (noVoice && state.status === "listening") {
-      deps.log(`no voice at the start (${noVoice})`);
+      deps.log(`no voice for 15 s ${state.segments.length ? "part-way through" : "at the start"} (${noVoice})`);
       dispatch({ type: "NO_VOICE", atMs: now, kind: noVoice });
       return;
     }
@@ -633,6 +653,27 @@ export function createSessionController(deps: EngineDeps): EngineController {
           });
         return;
       }
+      case "discardSession": {
+        // A session that ends without a report is not kept: its recogniser is closed without waiting for its last
+        // words, and what was saved of it is deleted.
+        const id = effect.sessionId;
+        deleted.add(id);
+        cancelWatchdog();
+        const c = capture;
+        capture = null;
+        interruption = null;
+        void c?.stop().catch(() => undefined);
+        const s = speech;
+        speech = null;
+        speechGeneration++; // a recogniser still starting is closed as soon as it opens
+        pendingFrames = [];
+        pendingDropped = null;
+        lateGaps = [];
+        sessionLive = false;
+        void s?.stop().catch(() => undefined);
+        write(() => deps.repo.deleteSession(id), true);
+        return;
+      }
       case "announce":
         deps.announce(effect.message);
         return;
@@ -643,7 +684,8 @@ export function createSessionController(deps: EngineDeps): EngineController {
   }
 
   const persistSegment = (segment: Segment, id: string | null): void => {
-    if (id) write(() => deps.repo.appendSegment(id, segment));
+    // A discarded session's recogniser may still hand over its last words: they are not kept.
+    if (id && !deleted.has(id)) write(() => deps.repo.appendSegment(id, segment));
   };
 
   /** Recorded gaps plus unheard time that never got a gap event (stopped while interrupted, or no frame ever arrived). */
@@ -1608,6 +1650,7 @@ export function createSessionController(deps: EngineDeps): EngineController {
     dispose() {
       unsubscribers.forEach((u) => u());
       cancelWatchdog();
+      cancelNoVoiceEnd();
       // Learnings still waiting run at the next launch (retryPending), under whoever is signed in then.
       learnWaits.forEach((cancel) => cancel());
       learnWaits.clear();
@@ -1638,6 +1681,16 @@ export function createSessionController(deps: EngineDeps): EngineController {
     },
     stop() {
       dispatch({ type: "STOP_TAPPED", nowMs: deps.clock.now() });
+    },
+    noVoiceCheck(open) {
+      dispatch({ type: "NO_VOICE_CHECK", open, nowMs: deps.clock.now() });
+    },
+    endUnheard() {
+      dispatch({ type: "NO_VOICE_END", nowMs: deps.clock.now() });
+    },
+    restart() {
+      // Synchronous, inside the tap: the new session's getUserMedia runs in this call stack (as Start's does).
+      dispatch({ type: "RESTART", sessionId: deps.randomId(), nowMs: deps.clock.now() });
     },
     resume() {
       if (state.status !== "interrupted" || state.startedAtMs === null) return;

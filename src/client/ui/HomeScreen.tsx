@@ -3,7 +3,7 @@ import type { ConfigResponse } from "@shared/api";
 import { LEVELS, LEVEL_LABELS, type Level } from "@shared/level";
 import type { Settings } from "@shared/storage";
 import { useAccount, useAccountStore } from "../account/store";
-import { useMaterialState, useOrphan, useSessionController } from "../session/context";
+import { useMaterialState, useOrphan, useSessionController, useSessionState } from "../session/context";
 import { attachedMaterial } from "@shared/controller";
 import { materialParts } from "@shared/material";
 import { ProfilePage } from "./account/ProfilePage";
@@ -204,6 +204,35 @@ function MicCheckButton() {
   );
 }
 
+/**
+ * A session Rewise ended because it couldn't hear the student, with too little heard for a report: nothing was
+ * saved. Said once on screen (the announcement was made as it ended), until the student dismisses it or starts again.
+ */
+function EndedNote() {
+  const controller = useSessionController();
+  const { endedBy, status } = useSessionState();
+  const [checking, setChecking] = useState(false);
+  if (endedBy !== "inaudible" || status !== "idle") return null;
+  return (
+    <section className="card ended-note" aria-labelledby="ended-note-h">
+      <h2 id="ended-note-h">Your session ended</h2>
+      <p className="small muted">
+        Rewise couldn't hear you for a while, so it stopped listening. Too little was heard for a report, so nothing was
+        saved.
+      </p>
+      <div className="row">
+        <button type="button" className="btn btn--outline" onClick={() => setChecking(true)}>
+          Check my microphone
+        </button>
+        <button type="button" className="btn btn--quiet" onClick={() => controller.dispatch({ type: "DISMISS_ENDED" })}>
+          Got it
+        </button>
+      </div>
+      {checking && <AudioCheckSheet mode="mic" onClose={() => setChecking(false)} />}
+    </section>
+  );
+}
+
 type Place = HomeView | HomePage;
 
 export default function HomeScreen() {
@@ -369,6 +398,7 @@ export default function HomeScreen() {
         }
         main={
           <div className="ws-main">
+            <EndedNote />
             <section className="hero-card" aria-labelledby="hero-h">
               <div className="hero-card__head">
                 <h1 id="hero-h" ref={headingRef} tabIndex={-1} className="hero-card__title">
@@ -402,6 +432,7 @@ export default function HomeScreen() {
 
   const notices = (
     <>
+      <EndedNote />
       {showNote && <PrivacyNote onDismiss={dismissNote} kept={kept} />}
       {guest && <GuestCard onSignIn={() => accounts?.leaveGuest()} />}
       {orphan && (

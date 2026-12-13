@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import type { ListenNotice, NoVoiceKind } from "@shared/session";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import type { ListenNotice, NoVoiceKind, SessionState } from "@shared/session";
 import { useSessionController, useSessionState } from "../session/context";
+import { enoughForReport } from "../session/reducer";
+import { AudioCheckSheet } from "./AudioCheck";
 import { IconMic, IconStop } from "./icons";
 import { Sheet } from "./Sheet";
 
@@ -20,11 +22,76 @@ export const NOTICE_TEXT: Record<ListenNotice, { title: string; detail: string }
   quiet: { title: "Your voice is faint", detail: "Move the phone closer, or speak up a little." },
 };
 
-/** The question asked after nothing was heard at the start, while listening is paused. */
+/** The question asked after 15 s without a word (at the start or part-way through), while listening is paused. */
 export const NO_VOICE_TEXT: Record<NoVoiceKind, { title: string; detail: string }> = {
-  silent: { title: "No voice detected", detail: "Are you speaking? Check the microphone isn't covered or muted, and keep the phone close." },
-  "no-words": { title: "Can't make out any words", detail: "Are you speaking? Move the phone closer and speak a little louder." },
+  silent: {
+    title: "Rewise can't hear you",
+    detail: "Are you speaking? Check the microphone isn't covered or muted, and keep the phone close.",
+  },
+  "no-words": {
+    title: "Rewise can't make out your words",
+    detail: "Are you speaking? Move the phone closer and speak a little louder.",
+  },
 };
+
+/** Seconds until the session ends by itself, from the session clock the screen already shows. */
+function secondsLeft(state: SessionState): number | null {
+  if (state.noVoiceEndsAtMs === null || state.startedAtMs === null) return null;
+  return Math.max(0, Math.ceil((state.noVoiceEndsAtMs - (state.startedAtMs + state.elapsedMs)) / 1000));
+}
+
+/**
+ * The question, as a popup over the session (owner, 2026-12-13): Rewise can't hear you, are you speaking? Keep
+ * listening, check the microphone, or end the session; with no answer it ends by itself. Part-way through, what was
+ * said is kept either way.
+ */
+function NoVoiceSheet({
+  state,
+  keepRef,
+  onKeep,
+  onCheck,
+  onEnd,
+}: {
+  state: SessionState;
+  keepRef: RefObject<HTMLButtonElement | null>;
+  onKeep: () => void;
+  onCheck: () => void;
+  onEnd: () => void;
+}) {
+  const kind = state.noVoice as NoVoiceKind;
+  const midway = state.segments.length > 0;
+  const left = secondsLeft(state);
+  const ending = enoughForReport(state)
+    ? "you'll get a report of what you said before."
+    : "nothing is saved, as there isn't enough for a report yet.";
+  return (
+    <Sheet title={NO_VOICE_TEXT[kind].title} onClose={onKeep} showClose={false}>
+      <div className="no-voice" data-no-voice={kind}>
+        <p>{NO_VOICE_TEXT[kind].detail}</p>
+        <p className="small muted">
+          Listening is paused.{midway ? " What you said before this is saved." : ""}
+        </p>
+        {left !== null && (
+          <p className="small no-voice__ends">
+            With no answer, the session ends in {left} s: {ending}
+          </p>
+        )}
+        <div className="no-voice__actions">
+          <button ref={keepRef} type="button" className="btn btn--primary" onClick={onKeep}>
+            Yes, keep listening
+          </button>
+          <button type="button" className="btn btn--outline btn--block" onClick={onCheck}>
+            <IconMic />
+            Check my microphone
+          </button>
+          <button type="button" className="btn btn--quiet btn--block" onClick={onEnd}>
+            End session
+          </button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
 
 /**
  * INVARIANT: nothing here may be a live region, role=status/alert/log, or announce anything while listening: a screen
@@ -35,6 +102,13 @@ export default function SessionScreen() {
   const controller = useSessionController();
   const state = useSessionState();
   const [peek, setPeek] = useState(false);
+  /** The microphone check opened from the no-voice question. */
+  const [checking, setChecking] = useState(false);
+  /**
+   * Answered with keep listening or carry on: the question stays hidden while the microphone opens again (a moment),
+   * so it does not flash back before listening resumes. It comes back if listening has not resumed in 3 s.
+   */
+  const [answered, setAnswered] = useState(false);
   const pulseRef = useRef<HTMLDivElement>(null);
   const levelRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef<HTMLButtonElement>(null);
@@ -42,6 +116,31 @@ export default function SessionScreen() {
   const stopping = state.status === "stopping";
   const interrupted = state.status === "interrupted";
   const noVoice = interrupted ? state.noVoice : null;
+  useEffect(() => {
+    if (!answered) return;
+    const id = window.setTimeout(() => setAnswered(false), 3000);
+    return () => window.clearTimeout(id);
+  }, [answered]);
+  // A new question (or none) starts fresh.
+  const [askedAt, setAskedAt] = useState(state.interruptedAtMs);
+  if (askedAt !== state.interruptedAtMs) {
+    setAskedAt(state.interruptedAtMs);
+    setAnswered(false);
+    setChecking(false);
+  }
+  const asking = !!noVoice && !answered;
+  const keepListening = () => {
+    setAnswered(true);
+    controller.resume();
+  };
+  const openCheck = () => {
+    setChecking(true);
+    controller.noVoiceCheck(true);
+  };
+  const closeCheck = () => {
+    setChecking(false);
+    controller.noVoiceCheck(false);
+  };
   const notice = !interrupted && !stopping ? state.notice : null;
 
   useEffect(() => {
@@ -82,8 +181,8 @@ export default function SessionScreen() {
   // After the mount effect, which focuses Stop. Paused to ask whether they are speaking: the answer button takes focus, so a screen reader lands on it.
   // With the stop sheet open the screen behind is inert: focus moves when it closes.
   useEffect(() => {
-    if (noVoice && !state.confirmStop) keepRef.current?.focus({ preventScroll: true });
-  }, [noVoice, state.confirmStop]);
+    if (asking && !checking && !state.confirmStop) keepRef.current?.focus({ preventScroll: true });
+  }, [asking, checking, state.confirmStop]);
 
   // Listening again: the paused banner's button had focus and is gone, so focus fell to the page and a screen reader
   // would start again from the top. It goes back to Stop, unless the student has already moved it somewhere.
@@ -129,12 +228,8 @@ export default function SessionScreen() {
 
           {noVoice ? (
             <div className="session__banner session__banner--ask" data-no-voice={noVoice}>
-              <h2 className="session__ask-title">{NO_VOICE_TEXT[noVoice].title}</h2>
-              <p>{NO_VOICE_TEXT[noVoice].detail}</p>
+              <p className="session__ask-title">{NO_VOICE_TEXT[noVoice].title}</p>
               <p className="session__ask-paused">Listening is paused.</p>
-              <button ref={keepRef} type="button" className="btn btn--resume" onClick={() => controller.resume()}>
-                Yes, keep listening
-              </button>
             </div>
           ) : (
             interrupted && (
@@ -188,6 +283,35 @@ export default function SessionScreen() {
           </button>
         </div>
       </div>
+
+      {asking && !checking && !state.confirmStop && (
+        <NoVoiceSheet state={state} keepRef={keepRef} onKeep={keepListening} onCheck={openCheck} onEnd={() => controller.endUnheard()} />
+      )}
+      {noVoice && checking && (
+        <AudioCheckSheet
+          mode="mic"
+          onClose={closeCheck}
+          followUp={
+            state.segments.length > 0
+              ? {
+                  label: "Carry on with this session",
+                  note: "What you said before the pause is saved.",
+                  onClick: () => {
+                    setChecking(false);
+                    keepListening();
+                  },
+                }
+              : {
+                  label: "Start again",
+                  note: "Nothing was heard yet, so the session starts again from the beginning.",
+                  onClick: () => {
+                    setChecking(false);
+                    controller.restart();
+                  },
+                }
+          }
+        />
+      )}
 
       {state.confirmStop && (
         <Sheet title="Stop this session?" onClose={() => controller.dispatch({ type: "CONFIRM_DISMISSED" })} showClose={false}>

@@ -197,16 +197,34 @@ describe("session", () => {
     expect(screen.getByText("Move the phone closer, or speak up a little.")).toBeInTheDocument();
   });
 
-  test("nothing heard at the start: asks whether they are speaking, focus on Keep listening, which resumes", async () => {
+  test("nothing heard: a popup asks whether they are speaking, focus on Keep listening, which resumes", async () => {
     const user = userEvent.setup();
-    const { c } = setup(createFakeController({ status: "interrupted", noVoice: "silent" }));
-    expect(screen.getByRole("heading", { name: "No voice detected" })).toBeInTheDocument();
-    expect(screen.getByText(/^Are you speaking\?/)).toBeInTheDocument();
+    const { c } = setup(
+      createFakeController({ status: "interrupted", noVoice: "silent", startedAtMs: 0, elapsedMs: 20_000, interruptedAtMs: 15_000, noVoiceEndsAtMs: 45_000 }),
+    );
+    const ask = screen.getByRole("dialog", { name: "Rewise can't hear you" });
+    expect(within(ask).getByText(/^Are you speaking\?/)).toBeInTheDocument();
+    expect(within(ask).getByText(/the session ends in 25 s: nothing is saved/)).toBeInTheDocument();
     expect(screen.queryByText("Listening paused. Tap Resume.")).toBeNull();
-    const keep = screen.getByRole("button", { name: "Yes, keep listening" });
+    const keep = within(ask).getByRole("button", { name: "Yes, keep listening" });
     expect(keep).toHaveFocus();
     await user.click(keep);
     expect(c.calls.resume).toBe(1);
+  });
+
+  test("the popup's microphone check holds the clock, and End session ends it", async () => {
+    const user = userEvent.setup();
+    const { c } = setup(createFakeController({ status: "interrupted", noVoice: "no-words", segments: [{ id: "a", seq: 0, text: "ek do", startMs: 0, endMs: 900 }] }));
+    const ask = screen.getByRole("dialog", { name: "Rewise can't make out your words" });
+    expect(within(ask).getByText("Listening is paused. What you said before this is saved.")).toBeInTheDocument();
+    await user.click(within(ask).getByRole("button", { name: "Check my microphone" }));
+    expect(c.calls.noVoiceCheck).toEqual([true]);
+    const check = await screen.findByRole("dialog", { name: "Microphone check" });
+    expect(screen.queryByRole("dialog", { name: "Rewise can't make out your words" })).toBeNull();
+    await user.click(within(check).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(c.calls.noVoiceCheck).toEqual([true, false]));
+    await user.click(await screen.findByRole("button", { name: "End session" }));
+    expect(c.calls.endUnheard).toBe(1);
   });
 
   test("once listening resumes, focus goes back to Stop instead of falling to the page", async () => {
@@ -219,10 +237,21 @@ describe("session", () => {
     expect(screen.getByRole("button", { name: "Stop session" })).toHaveFocus();
   });
 
-  test("the stop sheet open when listening pauses: Keep listening takes focus once it closes", () => {
+  test("the stop sheet open when listening pauses: the question waits, and Keep listening takes focus once it closes", () => {
     const c = createFakeController({ status: "interrupted", noVoice: "silent", confirmStop: true });
     setup(c);
-    expect(screen.getByRole("button", { name: "Yes, keep listening", hidden: true })).not.toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Yes, keep listening", hidden: true })).toBeNull();
+    act(() => c.setState({ confirmStop: false }));
+    expect(screen.getByRole("button", { name: "Yes, keep listening" })).toHaveFocus();
+  });
+
+  test("a session Rewise ended for not hearing anything: a note on home says nothing was saved", async () => {
+    const user = userEvent.setup();
+    const { c } = setup(createFakeController({ status: "idle", endedBy: "inaudible" }));
+    expect(await screen.findByRole("heading", { name: "Your session ended" })).toBeInTheDocument();
+    expect(screen.getByText(/nothing was\s+saved/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Got it" }));
+    expect(c.calls.dispatch).toContainEqual({ type: "DISMISS_ENDED" });
   });
 
   test("confirmStop shows the sheet", async () => {

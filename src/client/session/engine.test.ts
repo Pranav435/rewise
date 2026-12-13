@@ -17,6 +17,7 @@ import { MAX_MATERIALS, materialParts, type MaterialDigest } from "@shared/mater
 import { createIdbRepository } from "../storage/idb";
 import type { Capture, CaptureOptions, PreparedAudio } from "../capture/capture";
 import { ANALYSIS_IDLE_MS, createSessionController, LEARN_AFTER_REPORT_MS, SPEECH_STOP_LIMIT_MS, type EngineDeps } from "./engine";
+import { ENDED_NOT_SAVED_ANNOUNCEMENT } from "./reducer";
 
 const kp = { id: "k", statement: "s", importance: "core", verdict: "solid", evidence: "e", correction: null, source: "general" } as const;
 const makeReport = (sessionId: string, status: Report["status"] = "complete"): Report => ({
@@ -397,7 +398,7 @@ describe("session engine", () => {
       expect(h.vibrate).toHaveBeenCalledWith([150, 100, 150]);
       expect(h.captures[0]!.ping).toHaveBeenCalledTimes(1);
       // Said only once the microphone is let go.
-      await until(() => expect(h.announce).toHaveBeenLastCalledWith(expect.stringMatching(/^No voice detected\. Are you speaking\?/)));
+      await until(() => expect(h.announce).toHaveBeenLastCalledWith(expect.stringMatching(/^Rewise can't hear you\. Are you speaking\?/)));
       expect(h.captures[0]!.stop.mock.invocationCallOrder[0]!).toBeLessThan(h.announce.mock.invocationCallOrder.at(-1)!);
       // Nothing more reaches the recogniser while it asks.
       const pushed = h.speeches[0]!.pushAudio.mock.calls.length;
@@ -415,11 +416,57 @@ describe("session engine", () => {
       expect(h.controller.getState().noVoice).toBe("no-words");
     });
 
-    it("any words heard at the start mean it never asks, however quiet it is after", async () => {
+    it("15 s of nothing part-way through asks too; with too little for a report, 30 s on it ends and keeps nothing", async () => {
       const { h, events } = await live();
+      const id = h.controller.getState().sessionId!;
       listen(h, 0, 3);
-      events.onInterim("photosynthesis mein");
-      listen(h, 3, 40);
+      events.onSegment(seg(3, "photosynthesis mein light"));
+      listen(h, 3, 14);
+      expect(h.status()).toBe("listening");
+      listen(h, 17, 2);
+      expect(h.status()).toBe("interrupted");
+      await until(async () => expect(await h.repo.getSession(id)).not.toBeNull());
+      h.fire(30_000);
+      expect(h.status()).toBe("idle");
+      expect(h.controller.getState().endedBy).toBe("inaudible");
+      await until(() => expect(h.announce).toHaveBeenLastCalledWith(ENDED_NOT_SAVED_ANNOUNCEMENT));
+      await until(async () => expect(await h.repo.getSession(id)).toBeNull());
+      expect(await h.repo.getSegments(id)).toEqual([]);
+    });
+
+    it("with enough heard before it went quiet, ending by itself makes a report of that part", async () => {
+      const { h, events } = await live();
+      const id = h.controller.getState().sessionId!;
+      events.onSegment(seg(1, "photosynthesis is how plants make food from light water and carbon dioxide in the leaves using chlorophyll and the sun every day"));
+      listen(h, 1, 17);
+      expect(h.status()).toBe("interrupted");
+      h.setNow(1_000_000 + 60_000);
+      h.fire(30_000);
+      await h.waitStatus("report");
+      expect(h.controller.getState()).toMatchObject({ endedBy: "inaudible" });
+      // The session ends where listening paused, not when the 30 s ran out.
+      expect(h.controller.getState().elapsedMs).toBeLessThan(20_000);
+      await until(async () => expect((await h.repo.getSession(id))?.status).toBe("analysed"));
+    });
+
+    it("the microphone check holds the 30 s; Start again at the start deletes the empty session and starts a new one", async () => {
+      const { h } = await live();
+      const first = h.controller.getState().sessionId!;
+      listen(h, 0, 16);
+      expect(h.status()).toBe("interrupted");
+      h.controller.noVoiceCheck(true);
+      h.fire(30_000);
+      expect(h.status()).toBe("interrupted");
+      h.controller.noVoiceCheck(false);
+      h.controller.restart();
+      expect(h.status()).toBe("listening");
+      expect(h.captures).toHaveLength(2);
+      const second = h.controller.getState().sessionId!;
+      expect(second).not.toBe(first);
+      await until(async () => expect(await h.repo.getSession(first)).toBeNull());
+      await until(async () => expect(await h.repo.getSession(second)).not.toBeNull());
+      // The new session's own 15 s: the old timer is gone.
+      h.fire(30_000);
       expect(h.status()).toBe("listening");
     });
 

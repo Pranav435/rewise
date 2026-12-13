@@ -72,6 +72,12 @@ export const START_TO_CAPTURE_BUDGET_MS = 1000;
 export const DOUBT_VIBRATE_MS = 30;
 /** Listening paused because nothing was heard at the start: two firm buzzes, unlike a doubt's tick. */
 export const NO_VOICE_VIBRATE: readonly number[] = [150, 100, 150];
+/**
+ * Paused to ask whether the student is speaking, with no answer and no microphone check started: after this long the
+ * session ends by itself (owner, 2026-12-13). With enough said before it (MIN_WORDS_FOR_ANALYSIS) it gets a report of
+ * that part; without, it is not saved.
+ */
+export const NO_VOICE_END_MS = 30_000;
 
 /** Exam-ready answer limit (AC7). */
 export const EXAM_ANSWER_MAX_WORDS = 200;

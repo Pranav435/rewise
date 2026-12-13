@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SESSION_MS } from "@shared/config";
+import { MAX_SESSION_MS, NO_VOICE_END_MS } from "@shared/config";
 import type { ApiError } from "@shared/api";
 import type { Report, Topic } from "@shared/report";
 import type { Segment } from "@shared/segment";
@@ -10,7 +10,7 @@ import {
   type SessionEvent,
   type SessionState,
 } from "@shared/session";
-import { sessionReducer } from "./reducer";
+import { ENDED_NOT_SAVED_ANNOUNCEMENT, ENDED_WITH_REPORT_ANNOUNCEMENT, sessionReducer } from "./reducer";
 
 const deepFreeze = <T,>(value: T): T => {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -412,5 +412,68 @@ describe("orchestrator: CLOSE while analysing", () => {
   it("returns to idle (the engine finishes the saved session in the background)", () => {
     const analysing = { ...INITIAL_SESSION_STATE, status: "analysing" as const, sessionId: "s1" };
     expect(sessionReducer(analysing, { type: "CLOSE" }).state).toEqual(INITIAL_SESSION_STATE);
+  });
+});
+
+describe("no voice: asking, the check, ending by itself (owner, 2026-12-13)", () => {
+  const TWENTY_TWO = "photosynthesis is how plants make food from light water and carbon dioxide in the leaves using chlorophyll and the sun every day";
+  const asking = (...before: SessionEvent[]) => run(listening(), ...before, { type: "NO_VOICE", atMs: 20_000, kind: "silent" });
+
+  it("asking sets when it ends by itself; RESUMED clears it", () => {
+    const s = asking();
+    expect(s).toMatchObject({ status: "interrupted", noVoice: "silent", noVoiceEndsAtMs: 20_000 + NO_VOICE_END_MS });
+    expect(step(s, { type: "RESUMED", atMs: 21_000 }).state).toMatchObject({ status: "listening", noVoice: null, noVoiceEndsAtMs: null });
+  });
+
+  it("the microphone check holds the clock; closing it gives another 30 s", () => {
+    const open = step(asking(), { type: "NO_VOICE_CHECK", open: true, nowMs: 25_000 }).state;
+    expect(open.noVoiceEndsAtMs).toBeNull();
+    expect(step(open, { type: "NO_VOICE_CHECK", open: false, nowMs: 40_000 }).state.noVoiceEndsAtMs).toBe(40_000 + NO_VOICE_END_MS);
+    // Not asking: nothing to hold.
+    expect(step(listening(), { type: "NO_VOICE_CHECK", open: true, nowMs: 2000 }).state.noVoiceEndsAtMs).toBeNull();
+  });
+
+  it("ending with too little heard: back to idle, the session deleted, nothing kept", () => {
+    const r = step(asking({ type: "SEGMENT", segment: seg(0, "ek do teen") }), { type: "NO_VOICE_END", nowMs: 50_000 });
+    expect(r.state).toMatchObject({ status: "idle", sessionId: null, segments: [], endedBy: "inaudible", permission: "granted" });
+    expect(r.effects).toEqual([
+      { type: "stopCapture" },
+      { type: "releaseWakeLock" },
+      { type: "discardSession", sessionId: "sess" },
+      { type: "announce", message: ENDED_NOT_SAVED_ANNOUNCEMENT },
+    ]);
+  });
+
+  it("ending with enough heard: stops for a report of what was heard, ending where listening paused", () => {
+    const r = step(asking({ type: "SEGMENT", segment: seg(0, TWENTY_TWO) }), { type: "NO_VOICE_END", nowMs: 50_000 });
+    expect(r.state).toMatchObject({ status: "stopping", endedBy: "inaudible", elapsedMs: 19_000, noVoiceEndsAtMs: null });
+    expect(types(r.effects)).toEqual(["stopCapture", "stopSpeech", "releaseWakeLock", "announce"]);
+    expect(r.effects.at(-1)).toEqual({ type: "announce", message: ENDED_WITH_REPORT_ANNOUNCEMENT });
+    // The report keeps the mark until it is closed.
+    const report = run(r.state, { type: "SPEECH_FLUSHED" });
+    expect(report.endedBy).toBe("inaudible");
+    expect(step({ ...report, status: "report" }, { type: "CLOSE" }).state.endedBy).toBeNull();
+  });
+
+  it("NO_VOICE_END does nothing unless it is asking", () => {
+    const l = listening();
+    expect(step(l, { type: "NO_VOICE_END", nowMs: 50_000 }).state).toBe(l);
+    const i = run(l, { type: "INTERRUPTED", atMs: 3000, reason: "page-hidden" });
+    expect(step(i, { type: "NO_VOICE_END", nowMs: 50_000 }).state).toBe(i);
+  });
+
+  it("RESTART at the start: the empty session goes and a new one starts; part-way through it does nothing", () => {
+    const r = step(asking(), { type: "RESTART", sessionId: "sess2", nowMs: 60_000 });
+    expect(r.state).toMatchObject({ status: "listening", sessionId: "sess2", startedAtMs: 60_000, noVoice: null, noVoiceEndsAtMs: null });
+    expect(types(r.effects)).toEqual(["discardSession", ...START_EFFECTS]);
+    expect(r.effects[0]).toEqual({ type: "discardSession", sessionId: "sess" });
+    const partWay = asking({ type: "SEGMENT", segment: seg(0, "ek do") });
+    expect(step(partWay, { type: "RESTART", sessionId: "sess2", nowMs: 60_000 }).state).toBe(partWay);
+  });
+
+  it("DISMISS_ENDED clears the note; starting again clears it too", () => {
+    const ended = step(asking(), { type: "NO_VOICE_END", nowMs: 50_000 }).state;
+    expect(step(ended, { type: "DISMISS_ENDED" }).state.endedBy).toBeNull();
+    expect(step(ended, { ...granted, sessionId: "next" }).state.endedBy).toBeNull();
   });
 });
