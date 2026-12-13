@@ -242,6 +242,11 @@ describe("home with accounts", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Start session" })).not.toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    const sound = screen.getByRole("region", { name: "Sound check" });
+    await user.click(within(sound).getByRole("button", { name: "Test microphone and speaker" }));
+    expect(within(screen.getByRole("dialog", { name: "Sound check" })).getByText(/you can hear Rewise/)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sound check" })).toBeNull());
     await user.selectOptions(await screen.findByLabelText("Board"), "cbse");
     await waitFor(() => expect(c.calls.saved).toContainEqual({ level: "class-10", board: "cbse", speakingLanguages: [] }));
     await user.click(screen.getByRole("button", { name: "Back" }));

@@ -8,6 +8,7 @@ import { attachedMaterial } from "@shared/controller";
 import { materialParts } from "@shared/material";
 import { ProfilePage } from "./account/ProfilePage";
 import { SettingsPage } from "./account/SettingsPage";
+import { AudioCheckSheet } from "./AudioCheck";
 import { MemoryPage } from "./memory/MemoryPage";
 import { IconChevron, IconMarked, IconMic, IconPractice } from "./icons";
 import {
@@ -189,6 +190,20 @@ function StartBar({
   );
 }
 
+/** The new session's corner: a microphone check before Start, for anyone who wants one. */
+function MicCheckButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="btn btn--quiet hero-card__check" onClick={() => setOpen(true)}>
+        <IconMic />
+        Check mic
+      </button>
+      {open && <AudioCheckSheet mode="mic" onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 type Place = HomeView | HomePage;
 
 export default function HomeScreen() {
@@ -355,9 +370,12 @@ export default function HomeScreen() {
         main={
           <div className="ws-main">
             <section className="hero-card" aria-labelledby="hero-h">
-              <h1 id="hero-h" ref={headingRef} tabIndex={-1} className="hero-card__title">
-                What are you explaining today?
-              </h1>
+              <div className="hero-card__head">
+                <h1 id="hero-h" ref={headingRef} tabIndex={-1} className="hero-card__title">
+                  What are you explaining today?
+                </h1>
+                <MicCheckButton />
+              </div>
               <p className="hero-card__lede">
                 Speak in English, Hindi, Bengali, Marathi, Gujarati, Tamil, Telugu or Kannada, mixed however you talk.
                 Rewise listens, then marks what you know and where the gaps are.

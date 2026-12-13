@@ -5,7 +5,8 @@ import type { Settings } from "@shared/storage";
 import { useAccount, useAccountStore } from "../../account/store";
 import { useSessionController } from "../../session/context";
 import { announce } from "../announce";
-import { IconChevron } from "../icons";
+import { AudioCheckSheet } from "../AudioCheck";
+import { IconChevron, IconMic } from "../icons";
 import { MemorySummaryCard } from "../memory/MemoryCards";
 import { openHomePage } from "../navigation";
 import { ThemeOptions } from "../ThemeButton";
@@ -42,7 +43,27 @@ function GuestStudy() {
   );
 }
 
-/** Settings: account, study details, appearance, memory and privacy. One short card each. */
+/** The sound check: whether Rewise can hear the student and they can hear it, and what the room is like. */
+function SoundCheck() {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="card settings-card" aria-labelledby="set-sound-h">
+      <div className="settings-line">
+        <div className="settings-line__text">
+          <h2 id="set-sound-h">Sound check</h2>
+          <p className="small muted">Test your microphone and speaker, and find out if the room is too noisy or echoey.</p>
+        </div>
+        <button type="button" className="btn btn--outline btn--compact" onClick={() => setOpen(true)}>
+          <IconMic />
+          Test microphone and speaker
+        </button>
+      </div>
+      {open && <AudioCheckSheet mode="full" onClose={() => setOpen(false)} />}
+    </section>
+  );
+}
+
+/** Settings: account, study details, sound, appearance, memory and privacy. One short card each. */
 export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeadingElement | null> }) {
   const account = useAccount();
   const store = useAccountStore();
@@ -118,6 +139,8 @@ export function SettingsPage({ headingRef }: { headingRef: RefObject<HTMLHeading
           <GuestStudy />
         )}
       </section>
+
+      <SoundCheck />
 
       <section className="card settings-card settings-card--line" aria-labelledby="set-look-h">
         <h2 id="set-look-h">Appearance</h2>

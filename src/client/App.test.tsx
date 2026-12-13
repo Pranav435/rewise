@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ReportSchema, type Report } from "@shared/report";
@@ -240,6 +240,14 @@ describe("home", () => {
     const { c } = setup();
     await newSession(user);
     expect(screen.getByRole("heading", { level: 1, name: "What are you explaining today?" })).toHaveFocus();
+    // The corner's microphone check opens before Start, and closing it returns to Check mic.
+    await user.click(screen.getByRole("button", { name: "Check mic" }));
+    const check = screen.getByRole("dialog", { name: "Microphone check" });
+    expect(within(check).getByRole("button", { name: "Start the check" })).toBeInTheDocument();
+    await user.click(within(check).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Microphone check" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Check mic" })).toHaveFocus();
+    expect(c.calls.start).toBe(0);
     await user.click(screen.getByRole("button", { name: /Start session/ }));
     expect(c.calls.start).toBe(1);
     await user.click(screen.getByRole("button", { name: "Back to your sessions" }));
