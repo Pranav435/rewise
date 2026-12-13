@@ -88,11 +88,37 @@ export function shareOut<T>(lists: readonly (readonly T[])[], cap: number): T[] 
 }
 
 /** Topic titles without repeats (case and spacing ignored), first spelling kept. */
+const topicKey = (topic: string): string => topic.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Up to `cap` facts, taken in turn from each topic (its topicHint, ignoring case and spacing) so that every topic keeps
+ * a fair share, in their own order. The model lists a long text's facts from its start, more than are kept: keeping the
+ * first ones left out whole sections (owner, 2026-12-13: a 43-page PDF's respiration pages had no facts).
+ */
+export function shareByTopic<T extends { topicHint: string }>(facts: readonly T[], cap: number): T[] {
+  const topics = new Map<string, number[]>();
+  facts.forEach((f, i) => {
+    const key = topicKey(f.topicHint);
+    const list = topics.get(key);
+    if (list) list.push(i);
+    else topics.set(key, [i]);
+  });
+  const kept = new Set(shareOut([...topics.values()], cap));
+  return facts.filter((_, i) => kept.has(i));
+}
+
+/** Up to `cap` facts from several lists (a PDF's parts, a session's notes): a fair share of each list, and within it of each topic. */
+export function shareFacts<T extends { topicHint: string }>(lists: readonly (readonly T[])[], cap: number): T[] {
+  const quota = lists.map(() => 0);
+  for (const i of shareOut(lists.map((list, i) => list.map(() => i)), cap)) quota[i]!++;
+  return lists.flatMap((list, i) => shareByTopic(list, quota[i]!));
+}
+
 export function uniqueTopics(lists: readonly (readonly string[])[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const topic of lists.flat()) {
-    const key = topic.trim().toLowerCase().replace(/\s+/g, " ");
+    const key = topicKey(topic);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push(topic.trim());
@@ -116,7 +142,7 @@ export function combineMaterials(digests: readonly (MaterialDigest | null | unde
   if (parts.length === 0) return null;
   if (parts.length === 1) return parts[0]!;
   const kept = parts.slice(0, MAX_MATERIALS);
-  const facts = shareOut(
+  const facts = shareFacts(
     kept.map((p) => p.facts),
     MAX_MATERIAL_FACTS,
   ).map((f, i) => ({ ...f, id: `f${i + 1}` }));

@@ -1019,6 +1019,33 @@ describe("digestMaterial: a PDF read from its text", () => {
     expect(new Set(digest.facts.map((f) => f.id)).size).toBe(digest.facts.length);
   });
 
+  it("every section of a part keeps facts when the model lists more than are kept (owner, 2026-12-13: respiration had none)", async () => {
+    const text = `${"a ".repeat(PDF_PART_CHARS / 2 - 10)}\n\n${"b ".repeat(PDF_PART_CHARS / 2 - 10)}`;
+    const section = (topicHint: string, n: number) => Array.from({ length: n }, (_, i) => ({ text: `${topicHint} fact ${i + 1}`, topicHint }));
+    const llm = scriptedLlm((req) => {
+      const part = partOf(req.content.map((c) => (c.type === "text" ? c.text : "")).join("\n"));
+      return part === 1
+        ? { title: "Biology", topics: ["Photosynthesis", "Respiration", "1857"], facts: [...section("Photosynthesis", 109), ...section("Respiration", 25), ...section("1857", 19)] }
+        : { title: "History", topics: ["1857"], facts: section("Aftermath", 131) };
+    });
+    const digest = await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => text });
+    const count = (t: string) => digest.facts.filter((f) => f.topicHint === t).length;
+    expect(digest.facts).toHaveLength(MAX_MATERIAL_FACTS);
+    expect(count("Respiration")).toBe(25);
+    expect(count("1857")).toBe(19);
+    expect(count("Photosynthesis")).toBe(36);
+    expect(count("Aftermath")).toBe(80);
+  });
+
+  it("a photo's facts are kept the same way: every topic, at most 80", async () => {
+    const image = { bytes: new Uint8Array([0xff, 0xd8, 0xff]), mediaType: "image/jpeg", fileName: "page.jpg" };
+    const llm = scriptedLlm(() => ({ title: "Page", topics: ["A", "B"], facts: [...facts(1, 90), { text: "the last topic's fact", topicHint: "Last" }] }));
+    const digest = await digestMaterial(image, "class-9", { llm, retryDelayMs: 0 });
+    expect(digest.facts).toHaveLength(80);
+    expect(digest.facts.map((f) => f.text)).toContain("the last topic's fact");
+    expect(digest.facts.map((f) => f.id)).toEqual(Array.from({ length: 80 }, (_, i) => `f${i + 1}`));
+  });
+
   it(`reads at most ${MAX_PDF_PARTS} parts`, async () => {
     const llm = scriptedLlm(() => ({ title: "T", topics: [], facts: facts(1, 1) }));
     await digestMaterial(file, "class-9", { llm, retryDelayMs: 0, pdfToText: async () => "word ".repeat((PDF_PART_CHARS / 5) * (MAX_PDF_PARTS + 3)) });

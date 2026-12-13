@@ -6,6 +6,8 @@ import {
   combineMaterials,
   materialForRequest,
   materialParts,
+  shareByTopic,
+  shareFacts,
   shareOut,
   uniqueTopics,
   type MaterialDigest,
@@ -31,6 +33,36 @@ describe("shareOut", () => {
   });
   test("a long list gets the room the short ones leave", () => {
     expect(shareOut([["a1"], ["b1", "b2", "b3", "b4"]], 4)).toEqual(["a1", "b1", "b2", "b3"]);
+  });
+});
+
+describe("sharing facts by topic (owner, 2026-12-13: a long PDF's respiration pages had no facts)", () => {
+  const fact = (topicHint: string, n: number) => ({ text: `${topicHint} ${n}`, topicHint });
+  const run = (topicHint: string, n: number) => Array.from({ length: n }, (_, i) => fact(topicHint, i + 1));
+
+  test("shareByTopic keeps every topic, in the facts' own order, even when the first one fills the cap", () => {
+    const facts = [...run("Photosynthesis", 100), ...run("Respiration", 25), ...run("1857", 19)];
+    const kept = shareByTopic(facts, 80);
+    expect(kept).toHaveLength(80);
+    const count = (t: string) => kept.filter((f) => f.topicHint === t).length;
+    expect([count("Photosynthesis"), count("Respiration"), count("1857")]).toEqual([36, 25, 19]);
+    expect(kept.map((f) => facts.indexOf(f))).toEqual([...kept.map((f) => facts.indexOf(f))].sort((a, b) => a - b));
+  });
+
+  test("shareByTopic counts a topic written differently (case, spacing) as one, and keeps all that fit", () => {
+    const facts = [fact("Light", 1), fact(" light ", 2), fact("Heat", 1)];
+    expect(shareByTopic(facts, 2).map((f) => f.text)).toEqual(["Light 1", "Heat 1"]);
+    expect(shareByTopic(facts, 10)).toEqual(facts);
+    expect(shareByTopic(facts, 0)).toEqual([]);
+  });
+
+  test("shareFacts gives each list its fair share, and within it each topic", () => {
+    const a = [...run("A1", 60), ...run("A2", 20)];
+    const b = run("B", 80);
+    const kept = shareFacts([a, b], 40);
+    expect(kept.filter((f) => f.topicHint === "A1")).toHaveLength(10);
+    expect(kept.filter((f) => f.topicHint === "A2")).toHaveLength(10);
+    expect(kept.filter((f) => f.topicHint === "B")).toHaveLength(20);
   });
 });
 
@@ -68,6 +100,18 @@ describe("combineMaterials", () => {
     const from = (name: string) => big.facts.filter((f) => f.text.startsWith(`${name} `)).length;
     expect(from("c")).toBe(5);
     expect(Math.abs(from("a") - from("b"))).toBeLessThanOrEqual(1);
+  });
+
+  test("a note's later topics keep their share when several notes are combined", () => {
+    const long = note("a", 0, {
+      facts: [
+        ...Array.from({ length: 140 }, (_, i) => ({ id: `p${i}`, text: `photosynthesis ${i}`, topicHint: "Photosynthesis" })),
+        ...Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, text: `respiration ${i}`, topicHint: "Respiration" })),
+      ],
+    });
+    const both = combineMaterials([long, note("b", 160)])!;
+    expect(both.facts.filter((f) => f.topicHint === "Respiration")).toHaveLength(20);
+    expect(both.facts.filter((f) => f.topicHint === "Photosynthesis")).toHaveLength(60);
   });
 
   test(`keeps at most ${MAX_MATERIALS} notes`, () => {

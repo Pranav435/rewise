@@ -31,7 +31,7 @@ import { EXAM_ANSWER_MAX_WORDS, MIN_WORDS_FOR_ANALYSIS, RECAP_MAX_WORDS, RECAP_M
 import { FIRST_LEARNED_KINDS, LEARN_MAX_WORDS, MAX_OBSERVATIONS, type MemoryObservation } from "@shared/memory";
 import type { Level } from "@shared/level";
 import { LlmError, LlmQuotaError, QUOTA_MESSAGE, type LlmClient, type LlmContent } from "@shared/llm";
-import { MAX_MATERIAL_FACTS, shareOut, uniqueTopics, type MaterialDigest } from "@shared/material";
+import { MAX_MATERIAL_FACTS, shareByTopic, shareFacts, uniqueTopics, type MaterialDigest } from "@shared/material";
 import {
   KEY_POINTS_MAX,
   KEY_POINTS_TARGET_MIN,
@@ -763,7 +763,7 @@ export const PDF_PART_CHARS = 80_000;
 export const MAX_PDF_PARTS = 8;
 /** Parts read at once: a long PDF should not hold every lane of the model. */
 const PDF_PART_CONCURRENCY = 3;
-/** Facts kept from one model call, as its prompt asks. */
+/** Facts kept from one model call, as its prompt asks (it often lists more): a fair share of each topic it gives. */
 const FACTS_PER_CALL = 80;
 
 /**
@@ -795,11 +795,12 @@ export function splitText(text: string, size: number, maxParts: number): string[
   return parts;
 }
 
+/** A call's facts, trimmed, the empty ones dropped; at most FACTS_PER_CALL, a fair share of each topic. */
 function cleanFacts(facts: MaterialOutput["facts"]): Array<{ text: string; topicHint: string }> {
-  return facts
-    .filter((f) => f.text.trim())
-    .slice(0, FACTS_PER_CALL)
-    .map((f) => ({ text: f.text.trim(), topicHint: f.topicHint.trim() || "General" }));
+  return shareByTopic(
+    facts.filter((f) => f.text.trim()).map((f) => ({ text: f.text.trim(), topicHint: f.topicHint.trim() || "General" })),
+    FACTS_PER_CALL,
+  );
 }
 
 /**
@@ -853,7 +854,7 @@ async function digestPdfText(
   }
   const read = outs.filter((o): o is MaterialOutput => o !== null);
   if (read.length === 0) throw firstError ?? new LlmError("could not read the PDF", false);
-  const facts = shareOut(
+  const facts = shareFacts(
     read.map((o) => cleanFacts(o.facts)),
     MAX_MATERIAL_FACTS,
   ).map((f, i) => ({ id: `f${i + 1}`, ...f }));
@@ -900,10 +901,7 @@ export async function digestMaterial(file: MaterialFile, level: Level, deps: Ana
   );
   const counted = isPdf ? countPdfPages(file.bytes) : null;
   if (isPdf && counted === null) deps.log?.("page_count_unknown", { bytes: file.bytes.length });
-  const facts = out.facts
-    .filter((f) => f.text.trim())
-    .slice(0, 80)
-    .map((f, i) => ({ id: `f${i + 1}`, text: f.text.trim(), topicHint: f.topicHint.trim() || "General" }));
+  const facts = cleanFacts(out.facts).map((f, i) => ({ id: `f${i + 1}`, ...f }));
   deps.log?.("material.digest", { kind, bytes: file.bytes.length, facts: facts.length, ms: now() - t });
   return {
     id: `m-${crypto.randomUUID().slice(0, 8)}`,
@@ -945,10 +943,7 @@ export async function digestLink(link: LinkSource, level: Level, deps: AnalysisD
     MAX_TOKENS.material,
     signal,
   );
-  const facts = out.facts
-    .filter((f) => f.text.trim())
-    .slice(0, 80)
-    .map((f, i) => ({ id: `f${i + 1}`, text: f.text.trim(), topicHint: f.topicHint.trim() || "General" }));
+  const facts = cleanFacts(out.facts).map((f, i) => ({ id: `f${i + 1}`, ...f }));
   deps.log?.("material.digest", { kind: "link", chars: link.text.length, facts: facts.length, ms: now() - t });
   return {
     id: `m-${crypto.randomUUID().slice(0, 8)}`,
