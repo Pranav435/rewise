@@ -2,10 +2,15 @@
  * The sound check: what three short recordings say about the microphone, the speaker and the room. Pure, so it runs
  * in node tests on made-up signals; src/client/capture/audio-check.ts makes the recordings.
  *
- * The recordings are taken with the browser's echo cancellation, noise suppression and gain control off, so they hear
- * the room as it is rather than as the session's cleaned-up signal. Levels are therefore in dBFS of the raw microphone
- * (0 is full scale); comparisons lean on the gap between voice and background (the signal-to-noise ratio), which
- * holds from one phone's gain to another's, and use absolute levels only at the extremes.
+ * The quiet and voice recordings go through exactly what a session uses (src/client/capture/mic.ts: the browser's
+ * noise suppression, echo cancellation and gain control, and Rewise's high-pass filter), so the verdicts are about
+ * what Rewise will hear: a steady fan the noise suppression removes is no longer "too noisy" (owner, 2026-12-13: the
+ * check said too noisy, and found the voice only some of the time, while listening to the raw microphone). Levels are
+ * in dBFS (0 is full scale); comparisons lean on the gap between voice and background (the signal-to-noise ratio),
+ * and use absolute levels only at the extremes.
+ *
+ * The echo recording alone is of the raw microphone (echo cancellation would remove the bursts), so it is measured
+ * against its own lead: ECHO_LEAD_MS of the raw room before the first burst.
  *
  *  1. quiet: a few seconds with nobody talking, for the room's own noise, and whether it is steady (a fan, an air
  *     conditioner) or rises and falls (people talking, a TV, traffic).
@@ -33,6 +38,8 @@ export interface AudioCheckRecording {
 export const ECHO_BURST_MS = 80;
 export const ECHO_SPACING_MS = 700;
 export const ECHO_BURSTS = 3;
+/** The echo recording starts this long before the first burst: the raw room, which the bursts are measured against. */
+export const ECHO_LEAD_MS = 1000;
 
 export type MicVerdict = "good" | "faint" | "loud" | "none";
 export type NoiseVerdict = "quiet" | "some" | "noisy";
@@ -63,6 +70,8 @@ export interface AudioCheckResult {
     /** Seconds; null when it could not be measured. */
     rt60: number | null;
     burstsHeard: number;
+    /** The raw room before the bursts (loud moments, dBFS); null without the speaker test. */
+    rawNoiseDb: number | null;
   };
 }
 
@@ -144,13 +153,19 @@ export function analyseQuiet(quiet: Float32Array, rate: number): { noiseDb: numb
   return { noiseDb: percentile(levels, 50), loudDb, spreadDb: loudDb - percentile(levels, 10) };
 }
 
+/**
+ * The reading. A window is voice when it stands over the background; the background is the quiet recording's usual
+ * level, or the pauses between the reading's own words (its 10th percentile) when those are quieter: a student who
+ * spoke during the quiet step, or a background that dropped, must not hide the voice.
+ */
 export function analyseVoice(
   voice: Float32Array,
   rate: number,
   noiseDb: number,
 ): { voiced: boolean; voiceDb: number | null; clippedShare: number } {
   const levels = windowLevels(voice, rate, WIN_MS, SETTLE_MS);
-  const over = levels.filter((l) => l >= noiseDb + VOICED_OVER_NOISE_DB);
+  const background = Math.min(noiseDb, percentile(levels, 10));
+  const over = levels.filter((l) => l >= background + VOICED_OVER_NOISE_DB);
   const start = Math.round((rate * SETTLE_MS) / 1000);
   let clipped = 0;
   for (let i = start; i < voice.length; i++) if (Math.abs(voice[i]!) >= CLIP_LEVEL) clipped++;
@@ -166,7 +181,10 @@ export function analyseVoice(
  * (output and input buffers) is unknown and differs between phones. A jump, not just a loud window: in an echoey room
  * one burst's tail is still loud when the next is due, and would otherwise be taken for it.
  */
-export function analyseEcho(echo: Float32Array, rate: number, noiseDb: number): { heard: number; rt60: number | null } {
+export function analyseEcho(echo: Float32Array, rate: number): { heard: number; rt60: number | null; noiseDb: number } {
+  // The raw room in the lead, before any burst: its loud moments, as for the quiet recording.
+  const lead = echo.subarray(0, Math.round((rate * (ECHO_LEAD_MS - WIN_MS)) / 1000));
+  const noiseDb = percentile(windowLevels(lead, rate, WIN_MS, SETTLE_MS), 90);
   const levels = windowLevels(echo, rate, DECAY_WIN_MS);
   const threshold = noiseDb + BURST_OVER_NOISE_DB;
   const burstWins = Math.round(ECHO_BURST_MS / DECAY_WIN_MS);
@@ -181,7 +199,7 @@ export function analyseEcho(echo: Float32Array, rate: number, noiseDb: number): 
     onsets.push(i);
   }
   const heard = Math.min(ECHO_BURSTS, onsets.length);
-  if (heard === 0) return { heard, rt60: null };
+  if (heard === 0) return { heard, rt60: null, noiseDb };
 
   // Average the decays in power, aligned at each burst's end, so one noisy moment does not decide it.
   const tailWins = Math.round((ECHO_SPACING_MS - ECHO_BURST_MS - 40) / DECAY_WIN_MS);
@@ -195,9 +213,9 @@ export function analyseEcho(echo: Float32Array, rate: number, noiseDb: number): 
     for (let k = 0; k < tailWins; k++) sum[k]! += Math.max(0, 10 ** (levels[end + k]! / 10) - noisePower);
     used++;
   }
-  if (used === 0) return { heard, rt60: null };
+  if (used === 0) return { heard, rt60: null, noiseDb };
   const decay = sum.map((p) => toDb(p / used));
-  return { heard, rt60: fitRt60(decay, noiseDb) };
+  return { heard, rt60: fitRt60(decay, noiseDb), noiseDb };
 }
 
 /**
@@ -239,7 +257,7 @@ export function analyseAudioCheck(rec: AudioCheckRecording): AudioCheckResult {
   const { noiseDb, loudDb, spreadDb } = analyseQuiet(rec.quiet, rec.rate);
   const v = analyseVoice(rec.voice, rec.rate, noiseDb);
   const snrDb = v.voiceDb === null ? null : v.voiceDb - loudDb;
-  const echo = rec.echo ? analyseEcho(rec.echo, rec.rate, loudDb) : null;
+  const echo = rec.echo ? analyseEcho(rec.echo, rec.rate) : null;
 
   const mic: MicVerdict = !v.voiced
     ? "none"
@@ -285,6 +303,7 @@ export function analyseAudioCheck(rec: AudioCheckRecording): AudioCheckResult {
       clippedShare: v.clippedShare,
       rt60,
       burstsHeard: echo?.heard ?? 0,
+      rawNoiseDb: echo?.noiseDb ?? null,
     },
   };
 }

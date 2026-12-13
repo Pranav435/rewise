@@ -2,8 +2,8 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
-import { ECHO_BURST_MS, ECHO_BURSTS, ECHO_SPACING_MS, type AudioCheckRecording } from "../../core/audio-check";
-import type { AudioCheckRunner, AudioCheckStep } from "../capture/audio-check";
+import { ECHO_BURST_MS, ECHO_BURSTS, ECHO_LEAD_MS, ECHO_SPACING_MS } from "../../core/audio-check";
+import type { AudioCheckRun, AudioCheckRunner, AudioCheckStep } from "../capture/audio-check";
 import { SessionControllerContext } from "../session/context";
 import { AudioCheckSheet, READ_ALOUD } from "./AudioCheck";
 import { createFakeController } from "./testing/fake-controller";
@@ -40,7 +40,7 @@ function withBursts(room: Float32Array, rt60: number): Float32Array {
   const out = room.slice();
   const b = noise(ECHO_SPACING_MS, -18, 9);
   for (let n = 0; n < ECHO_BURSTS; n++) {
-    const start = Math.round((RATE * (300 + n * ECHO_SPACING_MS)) / 1000);
+    const start = Math.round((RATE * (ECHO_LEAD_MS + n * ECHO_SPACING_MS)) / 1000);
     const burst = Math.round((RATE * ECHO_BURST_MS) / 1000);
     for (let i = 0; i < b.length && start + i < out.length; i++) {
       out[start + i]! += b[i]! * (i < burst ? 1 : Math.exp((-6.91 * (i - burst)) / RATE / rt60));
@@ -49,30 +49,36 @@ function withBursts(room: Float32Array, rt60: number): Float32Array {
   return out;
 }
 
-const QUIET_ROOM: AudioCheckRecording = {
+/** What the browser turned on: a session's clean-up, as asked. */
+const PROCESSED = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, sampleRate: 48_000, label: "Built-in microphone" };
+const ECHO_LENGTH_MS = ECHO_LEAD_MS + ECHO_BURSTS * ECHO_SPACING_MS + 400;
+
+const QUIET_ROOM: AudioCheckRun = {
   rate: RATE,
   quiet: noise(3000, -70, 1),
   voice: withVoice(noise(5000, -70, 2), -26),
-  echo: withBursts(noise(2700, -70, 3), 0.3),
+  echo: withBursts(noise(ECHO_LENGTH_MS, -70, 3), 0.3),
+  processing: PROCESSED,
 };
 
 /** A loud fan, a voice that hardly rises over it, and a speaker the microphone never hears. */
-const HARD_ROOM: AudioCheckRecording = {
+const HARD_ROOM: AudioCheckRun = {
   rate: RATE,
   quiet: noise(3000, -34, 1),
   voice: withVoice(noise(5000, -34, 2), -30),
-  echo: noise(2700, -34, 3),
+  echo: noise(ECHO_LENGTH_MS, -34, 3),
+  processing: { ...PROCESSED, autoGainControl: false },
 };
 
 /** Steps through the check when told to, so the test can look at each step. */
-function fakeRunner(recording: AudioCheckRecording) {
+function fakeRunner(recording: AudioCheckRun) {
   let step: (s: AudioCheckStep) => void = () => undefined;
   let finish: () => void = () => undefined;
   const runner: AudioCheckRunner & { step: (s: AudioCheckStep) => void; finish: () => void } = {
     run: vi.fn(({ onStep }) => {
       step = onStep;
       onStep("starting");
-      return new Promise<AudioCheckRecording>((resolve) => {
+      return new Promise<AudioCheckRun>((resolve) => {
         finish = () => resolve(recording);
       });
     }),
@@ -120,20 +126,27 @@ describe("sound check", () => {
     expect(heading).toHaveFocus();
     const results = screen.getByRole("list", { name: "Results" });
     for (const [label, verdict] of [
-      ["Microphone", "Hears you clearly"],
+      ["Microphone", "Clear"],
       ["Background noise", "Quiet"],
-      ["Echo", "Little echo"],
-      ["Speaker", "Works: the microphone heard it"],
+      ["Echo", "Low"],
+      ["Speaker", "Works"],
     ] as const) {
       const row = within(results).getByText(label).closest("li")!;
       expect(row).toHaveTextContent(verdict);
       expect(row).toHaveTextContent("Fine:");
     }
+    // Nothing to fix, so no list of fixes; the numbers are there, folded away, with what the browser turned on.
+    expect(screen.queryByRole("heading", { name: "To fix" })).toBeNull();
+    const details = screen.getByText("Measurements").closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(within(details).getByText("Noise suppression").nextElementSibling).toHaveTextContent("On");
+    expect(within(details).getByText("Hisses heard").nextElementSibling).toHaveTextContent("3 of 3");
+    expect(within(details).getByText("Microphone").nextElementSibling).toHaveTextContent("Built-in microphone, 48000 Hz");
 
     await user.click(screen.getByRole("button", { name: "Yes" }));
-    expect(screen.getByText("Your speaker and microphone both work.")).toBeInTheDocument();
+    expect(screen.getByText("Speaker and microphone both work.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Hear your recording" }));
+    await user.click(screen.getByRole("button", { name: "Hear what Rewise heard" }));
     expect(runner.play).toHaveBeenCalledWith(QUIET_ROOM.voice);
 
     await user.click(screen.getByRole("button", { name: "Done" }));
@@ -150,9 +163,15 @@ describe("sound check", () => {
     expect(await screen.findByRole("heading", { name: "Rewise may struggle to hear you here" })).toHaveFocus();
     const results = screen.getByRole("list", { name: "Results" });
     const noiseRow = within(results).getByText("Background noise").closest("li")!;
-    expect(noiseRow).toHaveTextContent("Too noisy: a loud hum");
-    expect(noiseRow).toHaveTextContent(/Turn off the fan/);
-    expect(within(results).getByText("Echo").closest("li")).toHaveTextContent("Couldn't measure");
+    expect(noiseRow).toHaveTextContent("Too noisy: a hum");
+    expect(within(results).getByText("Echo").closest("li")).toHaveTextContent("Not measured");
+    // What to do, one line each, the problems first.
+    const fixes = screen.getByRole("heading", { name: "To fix" }).nextElementSibling!;
+    const lines = within(fixes as HTMLElement).getAllByRole("listitem").map((li) => li.textContent);
+    expect(lines.slice(0, 2)).toEqual(["Check the microphone isn't muted, covered, or the wrong one.", "Turn off the fan or air conditioner, or move."]);
+    // Echo couldn't be measured over the fan: last, after the problems.
+    expect(lines.at(-1)).toBe("Turn the volume up to measure it.");
+    expect(within(screen.getByText("Measurements").closest("details")!).getByText("Automatic gain").nextElementSibling).toHaveTextContent("Off");
     expect(within(results).queryByText("Speaker")).toBeNull();
     expect(screen.queryByRole("group", { name: "Did you hear three short hisses?" })).toBeNull();
   });

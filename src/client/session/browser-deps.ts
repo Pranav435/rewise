@@ -3,6 +3,7 @@ import { ConfigResponseSchema } from "@shared/api";
 import type { MicPermission } from "@shared/session";
 import { createApiClient } from "../api";
 import { createCapture, prepareAudio } from "../capture/capture";
+import { MIC_CONSTRAINTS } from "../capture/mic";
 import { createWakeLock } from "../capture/wake-lock";
 import { ReportSchema } from "@shared/report";
 import type { SpeechProvider } from "@shared/speech";
@@ -173,9 +174,7 @@ export function createBrowserDeps(options: BrowserDepsOptions = {}): EngineDeps 
     },
     async requestMic() {
       // Kept open: capture reuses this stream instead of calling getUserMedia again.
-      return navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-      });
+      return navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS });
     },
     randomId: () => crypto.randomUUID(),
     async loadSampleReport() {

@@ -2,14 +2,20 @@
  * The sound check's recordings (src/core/audio-check.ts says what they mean): a few seconds of the quiet room, the
  * student reading a sentence, and three bursts of hiss through the speaker with what the microphone heard of them.
  *
- * It borrows the session's capture path (the same AudioContext set-up and the pcm-capture worklet, so the same 16 kHz
- * samples), but asks for the microphone with echo cancellation, noise suppression and gain control off: the check is
- * about the room as it is, and echo cancellation would remove the very bursts it listens for. The microphone is let go
- * as soon as the last recording ends; the audio context stays open for playing the recording back, until dispose().
+ * The room and the reading go through exactly what a session uses (mic.ts: the browser's noise suppression, echo
+ * cancellation and gain control, then Rewise's high-pass filter, into the same pcm-capture worklet at 16 kHz), so the
+ * verdicts are about what Rewise will hear, and "Hear what Rewise heard" plays just that. Only the speaker test opens the
+ * raw microphone, after the rest is done: echo cancellation would remove the very bursts it listens for. It records a
+ * second of the raw room first, which the bursts are measured against. If the raw microphone can't be had, the speaker
+ * and the echo are "not measured" and the rest stands.
+ *
+ * The microphone is let go as soon as the last recording ends; the audio context stays open for playing the recording
+ * back, until dispose().
  */
 import { CAPTURE_SAMPLE_RATE } from "@shared/config";
-import { ECHO_BURST_MS, ECHO_BURSTS, ECHO_SPACING_MS, type AudioCheckRecording } from "../../core/audio-check";
+import { ECHO_BURST_MS, ECHO_BURSTS, ECHO_LEAD_MS, ECHO_SPACING_MS, type AudioCheckRecording } from "../../core/audio-check";
 import { prepareAudio, type PreparedAudio } from "./capture";
+import { cleanVoice, MIC_CONSTRAINTS, processingOf, RAW_MIC_CONSTRAINTS, type MicProcessing } from "./mic";
 
 export type AudioCheckStep = "starting" | "quiet" | "speak" | "echo";
 
@@ -18,16 +24,25 @@ export const QUIET_MS = 3_000;
 export const SPEAK_MS = 7_000;
 /** Done speaking may end the reading early, but not before this. */
 export const SPEAK_MIN_MS = 2_500;
-/** Before the first burst, and after the last one's tail has had time to die away. */
-const ECHO_LEAD_MS = 300;
+/**
+ * A newly opened microphone is not steady at once: the first moments can be silent or ramping while the browser's
+ * gain control and noise suppression settle. The check waits this long before it starts listening to the room.
+ */
+export const WARM_UP_MS = 800;
+/** After the last burst, for its tail to die away. */
 const ECHO_TAIL_MS = 600;
+
+/** The recordings, and what the browser turned on for them (for the check's measurements). */
+export interface AudioCheckRun extends AudioCheckRecording {
+  processing: MicProcessing | null;
+}
 
 export interface AudioCheckRunner {
   /**
    * Call inside the tap (iOS makes audio only from a context created in one). Resolves with the recordings, or
    * rejects with the browser's error: NotAllowedError when the microphone is blocked, NotFoundError when there is none.
    */
-  run(options: { echo: boolean; onStep(step: AudioCheckStep): void }): Promise<AudioCheckRecording>;
+  run(options: { echo: boolean; onStep(step: AudioCheckStep): void }): Promise<AudioCheckRun>;
   /** The microphone's loudness now, 0 to 1, for a meter. */
   level(): number;
   /** Ends the reading early (after SPEAK_MIN_MS). */
@@ -51,6 +66,9 @@ export function createAudioCheck(): AudioCheckRunner {
   let prepared: PreparedAudio | null = null;
   let stream: MediaStream | null = null;
   let node: AudioWorkletNode | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let sink: GainNode | null = null;
+  let unfilter: (() => void) | null = null;
   let disposed = false;
   let level = 0;
   /** The recording being filled, and what to do when it is full. */
@@ -78,10 +96,16 @@ export function createAudioCheck(): AudioCheckRunner {
     if (node) node.port.onmessage = null;
     try {
       node?.disconnect();
+      source?.disconnect();
+      sink?.disconnect();
     } catch {
       /* already disconnected */
     }
+    unfilter?.();
+    unfilter = null;
     node = null;
+    source = null;
+    sink = null;
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
     level = 0;
@@ -95,7 +119,7 @@ export function createAudioCheck(): AudioCheckRunner {
       samples[i] = v;
       sum += v * v;
     }
-    // The meter in dB: raw microphones (no gain control) run quiet, so a linear scale would barely move for a voice.
+    // The meter in dB: a linear scale would barely move for a soft voice.
     const db = 10 * Math.log10(sum / Math.max(1, pcm.length) + 1e-12);
     level = level * 0.5 + Math.min(1, Math.max(0, (db + 65) / 50)) * 0.5;
     const b = bucket;
@@ -191,6 +215,44 @@ export function createAudioCheck(): AudioCheckRunner {
     }
   }
 
+  /** Feeds `media` through the session's clean-up into the capture worklet, and its frames into the recordings. */
+  function listenTo(ctx: AudioContext, media: MediaStream) {
+    stream = media;
+    source = ctx.createMediaStreamSource(media);
+    node = new AudioWorkletNode(ctx, "pcm-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+    sink = ctx.createGain();
+    sink.gain.value = 0; // pulls the graph without playing the microphone back
+    const voice = cleanVoice(ctx, source);
+    unfilter = voice.disconnect;
+    voice.output.connect(node);
+    node.connect(sink);
+    sink.connect(ctx.destination);
+    node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer }>) => onFrame(new Int16Array(e.data.pcm));
+  }
+
+  /**
+   * The raw microphone, a lead of the room as it is, then the bursts and what followed them. Null when the raw
+   * microphone can't be had (the speaker and echo are then not measured; the rest of the check stands).
+   */
+  async function speakerTest(ctx: AudioContext): Promise<Float32Array | null> {
+    let raw: MediaStream;
+    try {
+      raw = await navigator.mediaDevices.getUserMedia({ audio: RAW_MIC_CONSTRAINTS });
+    } catch (e) {
+      if (disposed) throw new AudioCheckAbort("Closed.");
+      void e;
+      return null;
+    }
+    if (disposed) {
+      raw.getTracks().forEach((t) => t.stop());
+      throw new AudioCheckAbort("Closed.");
+    }
+    listenTo(ctx, raw);
+    await wait(250);
+    bursts(ctx, ECHO_LEAD_MS);
+    return record(ECHO_LEAD_MS + ECHO_BURSTS * ECHO_SPACING_MS + ECHO_TAIL_MS);
+  }
+
   return {
     async run({ echo, onStep }) {
       onStep("starting");
@@ -199,9 +261,7 @@ export function createAudioCheck(): AudioCheckRunner {
       prepared = prepareAudio();
       if (!prepared) throw new Unsupported("This browser cannot play or record audio.");
       const ctx = prepared.context;
-      const gotStream = navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-      });
+      const gotStream = navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS });
       const [mod, media] = await Promise.allSettled([prepared.moduleLoaded, gotStream]);
       if (media.status === "fulfilled") stream = media.value;
       if (disposed) {
@@ -211,31 +271,24 @@ export function createAudioCheck(): AudioCheckRunner {
       if (media.status === "rejected") throw media.reason as Error;
       if (mod.status === "rejected") throw mod.reason as Error;
       void ctx.resume().catch(() => undefined);
-
-      const source = ctx.createMediaStreamSource(media.value);
-      node = new AudioWorkletNode(ctx, "pcm-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
-      const sink = ctx.createGain();
-      sink.gain.value = 0; // pulls the graph without playing the microphone back
-      source.connect(node);
-      node.connect(sink);
-      sink.connect(ctx.destination);
-      node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer }>) => onFrame(new Int16Array(e.data.pcm));
+      const processing = processingOf(media.value);
 
       try {
+        listenTo(ctx, media.value);
         onStep("quiet");
+        await wait(WARM_UP_MS);
         const quiet = await record(QUIET_MS);
         onStep("speak");
         // The cue plays before the reading is recorded, so it is not taken for the student's voice.
         await wait(cue(ctx) + 120);
         const voice = await record(SPEAK_MS, SPEAK_MIN_MS);
+        releaseMic();
         let heard: Float32Array | null = null;
         if (echo) {
           onStep("echo");
-          await wait(250);
-          bursts(ctx, ECHO_LEAD_MS);
-          heard = await record(ECHO_LEAD_MS + ECHO_BURSTS * ECHO_SPACING_MS + ECHO_TAIL_MS);
+          heard = await speakerTest(ctx);
         }
-        return { rate: CAPTURE_SAMPLE_RATE, quiet, voice, echo: heard };
+        return { rate: CAPTURE_SAMPLE_RATE, quiet, voice, echo: heard, processing };
       } finally {
         releaseMic();
       }

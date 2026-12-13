@@ -4,6 +4,7 @@ import {
   analyseEcho,
   ECHO_BURST_MS,
   ECHO_BURSTS,
+  ECHO_LEAD_MS,
   ECHO_SPACING_MS,
   fitRt60,
   type AudioCheckRecording,
@@ -71,12 +72,12 @@ function chatter(ms: number, db: number, seed = 3): Float32Array {
  * all arriving `latencyMs` after they were scheduled, over the room's noise.
  */
 function bursts(rt60: number, db: number, noiseDb: number, latencyMs = 43, seed = 4): Float32Array {
-  const total = ECHO_BURSTS * ECHO_SPACING_MS + 400;
+  const total = ECHO_LEAD_MS + ECHO_BURSTS * ECHO_SPACING_MS + 400;
   const out = noise(total, noiseDb, seed + 100);
   const r = rng(seed);
   const a = amp(db);
   for (let b = 0; b < ECHO_BURSTS; b++) {
-    const start = Math.round((RATE * (300 + latencyMs + b * ECHO_SPACING_MS)) / 1000);
+    const start = Math.round((RATE * (ECHO_LEAD_MS + latencyMs + b * ECHO_SPACING_MS)) / 1000);
     const burstLen = Math.round((RATE * ECHO_BURST_MS) / 1000);
     const tailLen = Math.round(RATE * Math.min(rt60 * 1.2, (ECHO_SPACING_MS - ECHO_BURST_MS) / 1000));
     for (let i = 0; i < burstLen + tailLen; i++) {
@@ -124,6 +125,13 @@ describe("sound check: the microphone", () => {
     );
     expect(r.mic).toBe("faint");
     expect(r.overall).toBe("fair");
+  });
+
+  test("talking during the quiet step does not hide the voice", () => {
+    // The quiet recording caught the student (or a door): its usual level is far over the room between words.
+    const r = analyseAudioCheck(recording({ quiet: mix(noise(3000, -70, 11), noise(3000, -30, 14)) }));
+    expect(r.mic).toBe("good");
+    expect(r.measured.voiceDb).not.toBeNull();
   });
 
   test("a voice that hits full scale is too loud", () => {
@@ -187,14 +195,14 @@ describe("sound check: speaker and echo", () => {
 
   test("the delay from speaker to microphone does not matter", () => {
     for (const latency of [5, 120, 260]) {
-      const { rt60 } = analyseEcho(bursts(0.8, -18, -70, latency), RATE, -70);
+      const { rt60 } = analyseEcho(bursts(0.8, -18, -70, latency), RATE);
       expect(rt60!).toBeGreaterThan(0.55);
       expect(rt60!).toBeLessThan(1.1);
     }
   });
 
   test("bursts the microphone never heard: speaker not heard, echo unknown", () => {
-    const r = analyseAudioCheck(recording({ echo: noise(2500, -70, 51) }));
+    const r = analyseAudioCheck(recording({ echo: noise(3500, -70, 51) }));
     expect(r.speaker).toBe("not-heard");
     expect(r.echo).toBe("unknown");
     expect(r.overall).toBe("fair");
@@ -206,6 +214,17 @@ describe("sound check: speaker and echo", () => {
     );
     expect(r.speaker).toBe("heard");
     expect(r.echo).toBe("unknown");
+  });
+
+  test("the bursts are measured against the raw room, not the cleaned-up quiet recording", () => {
+    // Noise suppression made the quiet recording silent; the raw microphone hears the fan at -45. The fan's floor is
+    // not reverberation: the room still reads as fine.
+    const r = analyseAudioCheck(recording({ quiet: noise(3000, -85, 11), echo: bursts(0.3, -5, -45) }));
+    expect(r.speaker).toBe("heard");
+    expect(r.measured.rawNoiseDb!).toBeGreaterThan(-47);
+    expect(r.measured.rawNoiseDb!).toBeLessThan(-40);
+    expect(r.echo).not.toBe("echoey");
+    expect(r.measured.rt60 === null || r.measured.rt60 < 0.6).toBe(true);
   });
 
   test("a check without the bursts says nothing about the speaker or echo", () => {
