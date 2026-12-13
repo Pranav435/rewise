@@ -1,9 +1,8 @@
-import { useId, useRef } from "react";
-import type { Memory } from "@shared/memory";
+import { useId } from "react";
 import { useMemory } from "../../session/context";
 import { IconBulb } from "../icons";
 import { openHomePage } from "../navigation";
-import { MemoryList, memoriesCount } from "./MemoryList";
+import { memoriesCount } from "./MemoryList";
 
 /**
  * Home: one short card, the way in to what Rewise knows (its own page, beside Profile and Settings). Compact on
@@ -71,44 +70,6 @@ export function MemorySummaryCard({ title }: { title: string }) {
           See what Rewise knows
         </button>
       </div>
-    </section>
-  );
-}
-
-/**
- * Report: what this session taught Rewise, at the end of the report. Plain text, never announced: a screen reader
- * user meets it in reading order. Hidden for the sample, for old reports with nothing learned, and when memory is off.
- */
-export function LearnedCard({ sessionId }: { sessionId: string }) {
-  const memory = useMemory();
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const state = memory.learning[sessionId];
-  const fromThis = memory.items.filter((m) => m.sessionIds.includes(sessionId));
-  if (!memory.enabled || sessionId.startsWith("sample-") || (!state && fromThis.length === 0)) return null;
-
-  const meta = (m: Memory): string => (m.sessionIds.length > 1 ? `Seen again, in ${m.sessionIds.length} sessions` : "New");
-  let body;
-  if (fromThis.length > 0) body = <MemoryList items={fromThis} meta={meta} fallbackFocus={() => headingRef.current} />;
-  else if (state === "learning") body = <p className="small muted">Working out what this session shows about you.</p>;
-  else if (state === "waiting") body = <p className="small muted">Rewise will learn from this session when you're back online.</p>;
-  else if (state === "failed") body = <p className="small muted">Rewise couldn't learn from this session. It will try again later.</p>;
-  else body = <p className="small muted">Nothing new to remember this time.</p>;
-
-  return (
-    <section className="card memory-card" aria-labelledby="learned-h">
-      <div className="memory-card__head">
-        <span className="memory-card__icon" aria-hidden="true">
-          <IconBulb />
-        </span>
-        <h2 id="learned-h" ref={headingRef} tabIndex={-1}>
-          What Rewise learned
-        </h2>
-      </div>
-      {body}
-      {/* The memory page opens over the report; Back from there returns to it. */}
-      <button type="button" className="btn btn--outline" data-opens="memory" onClick={() => openHomePage("memory")}>
-        See everything Rewise knows
-      </button>
     </section>
   );
 }

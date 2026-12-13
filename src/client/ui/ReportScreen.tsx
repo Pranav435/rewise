@@ -25,7 +25,6 @@ import { discardTalkPrimer, primeTalk } from "../talk/prime";
 import { currentPageOverScreen, subscribeHomeSubview } from "./navigation";
 import { AccountActions, BackButton } from "./TopBar";
 import { InstallOfferHost } from "./install/InstallOfferHost";
-import { LearnedCard } from "./memory/MemoryCards";
 import type { EarlierResult } from "@shared/memory";
 
 /**
@@ -628,7 +627,6 @@ export default function ReportScreen() {
           </p>
         )}
 
-        {complete && report && <LearnedCard sessionId={report.sessionId} />}
         {complete && report && !isSampleReport(report) && <GuestReportNote />}
       </div>
     );

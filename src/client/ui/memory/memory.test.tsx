@@ -13,7 +13,6 @@ import { SessionControllerContext } from "../../session/context";
 import HomeScreen from "../HomeScreen";
 import ReportScreen from "../ReportScreen";
 import { createFakeController, type FakeController } from "../testing/fake-controller";
-import { LearnedCard } from "./MemoryCards";
 import { closeHomePage, currentHomePage } from "../navigation";
 import { MemoryPage } from "./MemoryPage";
 import { mixPercents, mixSentence, sessionsBehind } from "./how-you-speak";
@@ -214,63 +213,15 @@ describe("MemoryPage", () => {
   });
 });
 
-describe("LearnedCard (end of a report)", () => {
-  test("lists what this session taught, New or Seen again", () => {
-    c.setMemory({ items: [note("a", { sessionIds: ["s-now"], text: "Fresh one." }), note("b", { sessionIds: ["s-old", "s-now"], text: "Old one." }), note("c", { text: "Elsewhere." })],
-      learning: { "s-now": "done" },
-    });
-    mount(<LearnedCard sessionId="s-now" />);
-    expect(screen.getByRole("heading", { name: "What Rewise learned" })).toBeInTheDocument();
-    expect(screen.getByText("Fresh one.")).toBeInTheDocument();
-    expect(screen.getByText("New")).toBeInTheDocument();
-    expect(screen.getByText("Seen again, in 2 sessions")).toBeInTheDocument();
-    expect(screen.queryByText("Elsewhere.")).toBeNull();
-  });
-
-  test.each([
-    ["learning", "Working out what this session shows about you."],
-    ["waiting", "Rewise will learn from this session when you're back online."],
-    ["failed", "Rewise couldn't learn from this session. It will try again later."],
-    ["done", "Nothing new to remember this time."],
-  ] as const)("says what is happening while %s", (state, text) => {
-    c.setMemory({ learning: { "s-now": state } });
-    mount(<LearnedCard sessionId="s-now" />);
-    expect(screen.getByText(text)).toBeInTheDocument();
-  });
-
-  test("hidden for the sample, an old report with nothing learned, and when memory is off", () => {
-    c.setMemory({ learning: { "sample-x": "done" } });
-    const { container, rerender } = mount(<LearnedCard sessionId="sample-x" />);
-    expect(container).toBeEmptyDOMElement();
-    rerender(<SessionControllerContext.Provider value={c}><LearnedCard sessionId="s-old-report" /></SessionControllerContext.Provider>);
-    expect(container).toBeEmptyDOMElement();
-    c.setMemory({ enabled: false, items: [note("a", { sessionIds: ["s-now"] })], learning: { "s-now": "done" } });
-    rerender(<SessionControllerContext.Provider value={c}><LearnedCard sessionId="s-now" /></SessionControllerContext.Provider>);
-    expect(container).toBeEmptyDOMElement();
-  });
-});
-
-describe("from the report", () => {
-  test("See everything Rewise knows opens the memory page, leaving the report open under it", async () => {
-    const user = userEvent.setup();
-    c.setMemory({ items: [note("a", { sessionIds: ["s-now"] })], learning: { "s-now": "done" } });
-    mount(<LearnedCard sessionId="s-now" />);
-    await user.click(screen.getByRole("button", { name: "See everything Rewise knows" }));
-    expect(c.calls.dispatch).toEqual([]);
-    expect(currentHomePage()).toBe("memory");
-  });
-});
-
 describe("on the report and home screens", () => {
-  test("a topic studied before shows its last result under the band, and the report ends with what Rewise learned", async () => {
+  test("a topic studied before shows its last result under the band; the report never says what Rewise learned", async () => {
     c.setState({ status: "report", sessionId: "s-now", report: fixture });
     c.earlier = { t1: { sessionId: "s-old", startedAt: Date.now() - 86_400_000, band: 0, missed: [], wrong: [] } };
     c.setMemory({ items: [note("a", { sessionIds: ["s-now"], text: "You name inputs and outputs." })], learning: { "s-now": "done" } });
     mount(<ReportScreen />);
     expect(await screen.findByText("Last time, yesterday: Starting out")).toBeInTheDocument();
-    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(headings.at(-3)).toBe("What Rewise learned");
-    expect(screen.getByText("You name inputs and outputs.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "What Rewise learned" })).toBeNull();
+    expect(screen.queryByText("You name inputs and outputs.")).toBeNull();
   });
 
   test("home shows a short memory card once there is a session; it opens the memory page, and Back returns to it", async () => {

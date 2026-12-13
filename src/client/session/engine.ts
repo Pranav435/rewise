@@ -162,9 +162,8 @@ export type EngineController = SessionController & {
 /**
  * With a live model, learning from a new report waits this long, or until its Talk it through sheet closes: the
  * learning call (up to 34 s on the Mac Studio) would otherwise start just as the student taps Talk it through, and
- * queue in front of the opening reply (F3). The report's "What Rewise learned" card shows once it has run. A learning
- * that never runs (the app closed first) is retried at the next launch (retryPending). Demo mode has no model to
- * share: it learns at once.
+ * queue in front of the opening reply (F3). A learning that never runs (the app closed first) is retried at the next
+ * launch (retryPending). Demo mode has no model to share: it learns at once.
  */
 export const LEARN_AFTER_REPORT_MS = 90_000;
 const SAMPLE_CHUNK_CHARS = 30;
