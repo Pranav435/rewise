@@ -607,3 +607,12 @@ T0: Fri Nov 27 03:47:23 IST 2026 (orchestrator: claude-opus-5-5)
 - Deployed (version 900a7e73), replacing 559117f4 (via 7b85579a). Checked live: health, deep health (studio up), config live, `index.html` and the app bundle byte-identical to the local build, `sw.js` headers, `vars` empty. The 43-page PDF: 200 in 134 s, 7 parts all read, no fallback, 154 facts on 54 topics: photosynthesis 49, respiration 21 (8 topics, 1 to 2 each), 1857 76, up to its historiography.
 - Not done: the Studio reading big parts and only Workers AI small ones (would bring 43 pages back to about 105 s), a fact cap in the JSON schema (about 15 s).
 - Branches: UI, sessions, Profile, student-memory, talk, robustness-and-fast-tests and the local marking-and-listening at main. `fixes` left as tashvianeja pushed it (eb29635), behind main, as the owner asked.
+
+## 2026-12-13: fixes fast-forwarded to main; "can't hear you" merged, deployed
+
+- Why: the owner asked for `fixes` to be fast-forwarded to main, pushed and deployed.
+- `fixes` had moved on: b2e554c (tashvianeja: can't hear you at any point, a popup, a microphone check, and an end by itself; no Claude trailer), so it could not be fast-forwarded without losing it. Merged into main first (no conflict; its SPEC decision is 38).
+- Its session that ends by itself with too little heard goes straight to home and is deleted, without CLOSE. Notes it had taken over at Start were then dropped when read, and home stayed on "Reading..." with no way to add notes. Fixed (b6f25d1): they go back to home, attached for the next session; Start again takes them over as Start does. A test for each; the first fails without the fix.
+- Gates: typecheck, lint, 1,342 unit tests; e2e 96 passed / 7 skipped / 0 flaky / 0 failed (1.6 min); deploy:dry; check:secrets.
+- Deployed (version 40a39621), replacing 900a7e73. Checked live: health, deep health (studio up), config live, `index.html`, the app bundle and the chunk with the new "ends by itself in 30 seconds" line byte-identical to the local build, `sw.js` headers, `vars` empty.
+- Branches: every branch, on GitHub and local, at main, `fixes` included (fast-forwarded from b2e554c).
