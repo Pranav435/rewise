@@ -63,6 +63,35 @@ test("AC8a: PDF material reaches /api/analyse and is reflected in the report", O
   await waitForReport(page);
 });
 
+test("AC8e: Start while a PDF is still being read: it joins the session, and the report waits for it", async ({ page }) => {
+  // The PDF's reading is held until the session has been recorded and stopped (a long PDF takes a minute or two live).
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route("**/api/material", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await onboard(page, "/?fixture=g11-elodea-material&speech=fast");
+  await openNewSession(page);
+  await fileInput(page).setInputFiles(PDF);
+  await expect(page.getByText("Reading elodea-lab-notes.pdf…")).toBeVisible();
+
+  await startSession(page);
+  await peekUntil(page, G11_LAST_LINE);
+  let analysed = false;
+  page.on("request", (r) => { if (r.url().includes("/api/analyse")) analysed = true; });
+  const reqPromise = page.waitForRequest((r) => r.url().includes("/api/analyse") && r.method() === "POST");
+  await stopSession(page);
+  await expect(page.getByText("Reading your notes", { exact: true })).toBeVisible({ timeout: 10_000 });
+  expect(analysed, "the report waits for the notes").toBe(false);
+
+  release();
+  const body = (await reqPromise).postDataJSON() as { material: { kind: string; facts: unknown[] } | null };
+  expect(body.material?.kind).toBe("pdf");
+  expect(JSON.stringify(body.material!.facts)).toContain("34 bubbles");
+  await waitForReport(page);
+});
+
 test("AC8d: several notes picked at once are all listed and all reach /api/analyse", ONE_BROWSER, async ({ page }) => {
   await onboard(page, "/?fixture=g11-elodea-material&speech=fast");
   await openNewSession(page);

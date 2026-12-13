@@ -3,7 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api";
 import { ApiRequestError } from "../api/errors";
-import type { ReportEvent, TutorRequest } from "@shared/api";
+import type { AnalyseRequest, ReportEvent, TutorRequest } from "@shared/api";
 import { MAX_SESSION_MS, REPORT_DEADLINE_MS, TALK_TRANSCRIPT_WORDS } from "@shared/config";
 import type { Conversation, TalkTurn } from "@shared/talk";
 import type { Report } from "@shared/report";
@@ -802,16 +802,91 @@ describe("session engine", () => {
     expect(h.status()).toBe("idle");
   });
 
-  it("an upload in flight across a new session start is dropped", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    h = setup({ upload: async () => { await gate; return digest; } });
-    await h.controller.ready;
-    const p = h.controller.attachMaterial(pdf());
-    h.controller.start();
-    release();
-    await p;
-    expect(h.controller.getMaterial().status).toBe("none");
+  describe("notes still being read when the session starts (owner, 2026-12-13: a long PDF took 105 s)", () => {
+    const fact = { id: "f1", text: "Stomata let gases in and out.", topicHint: "Leaves" };
+    const read = { ...digest, facts: [fact] };
+    const gated = (result: () => Promise<typeof read>) => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      return { upload: async () => { await gate; return result(); }, release };
+    };
+    const recordAndStop = async (hh: ReturnType<typeof setup>) => {
+      hh.controller.start();
+      await until(() => expect(hh.speeches[0]?.start).toHaveBeenCalled());
+      (hh.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there friend"));
+      const id = hh.controller.getState().sessionId as string;
+      hh.controller.stop();
+      await hh.waitStatus("analysing");
+      return id;
+    };
+
+    it("go on being read and join the session; its report waits for them, and they are saved with it", async () => {
+      const g = gated(async () => read);
+      h = setup({ upload: g.upload });
+      await h.controller.ready;
+      const p = h.controller.attachMaterial(pdf());
+      const id = await recordAndStop(h);
+      await flush();
+      expect(h.analyseCalls).toHaveLength(0);
+      expect(h.controller.getMaterial().status).toBe("uploading");
+      g.release();
+      await p;
+      await h.waitStatus("report");
+      expect(h.analyseCalls).toHaveLength(1);
+      expect((h.analyseCalls[0] as AnalyseRequest).material?.facts).toEqual([fact]);
+      expect(h.controller.getMaterial()).toEqual({ status: "ready", digest: read });
+      await until(async () => expect((await h.repo.getSession(id))?.material?.facts).toEqual([fact]));
+    });
+
+    it("read before Stop: the report has them at once", async () => {
+      const g = gated(async () => read);
+      h = setup({ upload: g.upload });
+      await h.controller.ready;
+      const p = h.controller.attachMaterial(pdf());
+      h.controller.start();
+      await until(() => expect(h.speeches[0]?.start).toHaveBeenCalled());
+      g.release();
+      await p;
+      expect(h.controller.getMaterial().status).toBe("ready");
+      (h.speeches[0]?.events as SpeechEvents).onSegment(seg(0, "hello there friend"));
+      h.controller.stop();
+      await h.waitStatus("report");
+      expect((h.analyseCalls[0] as AnalyseRequest).material?.facts).toEqual([fact]);
+    });
+
+    it("one that cannot be read: the report goes ahead with the notes read before it, nothing said mid-session", async () => {
+      const g = gated(async () => { throw { error: "upstream_unavailable", message: "Could not read that file.", retryable: false }; });
+      h = setup({ upload: g.upload });
+      await h.controller.ready;
+      const p = h.controller.attachMaterial(pdf());
+      await recordAndStop(h);
+      h.announce.mockClear();
+      g.release();
+      await p;
+      await h.waitStatus("report");
+      expect((h.analyseCalls[0] as AnalyseRequest).material).toBeNull();
+      expect(h.controller.getMaterial()).toMatchObject({ status: "error", fileName: "notes.pdf" });
+      expect(h.announce.mock.calls.map((c) => c[0])).not.toContain("Could not read that file.");
+    });
+
+    it("leaving while the report waits: they are read on and saved with the session, its background report uses them, and home stays clear", async () => {
+      const g = gated(async () => read);
+      h = setup({ upload: g.upload });
+      await h.controller.ready;
+      const p = h.controller.attachMaterial(pdf());
+      const id = await recordAndStop(h);
+      h.controller.dispatch({ type: "CLOSE" });
+      await h.waitStatus("idle");
+      await flush();
+      expect(h.analyseCalls).toHaveLength(0);
+      g.release();
+      await p;
+      await until(async () => expect(await h.repo.getReport(id)).toBeTruthy());
+      expect(h.analyseCalls).toHaveLength(1);
+      expect((h.analyseCalls[0] as AnalyseRequest).material?.facts).toEqual([fact]);
+      expect((await h.repo.getSession(id))?.material?.facts).toEqual([fact]);
+      expect(h.controller.getMaterial().status).toBe("none");
+    });
   });
 
   it("REANALYSE saves the session as pending, so closing during re-analysis lets the background queue replace the report", async () => {
@@ -935,7 +1010,7 @@ describe("session engine", () => {
       expect(h.controller.getMaterial().status).toBe("none");
     });
 
-    it("a session started while a second note is read keeps the first", async () => {
+    it("a session started while a second note is read keeps the first and adds the second once read", async () => {
       let release!: () => void;
       const gate = new Promise<void>((r) => { release = r; });
       h = setup({ upload: async (f) => { if (f.name === "slow.pdf") await gate; return read(f.name); } });
@@ -945,7 +1020,8 @@ describe("session engine", () => {
       h.controller.start();
       release();
       await p;
-      expect(h.controller.getMaterial()).toMatchObject({ status: "ready", digest: { id: "m-a.pdf" } });
+      expect(h.controller.getMaterial().status).toBe("ready");
+      expect(materialParts(attached()).map((p) => p.fileName)).toEqual(["a.pdf", "slow.pdf"]);
     });
 
     it("on a report, files picked together re-check it once, against all of them", async () => {

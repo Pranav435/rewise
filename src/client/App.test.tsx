@@ -122,6 +122,17 @@ describe("report", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Photosynthesis" })).toBeInTheDocument();
     expect(screen.queryByRole("meter")).toBeNull();
   });
+
+  test("a report waiting on notes the session took over says it is reading them, then moves on", async () => {
+    const c = createFakeController({ status: "analysing" });
+    c.setMaterial({ status: "uploading", fileName: "long.pdf", waiting: 1, digest: null });
+    setup(c);
+    expect(await screen.findByText("Reading your notes (2 left)")).toBeInTheDocument();
+    act(() => c.setMaterial({ status: "uploading", fileName: "short.pdf", waiting: 0, digest: null }));
+    expect(screen.getByText("Reading your notes")).toBeInTheDocument();
+    act(() => c.setMaterial({ status: "none" }));
+    expect(screen.getByText("Finding your topics")).toBeInTheDocument();
+  });
 });
 
 describe("session", () => {

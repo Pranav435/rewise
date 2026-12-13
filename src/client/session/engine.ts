@@ -281,6 +281,17 @@ function withMirror(stored: Settings): Settings {
   return mirrored ? { ...stored, ...mirrored } : stored;
 }
 
+/** Notes being read (attach), and whose they are: the screen open when they were added (`gen`, `sid`). */
+interface NotesRead {
+  gen: number;
+  sid: string | null;
+  /** Taken over by a session started while they were read: its report waits for them. */
+  joined: boolean;
+  /** That session was closed before they were read: they are only saved with it. */
+  detached: boolean;
+  done: Promise<void>;
+}
+
 export function createSessionController(deps: EngineDeps): EngineController {
   let state: SessionState = INITIAL_SESSION_STATE;
   const listeners = new Set<() => void>();
@@ -320,8 +331,18 @@ export function createSessionController(deps: EngineDeps): EngineController {
   /** What is going wrong with listening (network, connection, a faint voice, nothing heard at the start). */
   let health: ListenHealth | null = null;
   const historyListeners = new Set<() => void>();
-  /** Bumped when the screen the material belongs to goes away (leave, new session); late uploads are dropped. */
+  /**
+   * Bumped when the screen the material belongs to goes away (leave, a session started, a report opened); late uploads
+   * are dropped, except notes a session took over at its Start (`reading`).
+   */
   let materialGen = 0;
+  /**
+   * The notes being read for the open screen. A session started while they are read takes them over (`joined`): they
+   * go on being read, join it, and its report waits for them (requestAnalysis).
+   */
+  let reading: NotesRead | null = null;
+  /** A closed session's notes still being read; its background report waits for them (analyseInBackground). */
+  const sessionReads = new Map<string, Promise<void>>();
   const deleted = new Set<string>();
   let loggedSpeechFailure = false;
   const backgroundInFlight = new Map<string, { abort: AbortController; done: Promise<void> }>();
@@ -399,9 +420,14 @@ export function createSessionController(deps: EngineDeps): EngineController {
       write(() => deps.repo.updateSession(id, { status: "pending-analysis" }), true);
     }
     if ((prev.status === "idle" || prev.status === "priming") && state.status === "listening") {
-      // Uploads still being read are dropped; the notes already read go with the session.
+      // Notes still being read go on being read and join this session (a long PDF takes a minute or two on the
+      // model; the student should not have to wait for it to start). The report waits for them.
       materialGen++;
-      if (material.status === "uploading") setMaterial(settledMaterial(material.digest));
+      if (reading && material.status === "uploading") {
+        reading.gen = materialGen;
+        reading.sid = state.sessionId;
+        reading.joined = true;
+      }
     }
     if (event.type === "OPEN_REPORT" || (prev.status === "idle" && state.status === "report")) {
       // A different report is now on screen: an upload that began elsewhere must not attach to it, and its own
@@ -410,6 +436,20 @@ export function createSessionController(deps: EngineDeps): EngineController {
       void showSessionMaterial(state.sessionId);
     }
     if (event.type === "CLOSE" && prev.status !== state.status) {
+      const notes = reading;
+      if (notes?.joined && notes.sid && notes.sid === prev.sessionId) {
+        // Leaving while the report waits for the notes the session took over: they read on and are saved with it, and
+        // its background report waits for them. (Notes added on a report are dropped: it was not checked against them.)
+        const sid = notes.sid;
+        notes.detached = true;
+        reading = null;
+        sessionReads.set(sid, notes.done);
+        void notes.done
+          .catch(() => undefined)
+          .finally(() => {
+            if (sessionReads.get(sid) === notes.done) sessionReads.delete(sid);
+          });
+      }
       materialGen++;
       analysisAbort?.abort();
       if (material.status !== "none") setMaterial({ status: "none" });
@@ -875,6 +915,12 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const abort = new AbortController();
     analysisAbort = abort;
     try {
+      // Notes still being read when the session started are part of it: the report waits for them.
+      const notes = reading;
+      if (notes && notes.sid === sessionId) {
+        await notes.done;
+        if (abort.signal.aborted || state.sessionId !== sessionId) return;
+      }
       await writeChain;
       if (!deps.online.isOnline()) {
         throw { error: "upstream_unavailable", message: "You seem to be offline. Your session is saved and will be analysed when you are back online.", retryable: true };
@@ -908,8 +954,12 @@ export function createSessionController(deps: EngineDeps): EngineController {
     const abort = new AbortController();
     const run = async (): Promise<void> => {
       try {
+        // Notes it took over at Start, still being read when it was closed: saved with it once read.
+        const notes = sessionReads.get(record.id);
+        const saved = notes ? await notes.then(() => deps.repo.getSession(record.id)).catch(() => null) : null;
+        if (abort.signal.aborted || deleted.has(record.id)) return;
         const request = await buildRequest(record.id, { durationMs: record.durationMs, gaps: record.gaps });
-        request.material = materialForRequest(record.material);
+        request.material = materialForRequest((saved ?? record).material);
         for await (const event of withIdleTimeout(deps.api.analyse(request, abort.signal), ANALYSIS_IDLE_MS, deps.clock.after)) {
           if (abort.signal.aborted || deleted.has(record.id)) return;
           if (event.type === "done") {
@@ -989,8 +1039,20 @@ export function createSessionController(deps: EngineDeps): EngineController {
    */
   async function attach(jobs: readonly AttachJob[]): Promise<void> {
     if (jobs.length === 0 || material.status === "uploading") return;
-    const gen = materialGen;
-    const sid = state.sessionId;
+    const owner: NotesRead = { gen: materialGen, sid: state.sessionId, joined: false, detached: false, done: Promise.resolve() };
+    owner.done = readNotes(jobs, owner);
+    reading = owner;
+    try {
+      await owner.done;
+    } finally {
+      if (reading === owner) reading = null;
+    }
+  }
+
+  async function readNotes(jobs: readonly AttachJob[], owner: NotesRead): Promise<void> {
+    // The screen the notes belong to is still the one open. A session's notes read on after it is closed (detached)
+    // are only saved with it.
+    const onScreen = (): boolean => !owner.detached && owner.gen === materialGen && state.sessionId === owner.sid;
     let digest = attachedMaterial(material);
     const room = Math.max(0, MAX_MATERIALS - materialParts(digest).length);
     const taken = jobs.slice(0, room);
@@ -1001,20 +1063,30 @@ export function createSessionController(deps: EngineDeps): EngineController {
     let added = 0;
     if (taken.length > 0) announceNotes(taken.length > 1 ? `Reading ${taken.length} notes.` : "Reading your notes.");
     for (const [i, job] of taken.entries()) {
-      setMaterial({ status: "uploading", fileName: job.label, waiting: taken.length - i - 1, digest });
+      if (onScreen()) setMaterial({ status: "uploading", fileName: job.label, waiting: taken.length - i - 1, digest });
       try {
         const read = await job.run();
-        if (gen !== materialGen || state.sessionId !== sid) return; // the student left, or a different screen is open
+        if (!onScreen() && !owner.detached) return; // the student left, or a different screen is open
         digest = combineMaterials([digest, read]);
         added++;
       } catch (e) {
-        if (gen !== materialGen || state.sessionId !== sid) return;
+        if (!onScreen() && !owner.detached) return;
         failure = { fileName: job.label, message: toApiError(e).message };
       }
     }
+    if (owner.detached) {
+      // Its session was closed while its report waited for these notes: they are saved with it, and the background
+      // report (analyseInBackground) waited for them too.
+      const sid = owner.sid;
+      const saved = digest;
+      if (added > 0 && sid) write(() => deps.repo.updateSession(sid, { material: saved }).catch(() => undefined));
+      await writeChain;
+      return;
+    }
     setMaterial(failure ? { status: "error", ...failure, digest } : settledMaterial(digest));
     const id = state.sessionId;
-    if (added > 0 && id && (state.status === "report" || state.status === "failed")) {
+    // Saved with the session they belong to: a report's, or one being recorded or checked that took them over at Start.
+    if (added > 0 && id && state.status !== "idle" && state.status !== "priming") {
       const saved = digest;
       write(() => deps.repo.updateSession(id, { material: saved }).catch(() => undefined));
     }

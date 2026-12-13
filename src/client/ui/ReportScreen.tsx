@@ -521,7 +521,9 @@ export default function ReportScreen() {
             {analysing && (
               <p className="status-line" aria-hidden="true">
                 <span className="spinner" />
-                {analysisStep(!!state.partial?.outline, topics, doubts)}
+                {material.status === "uploading"
+                  ? `Reading your notes${material.waiting > 0 ? ` (${material.waiting + 1} left)` : ""}`
+                  : analysisStep(!!state.partial?.outline, topics, doubts)}
               </p>
             )}
             {analysing && slow && (
